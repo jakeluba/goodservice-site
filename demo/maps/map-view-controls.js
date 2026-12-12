@@ -1,0 +1,868 @@
+document.write('<script src="maps/schematic-mode.js?v=arrow-20261210a"><\/script>');
+document.write('<script src="maps/route-drag-pathfinder-gate.js?v=pan-20261020a"><\/script>');
+document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/script>');
+/* Two-level map camera: whole-map fit plus fixed-tile detail view.
+   View-only: no route, timetable, simulation, passenger, or solver state changes. */
+(function() {
+  "use strict";
+
+  const DETAIL_TILE_PX = 28;
+  const ZOOM_SETTLE_MS = 200;
+  const PAN_THRESHOLD_PX = 4;
+
+  window.addEventListener("load", function() {
+    // Run after maps/index.js and the other visual extensions have installed
+    // their wrappers, then wrap the final render/load/reset functions once.
+    setTimeout(initMapViewControls, 0);
+  });
+
+  function initMapViewControls() {
+    const mapWrap = document.getElementById("mapWrap");
+    const svg = document.getElementById("map");
+    const dynamicSvg = document.getElementById("mapDynamic");
+    if (!mapWrap || !svg || !dynamicSvg || document.getElementById("mapViewBtn")) return;
+
+    let mode = "fit";
+    // Bound scenery coverage at the overview and raster enlargement at close-up.
+    const RASTER_ZOOM_BUDGET = 2; // Reuse existing textures above 200%; avoid quadratic memory growth.
+    const REALISTIC_ZOOMS = [0.5, 0.6666666667, 0.8, 1, 1.25, 1.5, 2, 2.5, 3, 4];
+    let realisticZoom = 1;
+    // Each level opens at the largest zoom step (up to 100%) that shows the
+    // whole map in the area the panels leave free (cold tutorial review,
+    // 2026-11-20: Level 2 did not fit 1280x720). Set on the first detail view
+    // after a load, once the panels exist to measure.
+    let openingZoomPending = true;
+    let zoomFrame = 0;
+    let zoomSettle = 0;
+    let zoomPreviewing = false;
+    const touches = new Map();
+    const heldPointers = new Set();
+    let gestureZoom = null;
+    let pinch = null;
+    let pinching = false;
+    let camera = null;
+    let detailCenter = null;
+    let fitCenter = null;
+    let pan = null;
+    let suppressClick = false;
+    let canPanHere = false;
+    let stage = null;
+    window.mapViewIsPanning = function() { return !!pan || pinching; };
+    // Screen px per map unit as displayed, without reading layout (the
+    // layers keep the camera's aspect, letterboxed in fit view).
+    window.mapScreenScale = function() {
+      if (!camera || !(wrapWidth() > 0) || !(wrapHeight() > 0)) return NaN;
+      return Math.min(wrapWidth() / camera.w, wrapHeight() / camera.h);
+    };
+    // The camera as a viewBox string; in detail view the layers' own viewBox
+    // is the whole stage (see applyBox), not the camera.
+    window.mapViewBox = function() {
+      const box = camera || currentDisplayedBox();
+      return box ? [box.x, box.y, box.w, box.h].map(function(n) { return Number(n).toFixed(2); }).join(" ") : null;
+    };
+
+    const style = document.createElement("style");
+    style.textContent = `
+      #mapViewBtn {
+        position:absolute;
+        top:10px;
+        right:10px;
+        z-index:9;
+        width:34px!important;
+        height:34px!important;
+        padding:0!important;
+        font-family:var(--display,var(--sans))!important;
+        font-size:20px!important;
+        font-weight:400!important;
+        line-height:1!important;
+      }
+      #mapViewBtn.active {
+        color:var(--accent)!important;
+        border-color:var(--accent)!important;
+        background:rgba(221,180,79,.08)!important;
+      }
+      #layoutRailActions .realistic-zoom { display:flex;align-items:center;justify-content:center;padding:0!important; }
+      #layoutRailActions .realistic-zoom svg { width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round; }
+      #layoutRailActions .realistic-zoom[hidden] { display:none!important; }
+      #map { touch-action:none; }
+      /* A long press must stay a press: on touch devices it otherwise
+         selects the nearest map label text (stop names in #mapLabels), and
+         the browser then takes the gesture away from a route drag. */
+      #mapWrap > svg { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+      .map-touch-ring {
+        position:fixed; width:28px; height:28px; margin:-14px 0 0 -14px;
+        border:1.5px solid var(--accent,#ddb44f); border-radius:50%;
+        pointer-events:none; z-index:8; animation:map-touch-ring .26s ease-out forwards;
+      }
+      @keyframes map-touch-ring { from { opacity:.95; transform:scale(.6); } to { opacity:0; transform:scale(1.35); } }
+      @keyframes map-touch-ring-fade { from { opacity:.95; } to { opacity:0; } }
+      @media (prefers-reduced-motion:reduce) { .map-touch-ring { animation-name:map-touch-ring-fade; } }
+      #mapWrap.map-stage { overflow:clip; }
+      #mapWrap.map-stage > svg[viewBox] {
+        position:absolute!important; left:0!important; top:0!important;
+        transform-origin:0 0;
+      }
+      /* cursor is inherited: switching it on #map restyles every element in
+         the map (~3000), which made finishing a route or starting a pan slow
+         on the Android test phone. Touchscreens show no cursor, so the switch
+         only exists where a hovering, precise pointer can see it. */
+      @media (hover:hover) and (pointer:fine) {
+        #map.map-view-pan-ready { cursor:grab; }
+        #map.map-view-panning { cursor:grabbing; }
+      }
+      /* Traffic-light road paint should have the same subdued tone as the
+         existing give-way marking in both physical and schematic views.
+         Geometry stays distinct: signal stop lines remain solid and the
+         crosswalk bars remain bars; only their paint tone/opacity changes. */
+      #map line[stroke="#EDEFF0"][stroke-opacity="0.9"] { stroke:#C5B95A!important; stroke-opacity:.55!important; }
+      #map polygon[fill="#EDEFF0"][fill-opacity="0.78"] { fill:#C5B95A!important; fill-opacity:.55!important; }
+    `;
+    document.head.appendChild(style);
+
+    const button = document.createElement("button");
+    button.id = "mapViewBtn";
+    button.type = "button";
+    button.className = "icon-btn";
+    mapWrap.appendChild(button);
+    const zoomStepsBtn = document.createElement("button");
+    zoomStepsBtn.id = "realisticZoomBtn";
+    zoomStepsBtn.type = "button";
+    zoomStepsBtn.className = "icon-btn realistic-zoom";
+    zoomStepsBtn.hidden = true;
+    mapWrap.appendChild(zoomStepsBtn);
+    const zoomOutBtn = document.createElement("button");
+    zoomOutBtn.id = "realisticZoomOutBtn";
+    zoomOutBtn.type = "button";
+    zoomOutBtn.className = "icon-btn realistic-zoom";
+    zoomOutBtn.hidden = true;
+    mapWrap.appendChild(zoomOutBtn);
+    [zoomStepsBtn, zoomOutBtn].forEach(function(control, i) {
+        control.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14' + (i === 0 ? 'M12 5v14' : '') + '"/></svg>';
+    });
+
+    function finiteBox(box) {
+      return box && Number.isFinite(Number(box.x)) && Number.isFinite(Number(box.y)) &&
+        Number.isFinite(Number(box.w)) && Number.isFinite(Number(box.h)) &&
+        Number(box.w) > 0 && Number(box.h) > 0;
+    }
+
+    function fitBox() {
+      try {
+        if (!finiteBox(VIEW_BOX)) return null;
+        return { x:Number(VIEW_BOX.x), y:Number(VIEW_BOX.y), w:Number(VIEW_BOX.w), h:Number(VIEW_BOX.h) };
+      } catch (err) {
+        return null;
+      }
+    }
+
+    function currentDisplayedBox() {
+      if (stage && camera) return camera;
+      const raw = (svg.getAttribute("viewBox") || "").trim().split(/\s+/).map(Number);
+      if (raw.length === 4 && raw.every(Number.isFinite) && raw[2] > 0 && raw[3] > 0) {
+        return { x:raw[0], y:raw[1], w:raw[2], h:raw[3] };
+      }
+      return fitBox();
+    }
+
+    function boxCenter(box) {
+      return { x:box.x + box.w / 2, y:box.y + box.h / 2 };
+    }
+
+    function clamp(value, lo, hi) {
+      return Math.max(lo, Math.min(hi, value));
+    }
+
+    // How far the persistent GUI panels reach into the map from each edge, in
+    // screen px. Each panel counts for the edge it covers least deeply (the
+    // top-left score panel is "top", the side rail "right"). Cached; refreshed
+    // when the map or a panel resizes.
+    const PANEL_SELECTORS = ["#layoutTopHud", "#layoutRightRail", "#layoutBottomFloat"];
+    let panelInsets = null, wrapSize = null;
+    // A panel that changes size moves the camera's free area, so the view is
+    // applied again: the camera was placed with the panel's old size, and a
+    // stale placement stayed until the next redraw (the map jumped sideways
+    // when a draft began and back on the next render). While a zoom is being
+    // shown as its cheap scaled preview it stays a preview: the settled zoom
+    // redraws the stage once, not this.
+    const panelObserver = typeof ResizeObserver !== "undefined" ?
+      new ResizeObserver(function() { panelInsets = null; wrapSize = null; applyView(zoomPreviewing || !!zoomFrame); }) : null;
+    if (panelObserver) panelObserver.observe(mapWrap);
+    window.addEventListener("resize", function() { panelInsets = null; wrapSize = null; });
+    // #mapWrap's size, cached: reading it right after a pan's transform write
+    // forced a style/layout pass on every pointer move.
+    function wrapWidth() { if (!wrapSize || !panelObserver) wrapSize = {w:mapWrap.clientWidth, h:mapWrap.clientHeight}; return wrapSize.w; }
+    function wrapHeight() { wrapWidth(); return wrapSize.h; }
+    function measurePanelInsets() {
+      const wrap = mapWrap.getBoundingClientRect();
+      const insets = { left:0, top:0, right:0, bottom:0 };
+      PANEL_SELECTORS.forEach(function(selector) {
+        const el = document.querySelector(selector);
+        if (!el) return;
+        // Panels may be created after this script; observe each once found.
+        if (panelObserver) panelObserver.observe(el);
+        const r = el.getBoundingClientRect();
+        if (!(r.width > 0) || !(r.height > 0) || r.right <= wrap.left || r.left >= wrap.right ||
+            r.bottom <= wrap.top || r.top >= wrap.bottom) return;
+        const depth = { left:r.right - wrap.left, top:r.bottom - wrap.top,
+          right:wrap.right - r.left, bottom:wrap.bottom - r.top };
+        const side = Object.keys(depth).reduce(function(a, b) { return depth[b] < depth[a] ? b : a; });
+        insets[side] = Math.max(insets[side], Math.max(0, depth[side]));
+      });
+      return insets;
+    }
+    function currentPanelInsets() {
+      if (panelInsets) return panelInsets;
+      const insets = measurePanelInsets();
+      // Cache only once the layout shell has built its panels.
+      if (PANEL_SELECTORS.every(function(selector) { return document.querySelector(selector); })) panelInsets = insets;
+      return insets;
+    }
+
+    function clampCenter(center, w, h) {
+      const fit = fitBox();
+      if (!fit) return center;
+      // Panning limits are symmetric about the window-centred position
+      // (owner, 2026-11-28). Each map edge must be able to be panned clear of
+      // the GUI panels on its side; whichever side needs to reach further sets
+      // the limit both ways. A map that fits clear of the panels stays centred.
+      const insets = currentPanelInsets();
+      const u = wrapWidth() > 0 ? w / wrapWidth() : 0;
+      const mid = boxCenter(fit);
+      const loX = fit.x + w/2 - insets.left*u, hiX = fit.x + fit.w - w/2 + insets.right*u;
+      const loY = fit.y + h/2 - insets.top*u, hiY = fit.y + fit.h - h/2 + insets.bottom*u;
+      const rx = Math.max(0, mid.x - loX, hiX - mid.x), ry = Math.max(0, mid.y - loY, hiY - mid.y);
+      return { x:clamp(center.x, mid.x - rx, mid.x + rx), y:clamp(center.y, mid.y - ry, mid.y + ry) };
+    }
+
+    function detailBox(center) {
+      const widthPx = wrapWidth();
+      const heightPx = wrapHeight();
+      let tileUnits;
+      try { tileUnits = Number(TILE); } catch (err) { tileUnits = NaN; }
+      if (!(widthPx > 0) || !(heightPx > 0) || !(tileUnits > 0)) return fitBox();
+
+      const unitsPerPx = tileUnits / (DETAIL_TILE_PX * realisticZoom);
+      const w = widthPx * unitsPerPx;
+      const h = heightPx * unitsPerPx;
+      const fixedCenter = clampCenter(center, w, h);
+      return { x:fixedCenter.x - w / 2, y:fixedCenter.y - h / 2, w:w, h:h };
+    }
+
+    function boxValue(box) {
+      return [box.x, box.y, box.w, box.h].map(function(n) { return Number(n).toFixed(2); }).join(" ");
+    }
+
+    function setLayersViewBox(value) {
+      if (svg.getAttribute("viewBox") !== value) svg.setAttribute("viewBox", value);
+      if (dynamicSvg.getAttribute("viewBox") !== value) dynamicSvg.setAttribute("viewBox", value);
+    }
+
+    // Every map layer is a direct <svg viewBox> child of #mapWrap; the
+    // others mirror #map's viewBox.
+    function stageLayers() {
+      return mapWrap.querySelectorAll(":scope > svg[viewBox]");
+    }
+
+    // Detail view draws every layer once at the extent of the whole map
+    // (plus the camera, on an axis where it is wider than the map) and moves
+    // the camera with a CSS translate. Panning then only composites the
+    // already-rasterized layers instead of re-rasterizing the texture-heavy
+    // map on every pointer move (first Android test phone: ~1 fps while
+    // panning). Zoom and resize change the stage and redraw once. Fit view
+    // keeps the plain viewBox camera. See DECISIONS.md.
+    function applyStage(box, preview) {
+      const fit = fitBox(), k = wrapWidth() / box.w;
+      if (!fit || !(k > 0)) return false;
+      // While a zoom is in progress, scale the layers already drawn for the
+      // current stage: compositing only, so the map follows the fingers or
+      // button at once. The settled zoom redraws the stage sharply.
+      if (preview && stage && Math.abs(k / stage.k - 1) > 1e-6) {
+        const s = k / stage.k;
+        const transform = "translate(" + (-(box.x - stage.x) * k).toFixed(2) + "px," +
+          (-(box.y - stage.y) * k).toFixed(2) + "px) scale(" + s.toFixed(5) + ")";
+        stageLayers().forEach(function(layer) {
+          if (layer.style.transform !== transform) layer.style.transform = transform;
+        });
+        zoomPreviewing = true;
+        return true;
+      }
+      zoomPreviewing = false;
+      const x = Math.min(fit.x, box.x), y = Math.min(fit.y, box.y);
+      const next = { x:x, y:y, w:Math.max(fit.x + fit.w, box.x + box.w) - x,
+        h:Math.max(fit.y + fit.h, box.y + box.h) - y, k:k };
+      if (!stage || ["x", "y", "w", "h", "k"].some(function(p) { return Math.abs(stage[p] - next[p]) > 1e-6; })) {
+        stage = next;
+        mapWrap.classList.add("map-stage");
+      }
+      sizeStageLayers();
+      // renderMap() resets the viewBox on a full rebuild, so always check it.
+      setLayersViewBox(boxValue(stage));
+      // Whole device pixels, so the composited layers are never resampled.
+      const dpr = window.devicePixelRatio || 1;
+      const tx = Math.round(-(box.x - stage.x) * stage.k * dpr) / dpr;
+      const ty = Math.round(-(box.y - stage.y) * stage.k * dpr) / dpr;
+      const transform = "translate(" + tx + "px," + ty + "px)";
+      stageLayers().forEach(function(layer) {
+        if (layer.style.transform !== transform) layer.style.transform = transform;
+      });
+      return true;
+    }
+
+    // The stage size is set on each layer, not as a custom property on
+    // #mapWrap: an inherited property change restyled every map element on
+    // each zoom (most of the ~0.5 s redraw on the Android test phone).
+    function sizeStageLayers() {
+      if (!stage) return;
+      const w = (stage.w * stage.k).toFixed(2) + "px", h = (stage.h * stage.k).toFixed(2) + "px";
+      stageLayers().forEach(function(layer) {
+        if (layer.style.getPropertyValue("width") !== w) layer.style.setProperty("width", w, "important");
+        if (layer.style.getPropertyValue("height") !== h) layer.style.setProperty("height", h, "important");
+      });
+    }
+
+    function clearStage() {
+      zoomPreviewing = false;
+      if (!stage) return;
+      stage = null;
+      mapWrap.classList.remove("map-stage");
+      stageLayers().forEach(function(layer) {
+        layer.style.removeProperty("transform");
+        layer.style.removeProperty("width");
+        layer.style.removeProperty("height");
+      });
+    }
+    // Layers added later (textures, overlays) join the current stage as shown.
+    new MutationObserver(function(records) {
+      if (!stage || !records.some(function(r) {
+        return Array.from(r.addedNodes).some(function(n) { return n.matches && n.matches("svg[viewBox]"); });
+      })) return;
+      sizeStageLayers();
+      const transform = svg.style.transform;
+      stageLayers().forEach(function(layer) { if (layer.style.transform !== transform) layer.style.transform = transform; });
+    }).observe(mapWrap, {childList:true});
+
+    function applyBox(box, preview) {
+      if (!finiteBox(box)) return;
+      if (mode === "detail" && preview && stage && applyStage(box, true)) {
+        // Cheap: the animated water refits to the view, so zooming out shows no gap.
+        window.dispatchEvent(new Event("mapcamerachange"));
+        return;
+      }
+      if (!(mode === "detail" && applyStage(box))) {
+        clearStage();
+        setLayersViewBox(boxValue(box));
+      }
+      // The animated water plane covers only the water in view (city-textures.js).
+      window.dispatchEvent(new Event("mapcamerachange"));
+      // Label size depends only on the map's screen scale. A pan keeps it, and
+      // re-reading the screen transform after each pan move forced a full
+      // style/layout pass per pointer move.
+      const textKey = mode + " " + (stage ? stage.k : box.w + "x" + box.h) + " " + wrapWidth() + "x" + wrapHeight();
+      if (typeof syncMapTextScreenSize === "function" && textKey !== lastTextKey) {
+        lastTextKey = textKey;
+        syncMapTextScreenSize();
+        requestAnimationFrame(syncMapTextScreenSize);
+      }
+    }
+    let lastTextKey = null;
+
+    function updateButton() {
+      const detail = mode === "detail";
+      button.classList.toggle("active", detail);
+      button.setAttribute("aria-pressed", detail ? "true" : "false");
+      button.setAttribute("aria-label", detail ? "Fit whole map" : "Open detail view");
+      button.title = detail ? "Fit whole map" : "Detail view";
+      button.textContent = detail ? "−" : "+";
+      const percent = Math.round(100 * realisticZoom);
+      [zoomStepsBtn, zoomOutBtn].forEach(function(control, i) {
+        const direction = i === 0 ? "in" : "out";
+        control.title = "Zoom " + direction + " (" + percent + "%)";
+        control.setAttribute("aria-label", "Zoom " + direction + ". Realistic map zoom: " + percent + "%.");
+        control.hidden = false;
+        control.disabled = !detail || (i === 0 ? realisticZoom >= 4 : realisticZoom <= 0.5);
+        control.setAttribute("aria-disabled", String(control.disabled));
+      });
+
+      let drawingNow = false;
+      try { drawingNow = !!drawing; } catch (err) {}
+      svg.classList.toggle("map-view-pan-ready", mode === "detail" && (!drawingNow || canPanHere) && !pan);
+      svg.classList.toggle("map-view-panning", !!pan);
+    }
+
+    function applyView(preview) {
+      if (preview !== true) preview = false;
+      if (mode === "fit") {
+        const fit = fitBox();
+        if (!fit) return;
+        const center = clampCenter(fitCenter || boxCenter(fit), fit.w, fit.h);
+        camera = {x:center.x-fit.w/2,y:center.y-fit.h/2,w:fit.w,h:fit.h};
+        applyBox(camera);
+        updateButton();
+        return;
+      }
+
+      if (openingZoomPending && PANEL_SELECTORS.every(function(selector) { return document.querySelector(selector); })) {
+        openingZoomPending = false;
+        const opening = openingView();
+        if (opening) { realisticZoom = opening.zoom; detailCenter = opening.center; }
+      }
+      let center = detailCenter;
+      if (!center) {
+        const shown = currentDisplayedBox() || fitBox();
+        if (!shown) return;
+        center = boxCenter(shown);
+      }
+      const box = detailBox(center);
+      if (!box) return;
+      camera = box;
+      detailCenter = boxCenter(box);
+      applyBox(box, preview);
+      updateButton();
+    }
+
+    function setMode(next) {
+      if (next === mode) return;
+      flushZoom();
+      touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null;
+      if (pan) finishPan({pointerId:pan.pointerId});
+      if (mode === "detail" && camera) detailCenter = boxCenter(camera);
+      mode = next;
+      if (mode === "fit") fitCenter = null;
+      if (mode === "detail" && !detailCenter) {
+        const shown = currentDisplayedBox() || fitBox();
+        if (shown) detailCenter = boxCenter(shown);
+      }
+      applyView();
+    }
+
+    // The opening view is the largest zoom step, up to 100%, at which every
+    // stop, with a tile around it, is on screen and clear of the panels, with
+    // the stops centred in the area the panels leave free. Phones keep stops
+    // large enough to tap (80% at least) and rely on panning; larger screens
+    // may go down to the smallest step.
+    function openingView() {
+      let tileUnits, points;
+      try {
+        tileUnits = Number(TILE);
+        points = Object.keys(STOP_TILE_TO_NAME).map(function(k) {
+          const cr = k.split(",").map(Number);
+          return cellCenter(cr[0], cr[1]);
+        });
+      } catch (err) { return null; }
+      const widthPx = wrapWidth(), heightPx = wrapHeight();
+      if (!(tileUnits > 0) || !points.length || !(widthPx > 0) || !(heightPx > 0)) return null;
+      const wrapRect = mapWrap.getBoundingClientRect();
+      const panels = PANEL_SELECTORS.map(function(selector) {
+        const el = document.querySelector(selector);
+        return el ? el.getBoundingClientRect() : null;
+      }).filter(function(r) { return r && r.width > 0 && r.height > 0; });
+      const xs = points.map(function(p) { return p.x; }), ys = points.map(function(p) { return p.y; });
+      const mid = { x:(Math.min.apply(null, xs) + Math.max.apply(null, xs)) / 2,
+                    y:(Math.min.apply(null, ys) + Math.max.apply(null, ys)) / 2 };
+      const insets = currentPanelInsets();
+      const margin = 12;  // px kept between a stop and an edge or panel
+      const fit = fitBox();
+      function viewAt(zoom, centred) {
+        const u = tileUnits / (DETAIL_TILE_PX * zoom), w = widthPx * u, h = heightPx * u;
+        // Either the usual centre of the map, or the stops centred in the free
+        // area, whichever shows them all.
+        const center = clampCenter(centred || !fit ? { x:mid.x - (insets.left - insets.right) / 2 * u,
+                                                       y:mid.y - (insets.top - insets.bottom) / 2 * u } : boxCenter(fit), w, h);
+        const left = center.x - w / 2, top = center.y - h / 2;
+        const clear = points.every(function(p) {
+          const sx = wrapRect.left + (p.x - left) / u, sy = wrapRect.top + (p.y - top) / u;
+          if (sx < wrapRect.left + margin || sy < wrapRect.top + margin ||
+              sx > wrapRect.right - margin || sy > wrapRect.bottom - margin) return false;
+          return !panels.some(function(r) {
+            return sx > r.left - margin && sx < r.right + margin && sy > r.top - margin && sy < r.bottom + margin;
+          });
+        });
+        return { zoom:zoom, center:center, clear:clear };
+      }
+      const floor = Math.min(widthPx, heightPx) < 500 ? 0.8 : REALISTIC_ZOOMS[0];
+      const steps = REALISTIC_ZOOMS.filter(function(z) { return z <= 1 + 1e-9 && z >= floor - 1e-9; }).reverse();
+      for (let i = 0; i < steps.length; i++) {
+        const plain = viewAt(steps[i], false);
+        if (plain.clear) return plain;
+        const centred = viewAt(steps[i], true);
+        if (centred.clear) return centred;
+      }
+      return viewAt(floor, true);
+    }
+
+    function resetCamera() {
+      mode = "fit";
+      realisticZoom = 1;
+      openingZoomPending = true;
+      cancelZoomWork(); touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null;
+      camera = null;
+      detailCenter = null;
+      fitCenter = null;
+      pan = null;
+      applyView();
+    }
+
+    function mapPoint(clientX, clientY) {
+      const ctm = svg.getScreenCTM();
+      if (!ctm) return null;
+      const point = svg.createSVGPoint();
+      point.x = clientX; point.y = clientY;
+      return point.matrixTransform(ctm.inverse());
+    }
+    function cancelZoomWork() {
+      if (zoomFrame) cancelAnimationFrame(zoomFrame);
+      if (zoomSettle) clearTimeout(zoomSettle);
+      zoomFrame = 0; zoomSettle = 0;
+    }
+    function flushZoom() {
+      cancelZoomWork();
+      if (mode === "detail") applyView();
+    }
+    // Show each zoom step on the next frame as a scaled preview; redraw once
+    // the zoom has settled and no pinch or pan is still moving the preview.
+    function queueZoomFrame() {
+      if (!zoomFrame) zoomFrame = requestAnimationFrame(function() { zoomFrame = 0; applyView(true); });
+      if (zoomSettle) clearTimeout(zoomSettle);
+      zoomSettle = setTimeout(function() {
+        zoomSettle = 0;
+        settleZoom();
+      }, ZOOM_SETTLE_MS);
+    }
+    // A new gesture continues from the preview as shown, without a redraw.
+    function showPendingZoom() {
+      if (!zoomFrame) return;
+      cancelAnimationFrame(zoomFrame);
+      zoomFrame = 0;
+      applyView(true);
+    }
+    function settleZoom() {
+      if (pinching || pan || heldPointers.size || zoomSettle) return;
+      if (zoomFrame || zoomPreviewing) flushZoom();
+    }
+    function zoomTo(value, clientX, clientY) {
+      if (mode !== "detail" || !camera) return;
+      const next = clamp(value, REALISTIC_ZOOMS[0], REALISTIC_ZOOMS[REALISTIC_ZOOMS.length-1]);
+      if (!Number.isFinite(next) || next === realisticZoom) return;
+      // Several events may arrive before a frame: anchor against the displayed box.
+      // Buttons and keys zoom about the window's centre, where the panning
+      // limits are centred (DECISIONS.md 2026-11-28).
+      if (!Number.isFinite(clientX)) {
+        const r = mapWrap.getBoundingClientRect();
+        clientX = r.left + r.width / 2;
+        clientY = r.top + r.height / 2;
+      }
+      const anchor = mapPoint(clientX, clientY);
+      const displayedZoom = TILE * wrapWidth() / (DETAIL_TILE_PX * camera.w);
+      if (anchor) detailCenter = {
+        x:anchor.x + (boxCenter(camera).x-anchor.x) * displayedZoom/next,
+        y:anchor.y + (boxCenter(camera).y-anchor.y) * displayedZoom/next
+      };
+      realisticZoom = next;
+      queueZoomFrame();
+    }
+    function stepZoom(direction) {
+      if (heldPointers.size || pan || pinching || editingRoute()) return;
+      const levels = direction > 0 ? REALISTIC_ZOOMS : REALISTIC_ZOOMS.slice().reverse();
+      const next = levels.find(function(value) { return direction * (value-realisticZoom) > 0.0001; });
+      if (next !== undefined) zoomTo(next);
+    }
+    [zoomStepsBtn, zoomOutBtn].forEach(function(control, i) {
+      control.addEventListener("click", function(event) {
+        event.preventDefault(); event.stopPropagation();
+        stepZoom(i === 0 ? 1 : -1);
+      });
+    });
+    function overControls(target) {
+      return target.closest && target.closest("#layoutTopHud, #layoutRightRail, #layoutBottomFloat, .info-panel, #settingsPanel, #odPanel, #infoPanel, #timetablePanel, button, input, select, textarea, [contenteditable]");
+    }
+    function editingRoute() {
+      return document.getElementById("mapRouteEdit")?.classList.contains("route-edit-dragging");
+    }
+    // Trackpad pinch is delivered as ctrl+wheel in Chromium/Firefox. Keep
+    // native browser zoom and panel scrolling available outside the map.
+    mapWrap.addEventListener("wheel", function(event) {
+      if (mode !== "detail" || overControls(event.target)) return;
+      event.preventDefault();
+      if (heldPointers.size || pan || pinching || editingRoute() || !event.deltaY) return;
+      const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? mapWrap.clientHeight : 1);
+      zoomTo(realisticZoom * Math.exp(-clamp(pixels, -240, 240) * 0.002), event.clientX, event.clientY);
+    }, {passive:false});
+    document.addEventListener("keydown", function(event) {
+      if (mode !== "detail" || event.ctrlKey || event.metaKey || event.altKey || (overControls(event.target) && event.target !== zoomStepsBtn && event.target !== zoomOutBtn) || heldPointers.size || pan || pinching || editingRoute()) return;
+      if (!["+", "=", "-", "−"].includes(event.key)) return;
+      event.preventDefault();
+      stepZoom(event.key === "+" || event.key === "=" ? 1 : -1);
+    });
+    // Safari trackpads expose GestureEvent instead of ctrl+wheel.
+    mapWrap.addEventListener("gesturestart", function(event) {
+      if (mode !== "detail" || overControls(event.target)) return;
+      event.preventDefault();
+      if (heldPointers.size || pinching || editingRoute()) return;
+      showPendingZoom(); gestureZoom = realisticZoom;
+    }, {passive:false});
+    mapWrap.addEventListener("gesturechange", function(event) {
+      if (mode !== "detail" || overControls(event.target)) return;
+      event.preventDefault();
+      if (gestureZoom !== null && !pinching) zoomTo(gestureZoom * event.scale, event.clientX, event.clientY);
+    }, {passive:false});
+    mapWrap.addEventListener("gestureend", function() { gestureZoom = null; });
+
+    function touchPair() { return Array.from(touches.values()).slice(0, 2); }
+    function startPinch() {
+      showPendingZoom();
+      // Route editing owns its drag. Its normal cancellation path releases
+      // capture and discards the preview before the camera takes ownership.
+      touches.forEach(function(touch, id) {
+        const cancel = function(target) { target?.dispatchEvent(new PointerEvent("pointercancel", {bubbles:true, pointerId:id, pointerType:"touch"})); };
+        cancel(document.getElementById("mapRouteEdit"));
+        cancel(svg);
+      });
+      pan = null; pinching = true; suppressClick = true;
+      const pair = touchPair();
+      pinch = {distance:Math.max(1, Math.hypot(pair[1].x-pair[0].x, pair[1].y-pair[0].y)), zoom:realisticZoom,
+        anchor:mapPoint((pair[0].x+pair[1].x)/2, (pair[0].y+pair[1].y)/2)};
+      updateButton();
+    }
+    mapWrap.addEventListener("pointerdown", function(event) {
+      if (!overControls(event.target)) {
+        if (!pinching) showPendingZoom();
+        heldPointers.add(event.pointerId);
+        if (!pinching) suppressClick = false;
+      }
+      if (event.pointerType !== "touch" || mode !== "detail" || overControls(event.target)) return;
+      touches.set(event.pointerId, {x:event.clientX, y:event.clientY});
+      if (touches.size >= 2 || pinching) {
+        if (!pinching || !pinch) startPinch();
+        event.preventDefault(); event.stopImmediatePropagation();
+      }
+    }, true);
+    window.addEventListener("pointermove", function(event) {
+      if (!touches.has(event.pointerId)) return;
+      Object.assign(touches.get(event.pointerId), {x:event.clientX, y:event.clientY});
+      if (!pinching) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      if (touches.size < 2 || !pinch || !pinch.anchor || mode !== "detail") return;
+      const pair = touchPair();
+      const value = pinch.zoom * Math.hypot(pair[1].x-pair[0].x, pair[1].y-pair[0].y)/pinch.distance;
+      zoomTo(value);
+      // A moving pinch midpoint pans around the same world-space anchor.
+      const at = mapPoint((pair[0].x+pair[1].x)/2, (pair[0].y+pair[1].y)/2);
+      const ratio = TILE * wrapWidth() / (DETAIL_TILE_PX * camera.w) / realisticZoom;
+      const center = boxCenter(camera);
+      detailCenter = {x:pinch.anchor.x+(center.x-at.x)*ratio, y:pinch.anchor.y+(center.y-at.y)*ratio};
+      queueZoomFrame();
+    }, {capture:true, passive:false});
+    function endTouch(event) {
+      // Allow our cancellation event to reach the route editor.
+      if (event.type === "pointercancel" && !event.isTrusted) return;
+      heldPointers.delete(event.pointerId);
+      // A held press (route drag, tap) keeps the preview; redraw once released.
+      if (!heldPointers.size) setTimeout(settleZoom, 0);
+      if (!touches.has(event.pointerId)) return;
+      touches.delete(event.pointerId);
+      if (!pinching) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      pinch = null;
+      if (touches.size >= 2) startPinch();
+      if (!touches.size) { pinching = false; updateButton(); settleZoom(); }
+    }
+    window.addEventListener("pointerup", endTouch, true);
+    window.addEventListener("pointercancel", endTouch, true);
+    mapWrap.addEventListener("click", function(event) {
+      if (!suppressClick || overControls(event.target)) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      suppressClick = false;
+    }, true);
+
+    button.addEventListener("click", function(event) {
+      event.preventDefault();
+      event.stopPropagation();
+      setMode(mode === "fit" ? "detail" : "fit");
+    });
+
+    // Touch feedback: on a slow phone the visible response to a tap or hold
+    // (a route redraw) can lag, so mark the touch point at once. A separate
+    // fixed element at the client position (no layout read) with a
+    // compositor-only animation; map state and handlers are untouched.
+    mapWrap.addEventListener("pointerdown", function(event) {
+      if (event.pointerType === "mouse" || !event.isPrimary) return;
+      if (!event.target || !event.target.closest || !event.target.closest("#mapWrap > svg")) return;
+      const ring = document.createElement("div");
+      ring.className = "map-touch-ring";
+      ring.setAttribute("aria-hidden", "true");
+      ring.style.left = event.clientX + "px";
+      ring.style.top = event.clientY + "px";
+      ring.addEventListener("animationend", function() { ring.remove(); });
+      document.body.appendChild(ring);
+    }, true);
+
+    // The same long press also opens the context menu on Android, which
+    // interrupts the gesture. Mouse right-click keeps the browser default.
+    let lastPointerType = "mouse";
+    mapWrap.addEventListener("pointerdown", function(event) { lastPointerType = event.pointerType; }, true);
+    mapWrap.addEventListener("contextmenu", function(event) {
+      if (lastPointerType === "mouse") return;
+      if (event.target && event.target.closest && event.target.closest("#mapWrap > svg")) event.preventDefault();
+    });
+
+    svg.addEventListener("pointerdown", function(event) {
+      suppressClick = false;
+      let drawingNow = false;
+      try { drawingNow = !!drawing; } catch (err) {}
+      if (mode !== "detail" || pinching || pan || !event.isPrimary || event.button !== 0 || !camera) return;
+      // A stop click must reach its own handler: its marker spans two road
+      // tiles and only that handler knows the canonical starting stop tile.
+      // Capturing here retargets the synthetic click to #map instead.
+      if (event.target.closest && event.target.closest(".stop-marker")) return;
+      // While drawing, a press near a road is a tap that extends the route,
+      // so it is not captured. Only if it then moves past the pan threshold
+      // does it become a pan, and its click is dropped: a drag that ends far
+      // away used to extend the draft to wherever it ended (cold tutorial
+      // review, 2026-11-20).
+      const roadTap = drawingNow && (!window.routeDragNearestRoadTile ||
+          !!window.routeDragNearestRoadTile(svg,event.clientX,event.clientY,2));
+      const ctm = (typeof cachedScreenCTM === "function" ? cachedScreenCTM(svg) : svg.getScreenCTM());
+      if (!ctm) return;
+      pan = {
+        pointerId:event.pointerId,
+        startX:event.clientX,
+        startY:event.clientY,
+        center:boxCenter(camera),
+        inverse:ctm.inverse(),
+        drawing:drawingNow && !roadTap,
+        roadTap:roadTap,
+        moved:false
+      };
+      if (roadTap) return;
+      document.getElementById("routeHoverTile")?.remove();
+      event.preventDefault();
+      try { svg.setPointerCapture(event.pointerId); } catch (err) {}
+      updateButton();
+    });
+
+    svg.addEventListener("pointermove", function(event) {
+      if (!pan) {
+        let drawingNow = false;
+        try { drawingNow = !!drawing; } catch (_) {}
+        canPanHere = mode === "detail" && (!drawingNow || !!(window.routeDragNearestRoadTile &&
+          !window.routeDragNearestRoadTile(svg,event.clientX,event.clientY,2)));
+        updateButton();
+      }
+      if (!pan || event.pointerId !== pan.pointerId || !camera) return;
+      const dx = event.clientX - pan.startX;
+      const dy = event.clientY - pan.startY;
+      // A road tap that has not moved yet is still a tap: leave its moves to
+      // the drawing hover.
+      if (pan.roadTap && !pan.moved && Math.hypot(dx, dy) < PAN_THRESHOLD_PX) return;
+      event.stopImmediatePropagation();
+      if (!pan.moved && Math.hypot(dx, dy) < PAN_THRESHOLD_PX) return;
+      if (!pan.moved && pan.roadTap) {
+        // The road tap became a drag: take the pointer now.
+        document.getElementById("routeHoverTile")?.remove();
+        try { svg.setPointerCapture(event.pointerId); } catch (err) {}
+      }
+      pan.moved = true;
+      event.preventDefault();
+
+      if (!(wrapWidth() > 0) || !(wrapHeight() > 0)) return;
+      const center = {
+        x:pan.center.x - dx*pan.inverse.a - dy*pan.inverse.c,
+        y:pan.center.y - dx*pan.inverse.b - dy*pan.inverse.d
+      };
+      const fixed = clampCenter(center, camera.w, camera.h);
+      camera = { x:fixed.x - camera.w / 2, y:fixed.y - camera.h / 2, w:camera.w, h:camera.h };
+      detailCenter = fixed;
+      applyBox(camera, zoomPreviewing);
+    }, true);
+
+    function finishPan(event) {
+      if (!pan || event.pointerId !== pan.pointerId) return;
+      const moved = pan.moved || pan.drawing;
+      try { svg.releasePointerCapture(event.pointerId); } catch (err) {}
+      pan = null;
+      updateButton();
+      if (moved) {
+        suppressClick = true;
+      }
+      settleZoom();
+    }
+
+    svg.addEventListener("pointerup", finishPan);
+    // An uncaptured road tap can be released outside the map.
+    window.addEventListener("pointerup", finishPan);
+    svg.addEventListener("pointercancel", finishPan);
+    // Only the map's own capture ending finishes a pan. A finger pressed on a
+    // road is implicitly captured by that SVG child; moving the capture to the
+    // map when a road tap becomes a pan fires the child's lostpointercapture,
+    // which bubbles here (review of #331).
+    svg.addEventListener("lostpointercapture", function(event) { if (event.target === svg) finishPan(event); });
+    window.addEventListener("blur", function() { touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null; if (pan) finishPan({pointerId:pan.pointerId}); settleZoom(); });
+    svg.addEventListener("click", function(event) {
+      if (!suppressClick) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      suppressClick = false;
+    }, true);
+
+    // renderMap() deliberately restores the level's fit viewBox each time it
+    // redraws. Reapply the camera in the same JS turn so route edits do not
+    // kick the player out of detail view.
+    if (typeof renderMap === "function") {
+      const originalRenderMapForView = renderMap;
+      renderMap = function() {
+        const result = originalRenderMapForView.apply(this, arguments);
+        applyView();
+        return result;
+      };
+    }
+
+    // A reset or a newly loaded level starts from the predictable whole-map view.
+    if (typeof resetAll === "function") {
+      const originalResetAllForView = resetAll;
+      resetAll = function() {
+        mode = "fit";
+        realisticZoom = 1;
+        cancelZoomWork(); touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null;
+        camera = null;
+        detailCenter = null;
+        fitCenter = null;
+        pan = null;
+        const result = originalResetAllForView.apply(this, arguments);
+        applyView();
+        return result;
+      };
+    }
+
+    if (typeof loadLevel === "function") {
+      const originalLoadLevelForView = loadLevel;
+      // loadLevel() is now async (see maps/index.js's own wrapper comment).
+      // applyView() only reads VIEW_BOX/GRID_BOUNDS, which loadLevel sets
+      // synchronously before its first await -- so this was not actually
+      // reading stale geometry -- but awaiting the real completion here is
+      // strictly more correct and keeps this wrapper's own returned promise
+      // meaningful for any future caller that awaits loadLevel().
+      loadLevel = async function() {
+        mode = "fit";
+        realisticZoom = 1;
+        openingZoomPending = true;
+        cancelZoomWork(); touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null;
+        camera = null;
+        detailCenter = null;
+        fitCenter = null;
+        pan = null;
+        const result = await originalLoadLevelForView.apply(this, arguments);
+        applyView();
+        return result;
+      };
+    }
+
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(function() { wrapSize = null; panelInsets = null; applyView(); });
+      observer.observe(mapWrap);
+    } else {
+      window.addEventListener("resize", function() { wrapSize = null; panelInsets = null; applyView(); });
+    }
+
+    resetCamera();
+  }
+})();

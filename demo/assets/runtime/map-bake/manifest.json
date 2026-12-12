@@ -1,0 +1,32 @@
+{
+ "maps": {
+  "1004": {
+   "sourceHash": "1c3402b794d6934d6c39b4f45a7b4b8095574c62ad5419130b84fcfa7aa2f5c5",
+   "megabytes": 0.59,
+   "chunks": 4
+  },
+  "2001": {
+   "sourceHash": "1e4ce361001dc14813410ed15c73d03648fd661cf25f168a08619337800e9e65",
+   "megabytes": 1.13,
+   "chunks": 9
+  },
+  "2003": {
+   "sourceHash": "4e6e4fd5ee818d536443569d910088d894996c27f9c47774b4ce1973ecf3d5ce",
+   "megabytes": 1.18,
+   "chunks": 9
+  },
+  "3004": {
+   "sourceHash": "c6357007edec2fca8f0fd3172fecfb00f5be411ea8e3fff7a0a23d1b3c0cc85b",
+   "megabytes": 1.69,
+   "chunks": 16
+  }
+ },
+ "detailPx": 56,
+ "overviewPx": 14,
+ "chunkTiles": 16,
+ "format": {
+  "type": "image/webp",
+  "quality": 0.75,
+  "ext": ".webp"
+ }
+}

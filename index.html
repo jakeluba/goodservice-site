@@ -1,0 +1,118 @@
+<!doctype html>
+<!--
+  DRAFT for the owner to edit (2026-12-12). Copy, screenshots and links are
+  placeholders until approved. The Steam link stays hidden while
+  STEAM_WISHLIST_URL below is empty (the same idea as the demo's
+  DEMO_WISHLIST_URL in maps/demo.js).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Good Service: a transit puzzle</title>
+<meta name="description" content="Good Service is a transit puzzle game. Small town, big plans. Draw the bus routes and get everyone home. Free demo in your browser.">
+<meta name="theme-color" content="#111310">
+<meta property="og:title" content="Good Service">
+<meta property="og:description" content="Small town, big plans. Draw the bus routes and get everyone home.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://goodservicegame.com/">
+<meta property="og:image" content="https://goodservicegame.com/assets/img/network-3004.jpg">
+<link rel="icon" href="assets/img/icon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/oxanium-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="./" aria-label="Good Service, home">
+      <span class="roundel" aria-hidden="true">G</span><span>Good Service</span>
+    </a>
+    <a class="top-link" href="demo/">Play the demo</a>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero wrap">
+    <div class="hero-text">
+      <p class="kicker">A transit puzzle &middot; Free demo</p>
+      <h1>Good Service</h1>
+      <p class="pitch"><span class="pitch-lead">Small town, big plans.</span> Draw the bus routes and get everyone home.</p>
+      <div class="actions">
+        <a class="btn primary" href="demo/">Play the free demo <span aria-hidden="true">&rarr;</span></a>
+        <a class="btn" id="wishlist" href="#" target="_blank" rel="noopener" hidden>Wishlist on Steam <span aria-hidden="true">&nearr;</span></a>
+      </div>
+      <p class="note">Plays in your browser, on a computer or a phone. No sign-up. No download.</p>
+    </div>
+    <figure class="hero-shot">
+      <img src="assets/img/network-3004.jpg" width="1600" height="1322"
+           alt="A small town seen from above. Two bus routes, in yellow and teal, loop through its streets. Buses run on them.">
+    </figure>
+  </section>
+
+  <section class="points wrap" aria-labelledby="what">
+    <h2 id="what">What you do</h2>
+    <ol class="lines">
+      <li style="--line:#F2B441"><span class="num" aria-hidden="true">1</span>
+        <div><h3>Draw bus routes on city maps</h3>
+        <p>Each map is a small town. Click from stop to stop to draw a route. Then give it buses.</p></div></li>
+      <li style="--line:#35C9B0"><span class="num" aria-hidden="true">2</span>
+        <div><h3>Match the planner's best</h3>
+        <p>Every map has a best average trip time, worked out by a planner. Your score shows how close you get.</p></div></li>
+      <li style="--line:#F0637A"><span class="num" aria-hidden="true">3</span>
+        <div><h3>Transfers and timetables</h3>
+        <p>People change buses when it gets them there sooner. How often your buses run sets how long they wait.</p></div></li>
+      <li style="--line:#9C8CE0"><span class="num" aria-hidden="true">4</span>
+        <div><h3>A live city</h3>
+        <p>Buses, people and cars move in real time. Better buses mean more people leave the car at home.</p></div></li>
+    </ol>
+  </section>
+
+  <section class="shots wrap" aria-labelledby="look">
+    <h2 id="look">Screenshots</h2>
+    <div class="grid">
+      <figure>
+        <img src="assets/img/network-2001.jpg" width="1600" height="950" loading="lazy"
+             alt="A town with two bus routes, in yellow and teal. The score in the corner reads 70.7 percent.">
+        <figcaption>Level 2: two buses and a score to beat.</figcaption>
+      </figure>
+      <figure>
+        <img src="assets/img/detail-3004.jpg" width="1600" height="950" loading="lazy"
+             alt="A closer view of the town. Buses on two routes, cars at a junction, people waiting at stops.">
+        <figcaption>Up close: buses, people and traffic.</figcaption>
+      </figure>
+      <figure>
+        <img src="assets/img/schematic-3004.jpg" width="1600" height="950" loading="lazy"
+             alt="The same town as a simple diagram. Plain streets, coloured routes, and buses with their riders inside.">
+        <figcaption>The schematic view: just the routes.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="cta wrap">
+    <h2>Four maps, free in your browser</h2>
+    <p>The demo is the game's first three levels. Your progress is saved in your browser.</p>
+    <div class="actions">
+      <a class="btn primary" href="demo/">Play the free demo <span aria-hidden="true">&rarr;</span></a>
+      <a class="btn" id="wishlist2" href="#" target="_blank" rel="noopener" hidden>Wishlist on Steam <span aria-hidden="true">&nearr;</span></a>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <p>Good Service &middot; Full game in development.</p>
+    <p class="draft">Draft page: wording and pictures are not final.</p>
+  </div>
+</footer>
+
+<script>
+// The Steam store page. Both "Wishlist on Steam" links stay hidden while this is empty.
+var STEAM_WISHLIST_URL = "";
+if (STEAM_WISHLIST_URL) ["wishlist", "wishlist2"].forEach(function (id) {
+  var a = document.getElementById(id); a.href = STEAM_WISHLIST_URL; a.hidden = false;
+});
+</script>
+</body>
+</html>

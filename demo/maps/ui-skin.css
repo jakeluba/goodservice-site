@@ -1,0 +1,177 @@
+/* Base UI skin. The optional rectangular desktop shell overrides layout in maps/layout-shell.css. */
+:root{
+  --bg:#111310;--panel:#111310;--panel-2:#191c18;--surface:#1c201b;--surface-hi:#252a23;
+  --border:#343a31;--border-soft:#292e28;--text:#f2efe7;--muted:#a1a69c;--muted-2:#7b8178;
+  --accent:#ddb44f;--silver:#c4c8bf;--junction:#666c62;--bad:#f06e69;--good:#7dbb84;
+  /* One control/typography scale for the skin and desktop shell. These
+     match the existing action-button, body and helper-text sizes. */
+  --ui-control-size:36px;--ui-text-size:14px;--ui-small-text-size:13px;--ui-symbol-size:18px;
+  --display:'Oxanium','UI Symbols',system-ui,-apple-system,sans-serif;
+  --sans:'Oxanium','UI Symbols',system-ui,-apple-system,sans-serif;
+  --mono:'Oxanium','UI Symbols',system-ui,-apple-system,sans-serif;--pixel:var(--sans);color-scheme:dark;
+}
+*{box-sizing:border-box;scrollbar-color:var(--border) transparent}
+body{background:linear-gradient(135deg,#0f110e,#141714 72%);color:var(--text);font-family:var(--sans);font-size:var(--ui-text-size);letter-spacing:.002em}
+button,input,select,textarea{font:inherit}
+#app,#topBar,#bottomBar,#statusLine{background:transparent!important}
+#topBar,#bottomBar,#statusLine,#scoreDistChart{box-shadow:none!important}
+#topBar{border-bottom:0!important}#bottomBar{border-top:0!important}
+#statusLine{border-bottom:0!important;color:var(--muted)!important;font-family:var(--sans)!important;letter-spacing:.005em!important}
+h1{margin:0!important;color:var(--text)!important;font-family:var(--display)!important;font-weight:610!important;letter-spacing:-.025em!important;line-height:1!important;text-transform:none!important}
+.accent{color:var(--text)!important}.row{gap:9px!important}
+.card-title,#solutionHistoryLabel{color:var(--text)!important;font-family:var(--display)!important;font-size:14px!important;font-weight:580!important;letter-spacing:0!important;line-height:1.2!important;text-transform:none!important}
+.remaining-label,.par-line,.hint,.od-section-title,.od-path{color:var(--muted)!important}
+.remaining-label{font-family:var(--sans)!important;font-size:12px!important}.hint{font-family:var(--sans)!important;font-size:var(--ui-small-text-size)!important;line-height:1.45!important}.par-line{font-size:12px!important}
+.icon-btn,.score-chip,.info-panel,.budget-btn,.action-btn,.chip,.chip button,.score-dist-chart,.clock-badge,.debug-toggle-btn,.solution-history-card,.od-edge-bar-wrap,.score-dist-swatch{border-radius:0!important;box-shadow:none!important}
+.icon-btn,.budget-btn,.action-btn{background:var(--surface)!important;border:1px solid var(--border-soft)!important;color:var(--text)!important;font-family:var(--sans)!important;font-weight:520!important;transition:background .12s,border-color .12s,color .12s!important}
+.icon-btn:hover,.budget-btn:hover,.action-btn:hover{background:var(--surface-hi)!important;border-color:var(--border)!important}
+.icon-btn{font-family:var(--display)!important;font-size:12px!important;letter-spacing:.01em!important}
+.budget-btn,.action-btn{min-height:var(--ui-control-size);padding:8px 11px!important;font-size:12.5px!important}
+.budget-btn.active{background:var(--accent)!important;border-color:var(--accent)!important;color:#18160f!important}
+.action-btn.ok,.perf-btn.active,.visibility-btn.active{background:rgba(125,187,132,.14)!important;border-color:rgba(125,187,132,.55)!important;color:var(--good)!important}
+.action-btn.warn{border-color:rgba(240,110,105,.55)!important;color:var(--bad)!important}
+
+/* Use symbols for obvious actions; original text remains in the DOM. */
+#resetBtn,#cancelBtn,#nextLevelBtn,#closeInfoBtn,#closeOdBtn,#closeSettingsBtn,#closeTimetableBtn{min-width:36px!important;padding-left:9px!important;padding-right:9px!important;font-size:0!important}
+#resetBtn::before{content:'↺';font-size:19px}#cancelBtn::before{content:'×';font-size:21px}#nextLevelBtn::before{content:'→';font-size:19px}
+#closeInfoBtn::before,#closeOdBtn::before,#closeSettingsBtn::before,#closeTimetableBtn::before{content:'×';font-size:20px}
+#debugToggleBtn{font-size:0!important;min-width:38px;text-align:center}#debugToggleBtn::before{content:'</>';font-family:var(--mono)!important;font-size:12px;letter-spacing:-.08em}#debugToggleBtn.active{border-color:rgba(221,180,79,.75)!important;color:var(--accent)!important}
+
+.score-chip{background:transparent!important;border:0!important;color:var(--text)!important;padding:0!important;font-family:var(--display)!important;font-weight:570!important;font-variant-numeric:tabular-nums lining-nums;letter-spacing:-.035em!important;line-height:1!important}
+.score-chip.ok{color:var(--good)!important}.score-chip.bad{color:var(--bad)!important}
+.score-chip .score-unit{color:var(--muted)!important;font-family:var(--sans)!important;font-weight:430!important;letter-spacing:0!important;margin-left:6px!important}
+/* Secondary score expressed as PAR / travel time. No extra card or badge. */
+.score-chip .score-percent{
+  margin-left:13px!important;padding-left:12px!important;
+  border-left:1px solid var(--border-soft)!important;
+  color:var(--muted)!important;font:600 var(--ui-text-size)/1 var(--display)!important;
+  letter-spacing:0!important;font-variant-numeric:tabular-nums;
+  vertical-align:baseline;white-space:nowrap;
+}
+.score-chip.ok .score-percent{color:var(--good)!important}
+
+.info-panel{background:rgba(23,27,22,.975)!important;border:1px solid var(--border)!important;padding:18px!important}.info-panel .card-title{font-size:16px!important;margin-bottom:14px!important}
+.clock-badge,.debug-toggle-btn{background:rgba(17,19,16,.95)!important;border:1px solid var(--border)!important;font-size:12px!important;padding:6px 9px!important}
+.score-dist-chart{background:transparent!important;border:0!important;border-top:1px solid var(--border-soft)!important}.score-dist-chart .card-title{margin-bottom:8px!important}.score-dist-legend{color:var(--muted)!important;font-size:12px!important;gap:14px!important}
+
+#routesRow{padding-top:11px!important}.chip{min-width:0!important;min-height:52px;background:transparent!important;border:0!important;border-bottom:1px solid var(--border-soft)!important;padding:9px 0!important;gap:8px!important}
+.chip-dot{width:4px!important;height:34px!important;border-radius:0!important;flex:0 0 4px!important}
+.chip-freq{flex:1 1 auto!important;min-width:0!important;color:var(--text)!important;font-family:var(--sans)!important;font-size:12px!important;line-height:1.14!important;font-variant-numeric:tabular-nums}
+.chip-freq>div:first-child{font-family:var(--display)!important;font-size:14px!important;font-weight:590!important;letter-spacing:-.01em!important;line-height:1.05!important}
+.chip-spare{color:var(--muted)!important;font-family:var(--sans)!important;font-size:12px!important;margin-top:3px!important;line-height:1!important}
+.chip .count{width:24px!important;color:var(--text)!important;font-family:var(--display)!important;font-size:18px!important;font-weight:540!important;font-variant-numeric:tabular-nums}
+.chip button{width:32px!important;height:32px!important;background:var(--surface)!important;border:0!important;color:var(--text)!important;font-family:var(--display)!important;font-size:18px!important;font-weight:400!important}.chip button:hover{background:var(--surface-hi)!important}
+.chip .route-eye-btn{width:27px!important;padding:0!important;margin-left:0!important;background:transparent!important;color:var(--muted)!important}.chip .route-eye-btn{font-size:16px!important}.chip .route-eye-btn:hover{color:var(--text)!important}
+/* One readable outlined eye in portrait and landscape; slash only when hidden. */
+.chip .route-eye-icon{display:block;width:var(--ui-symbol-size);height:var(--ui-symbol-size);pointer-events:none;margin:auto}
+.chip .route-eye-slash{display:none}
+.chip .route-eye-btn.off .route-eye-slash{display:block}
+#routesRow .chip .route-delete{color:var(--bad)!important}
+
+#solutionHistoryWrap{margin-top:18px!important;padding-top:14px!important;border-top:1px solid var(--border-soft)!important}#solutionHistoryLabel{margin:0 0 10px!important}#solutionHistory{gap:8px!important;padding-bottom:2px!important}
+.solution-history-card{background:rgba(255,255,255,.014)!important;border:1px solid var(--border-soft)!important;padding:6px!important;transition:background .12s,border-color .12s!important}.solution-history-card:hover{background:rgba(255,255,255,.035)!important;border-color:var(--border)!important}.solution-history-card svg{margin:0 auto!important}
+.solution-history-freqs{color:var(--muted)!important;font-family:var(--sans)!important;font-size:11.5px!important;line-height:1.25!important;margin-top:5px!important;opacity:.88!important}.solution-history-score{color:var(--text)!important;font-family:var(--display)!important;font-size:12.5px!important;font-weight:570!important;font-variant-numeric:tabular-nums;letter-spacing:-.01em!important;margin-top:4px!important}
+.od-row{border-color:var(--border-soft)!important;padding:9px 0!important}.od-head{font-family:var(--sans)!important;font-size:13px!important}.od-path{font-size:12px!important}.od-edge-bar-wrap{background:rgba(255,255,255,.045)!important}.tt-table{font-family:var(--mono)!important;font-size:12px!important}.tt-table th,.tt-table td{border-color:var(--border-soft)!important;padding:7px 8px!important}.tt-table th:first-child,.tt-table td:first-child{background:var(--panel-2)!important}
+
+@media (orientation:landscape){
+  #app{grid-template-rows:auto auto auto minmax(0,1fr)!important}
+  #topBar,#statusLine,#scoreDistChart,#bottomBar{border-left:0!important;border-right:0!important;box-shadow:none!important}
+  #topBar{grid-column:1!important;grid-row:1!important;padding:clamp(20px,1.65vw,28px) clamp(16px,1.35vw,22px) 15px!important;flex-direction:column!important;align-items:stretch!important;justify-content:flex-start!important;gap:16px!important}
+  #topBar h1{width:100%;font-size:clamp(24px,1.8vw,30px)!important}
+  #topBar>.row{width:100%;display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:7px!important;align-items:stretch!important}
+  #scoreChip{width:100%;grid-column:1/-1;grid-row:1;margin:0 0 6px!important;padding:0 0 13px!important;border-bottom:1px solid var(--border-soft)!important;font-size:clamp(34px,2.7vw,44px)!important}
+  /* #timetableBtn is inserted into the DOM by maps/index.js, right after
+     #odBtn -- give it an explicit cell alongside the other three instead of
+     leaving it unplaced, which fell through to CSS grid auto-placement and
+     landed it alone on its own row below #odBtn. */
+  #scoreChip .score-unit{font-size:clamp(13px,1vw,16px)!important}#odBtn{grid-column:1;grid-row:2}#timetableBtn{grid-column:2;grid-row:2}#infoBtn{grid-column:3;grid-row:2}#settingsBtn{grid-column:4;grid-row:2}
+  #topBar .icon-btn{width:100%!important;height:clamp(38px,2.7vw,44px)!important;font-size:12px!important}
+  #statusLine{grid-column:1!important;grid-row:2!important;padding:0 clamp(16px,1.35vw,22px) 15px!important;text-align:left!important;font-size:12.5px!important;line-height:1.45!important;border-bottom:1px solid var(--border-soft)!important}
+  #scoreDistChart{grid-column:1!important;grid-row:3!important;align-self:start!important;margin:0 clamp(16px,1.35vw,22px)!important;padding:12px 0!important;max-height:22vh!important;overflow-y:auto!important}
+
+  /* Existing bottom-bar children become direct grid items. Routes stay right;
+     Tried networks occupies the remaining lower-left space, as in template. */
+  #bottomBar{display:contents!important}
+  #bottomBar>.row.between{grid-column:3!important;grid-row:1!important;align-self:start!important;margin:0!important;padding:clamp(20px,1.65vw,28px) clamp(16px,1.35vw,22px) 10px!important;flex-direction:column!important;align-items:stretch!important;gap:9px!important}
+  #bottomBar>.row.between>.row{justify-content:space-between!important;flex-wrap:wrap!important}#bottomBar .remaining-label{font-size:12px!important;line-height:1.25!important}#bottomBar .action-btn{min-height:34px!important;padding:7px 10px!important}
+  #routesRow{grid-column:3!important;grid-row:2/-1!important;display:flex!important;flex-direction:column!important;gap:0!important;min-width:0!important;min-height:0!important;overflow-y:auto!important;overflow-x:hidden!important;padding:8px clamp(16px,1.35vw,22px) 18px!important}.chip{width:100%!important;flex:0 0 auto!important}
+  #solutionHistoryWrap{grid-column:1!important;grid-row:4!important;align-self:stretch!important;min-width:0!important;min-height:0!important;flex-direction:column!important;margin:0 clamp(16px,1.35vw,22px)!important;padding:14px 0 16px!important;overflow:hidden!important}
+  #solutionHistoryWrap:not([style*="display: none"]){display:flex!important}
+  #solutionHistoryWrap[style*="display: none"]{display:none!important}
+  #solutionHistory{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important;flex:1 1 auto!important;min-height:0!important;max-height:none!important;overflow-y:auto!important;overflow-x:hidden!important;align-content:start!important}
+  #solutionHistory .solution-history-card{width:auto!important;min-width:0!important}.solution-history-card svg{width:100%!important;height:auto!important;aspect-ratio:62/35!important}
+}
+
+@media (orientation:portrait){
+  body{font-size:13px}#topBar{padding:11px 13px!important;gap:9px!important}#topBar h1{font-size:17px!important}#topBar>.row{gap:6px!important}.score-chip{width:auto;font-size:17px!important}.score-chip .score-unit{font-size:11px!important;margin-left:4px!important}.icon-btn{width:32px!important;height:32px!important;font-size:11px!important}#statusLine{padding:6px 13px 9px!important;font-size:12px!important}
+  #bottomBar{display:block!important;padding:9px 10px calc(9px + env(safe-area-inset-bottom))!important}#bottomBar .remaining-label{font-size:11px!important}.action-btn,.budget-btn{min-height:32px!important;font-size:11.5px!important;padding:6px 9px!important}
+  #routesRow{display:flex!important;flex-direction:row!important;gap:7px!important;overflow-x:auto!important;padding-top:8px!important}.chip{min-height:46px;border:1px solid var(--border-soft)!important;padding:7px!important;gap:6px!important;flex:0 0 auto!important}.chip-dot{width:4px!important;height:29px!important;flex-basis:4px!important}.chip-freq{font-size:11px!important}.chip-freq>div:first-child{font-size:12px!important}.chip-spare{font-size:10.5px!important;margin-top:2px!important}.chip .count{width:19px!important;font-size:15px!important}.chip button{width:27px!important;height:27px!important;font-size:15px!important}.chip .route-eye-btn,.chip .remove-btn{width:22px!important;font-size:13px!important}
+  #solutionHistoryWrap{display:block!important;position:static!important;margin:10px 0 0!important;padding:9px 0 0!important;overflow:visible!important}#solutionHistoryWrap[style*="display: none"]{display:none!important}#solutionHistoryLabel{font-size:12px!important;margin-bottom:7px!important}#solutionHistory{display:flex!important;flex-wrap:wrap!important;gap:6px!important;max-height:none!important;overflow-y:visible!important}.solution-history-card{padding:4px!important}.solution-history-score{font-size:11.5px!important;margin-top:3px!important}.solution-history-freqs{font-size:10.5px!important;margin-top:3px!important}
+  /* The always-on-top clock badge (top-left of the map, z-index 30) sits
+     directly over a panel's top-left corner in portrait -- panels only
+     dock to the side in landscape. Extra top padding here, instead of on
+     the map/badge itself, keeps every panel's title clear of it without
+     touching the badge's own always-visible-during-play behavior. */
+  .info-panel{padding:14px!important;padding-top:34px!important}.info-panel .card-title{font-size:14px!important}
+}
+
+/* Compact pictograms: text stays in aria-label/title, not on the surface. */
+#odBtn,#timetableBtn{font-family:var(--sans)!important;font-weight:430!important;line-height:1!important}
+#odBtn{font-size:20px!important}
+#timetableBtn{font-size:22px!important}
+
+/* Remaining fleet: one purpose-built transit pictogram per free vehicle.
+   The tiny front-view bus uses the shell palette and stays legible when stacked. */
+.fleet-icons{display:inline-flex!important;align-items:center!important;min-height:20px;padding:1px 5px 2px 0;color:var(--text)!important;overflow:visible}
+.fleet-icons.fleet-empty::after{content:'—';color:var(--muted);font-size:15px;line-height:1}
+.bus-glyph{position:relative;display:inline-block;width:22px;height:18px;flex:0 0 22px;border:0!important;background:transparent url('ui-bus-icon-rounded-front.svg') center/contain no-repeat!important;box-shadow:none!important}
+.bus-glyph+.bus-glyph{margin-left:-6px}
+/* A quiet backlight behind a newly returned bus: no scale or pulse.
+   Hold the glow briefly, then let it recede without moving the pictogram. */
+.bus-glyph.bus-returned{animation:fleet-bus-backlight 2.5s linear both}
+@keyframes fleet-bus-backlight{
+  0%,26%{filter:drop-shadow(0 0 3px color-mix(in srgb,var(--accent) 65%,transparent))
+                  drop-shadow(0 0 7px color-mix(in srgb,var(--accent) 35%,transparent))}
+  100%{filter:drop-shadow(0 0 3px transparent) drop-shadow(0 0 7px transparent)}
+}
+/* Reduce motion: steady highlight, cleared by the same short JS timeout. */
+@media (prefers-reduced-motion:reduce){.bus-glyph.bus-returned{animation:none;filter:drop-shadow(0 0 4px var(--accent))}}
+.bus-glyph::before,.bus-glyph::after{content:none!important}
+@media (orientation:portrait){.fleet-icons{padding-right:2px}.bus-glyph{width:19px;height:16px;flex-basis:19px}.bus-glyph+.bus-glyph{margin-left:-5px}}
+
+
+/* Developer mode stays map-first: one compact floating authoring panel. */
+.developer-panel{max-width:390px!important;max-height:calc(100% - 18px);overflow:auto}
+.developer-panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.developer-panel-head .card-title{margin:0!important}
+#closeDeveloperBtn{min-width:34px!important;min-height:34px!important;padding:5px 8px!important;font-size:18px!important}
+.developer-meta{display:flex;gap:12px;flex-wrap:wrap;margin:2px 0 14px;color:var(--muted);font-family:var(--mono);font-size:11.5px}
+.developer-subtitle{margin:0 0 7px;color:var(--text);font-size:12.5px;font-weight:580}
+.developer-skill-list{display:grid;grid-template-columns:1fr;gap:5px;margin-bottom:13px}
+.developer-skill-option{display:grid;grid-template-columns:18px 1fr;gap:7px;align-items:start;padding:5px 0;border-bottom:1px solid var(--border-soft);cursor:pointer}
+.developer-skill-option input{margin:2px 0 0}
+.developer-skill-option span{display:flex;flex-direction:column;gap:1px}
+.developer-skill-option strong{font-size:12.5px;font-weight:560;color:var(--text)}
+.developer-skill-option small{font-size:11.5px;line-height:1.3;color:var(--muted)}
+.developer-field-row{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:8px;margin:8px 0}
+.developer-field-row label,.developer-note-label{font-size:12px;color:var(--muted)}
+.developer-panel select,.developer-panel textarea{width:100%;box-sizing:border-box;background:var(--surface);border:1px solid var(--border-soft);border-radius:0;color:var(--text);font:12px var(--sans);padding:7px 8px}
+.developer-panel textarea{resize:vertical;min-height:78px;line-height:1.35;margin-top:5px}
+.developer-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+.developer-save-state{margin:8px 0 0;min-height:16px;color:var(--muted);font-size:11.5px;line-height:1.3}
+.developer-save-state[data-tone="good"]{color:var(--good)}
+.developer-save-state[data-tone="bad"]{color:var(--bad)}
+
+/* Network search (prototype): one floating panel, best-so-far list. */
+#networkSearchBtn{display:inline-flex;align-items:center;justify-content:center;line-height:1!important}
+.network-search-panel{max-height:calc(100% - 18px);overflow:auto}
+.network-search-help{margin:0 0 14px;padding-left:18px;color:var(--muted);font-size:12.5px;line-height:1.4}.network-search-help li+li{margin-top:5px}.network-search-help strong{color:var(--text);font-weight:560}
+.network-search-controls{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.network-search-controls .action-btn{min-width:34px;min-height:30px;padding:3px 8px!important}
+.network-search-status{color:var(--muted);font-family:var(--mono);font-size:11.5px}
+.network-search-list{display:grid;grid-template-columns:1fr;gap:0}
+.network-search-row{display:grid;grid-template-columns:92px minmax(0,1fr) auto;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--border-soft)}
+.network-search-score{font-family:var(--mono);font-size:13px;color:var(--text)}
+.network-search-shape{font-size:12px;color:var(--muted)}
+.network-search-breaks{display:block;margin-top:2px;color:var(--accent);font-size:11.5px}
+.network-search-row .action-btn{min-width:30px;padding:2px 8px!important}
