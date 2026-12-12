@@ -29,7 +29,11 @@ CNAME                  goodservicegame.com (GitHub Pages' custom domain)
 - Screenshots: captured with Playwright from the staged demo at
   deviceScaleFactor 2 (2560×1520), downscaled to 1600 px JPEG. They show
   player-style networks (from the certified candidate routes, not the
-  planner's witness routes) scoring 89.1% on map 3004 and 70.7% on map 2001.
+  planner's witness routes) on maps 3004 and 2001. The hero shot is clean (no
+  interface); only the 2001 shot keeps the score panel (70.7%), so people see
+  there is a score to chase.
+- Footer says "Full game in development". No mailing list or contact address
+  (owner, 2026-12-12).
 
 ## Updating the demo
 

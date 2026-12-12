@@ -34,6 +34,7 @@ section.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:
 .kicker{margin:0;font:600 12px/1 var(--font);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
 h1{margin:14px 0 12px;font:620 clamp(40px,6vw,60px)/1 var(--font);letter-spacing:-.03em}
 .pitch{margin:0 0 28px;font-size:18px;color:var(--muted);max-width:30em}
+.pitch-lead{display:block;margin-bottom:6px;color:var(--text);font-weight:560;font-size:20px}
 .note{margin:14px 0 0;font-size:13px;color:var(--muted)}
 .hero-shot{margin:0;border:1px solid var(--border)}
 
