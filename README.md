@@ -48,7 +48,8 @@ run the game's own check there: `node tools/check-demo-stage.cjs <playwright dir
 Size on 2026-12-12: 37 MB in 1,066 files (GitHub Pages: 1 GB per site,
 100 MB per file). Pictures carry no `?v=` cache parameter, so after a demo
 update that changes artwork, players may see old pictures until their
-browser cache expires (GitHub Pages caches for about 10 minutes).
+browser cache expires (GitHub Pages sets a short cache time, about 10
+minutes from memory; not checked).
 
 ## Going live (owner)
 

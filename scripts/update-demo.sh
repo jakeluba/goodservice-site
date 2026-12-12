@@ -14,10 +14,13 @@ site="$(cd "$(dirname "$0")/.." && pwd)"
 
 sha="$(git -C "$game" rev-parse HEAD)"
 dirty=""
-git -C "$game" diff --quiet HEAD -- || dirty=" (with uncommitted changes)"
+[ -z "$(git -C "$game" status --porcelain)" ] || dirty=" (with uncommitted or untracked changes)"
 
+# Copy beside demo/ first, so a failed copy leaves the old demo in place.
+rm -rf "$site/demo.new"
+cp -R "$game/demo-dist" "$site/demo.new"
 rm -rf "$site/demo"
-cp -R "$game/demo-dist" "$site/demo"
+mv "$site/demo.new" "$site/demo"
 printf '%s%s\nstaged %s\n' "$sha" "$dirty" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$site/demo/VERSION"
 
 # GitHub Pages limits: 100 MB per file, 1 GB per site.

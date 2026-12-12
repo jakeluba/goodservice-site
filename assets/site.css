@@ -49,6 +49,7 @@ h1{margin:14px 0 12px;font:620 clamp(40px,6vw,60px)/1 var(--font);letter-spacing
 
 h2{margin:0 0 20px;font:620 22px/1.2 var(--font);letter-spacing:-.01em}
 section.wrap{padding-top:48px;padding-bottom:48px}
+section.hero{padding-bottom:56px}
 .points,.shots,.cta{border-top:1px solid var(--border-soft)}
 
 .lines{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 40px}
@@ -77,4 +78,5 @@ figcaption{margin-top:8px;font-size:13px;color:var(--muted)}
   .btn{width:100%}
   .pitch{font-size:17px}
   section.wrap{padding-top:36px;padding-bottom:36px}
+  section.hero{padding-top:32px;padding-bottom:36px}
 }
