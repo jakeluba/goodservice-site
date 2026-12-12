@@ -1,0 +1,21 @@
+{
+ "sourceHash": "becd7df1a1a79f1e672df6c96eba060b433e5050112ec4c78027192ac6941620",
+ "framePx": 277,
+ "colours": [
+  "#f2b441",
+  "#35c9b0",
+  "#f0637a",
+  "#9c8ce0",
+  "#a1a69c"
+ ],
+ "kinds": [
+  "roof",
+  "cutaway",
+  "upper"
+ ],
+ "format": {
+  "type": "image/webp",
+  "quality": 0.95,
+  "ext": ".webp"
+ }
+}

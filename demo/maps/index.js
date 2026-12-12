@@ -1,0 +1,1280 @@
+/* Certified map catalogue. Keep this file data-light: paths only. */
+const MAP_LIBRARY = [
+  ["maps/level1/map-1003.js", "maps/level1/map-1004.js", "maps/level1/map-1005.js", "maps/level1/map-1006.js"],
+  ["maps/level2/map-2001.js", "maps/level2/map-2002.js", "maps/level2/map-2003.js", "maps/level2/map-2004.js", "maps/level2/map-2005.js"],
+  ["maps/level3/map-3001.js", "maps/level3/map-3002.js", "maps/level3/map-3003.js", "maps/level3/map-3004.js", "maps/level3/map-3005.js"],
+  ["maps/level4/map-4002.js", "maps/level4/map-4003.js", "maps/level4/map-4004.js"],
+  ["maps/level5/map-5002.js", "maps/level5/map-5003.js"],
+];
+
+// The web demo (maps/demo.js) ships only its own maps: the others are left
+// out of the catalogue, and a bus tier without any stays empty.
+if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) MAP_LIBRARY.forEach(function(files, i) {
+  MAP_LIBRARY[i] = files.filter(function(f) { return DEMO_MAPS.indexOf(f.match(/map-(\d+)\.js$/)[1]) >= 0; });
+});
+const LEVEL_POOLS = MAP_LIBRARY.map(function(){ return []; });
+
+function registerGameMap(levelIndex, levelSpec) {
+  if (!Number.isInteger(levelIndex) || !LEVEL_POOLS[levelIndex])
+    throw new Error("Invalid map level index: " + levelIndex);
+  // Each map file registers itself while its own <script> runs, so its
+  // four-digit global ID (map-4001.js -> "4001") comes from that file name;
+  // shown next to the level name in debug mode.
+  const script = typeof document !== "undefined" ? document.currentScript : null;
+  const idMatch = script && /map-(\d{4})\.js/.exec(script.getAttribute("src") || "");
+  if (idMatch && levelSpec.mapId === undefined) levelSpec.mapId = idMatch[1];
+  // Visual climate travels with the existing terrain object on level changes.
+  if (levelSpec.cityTiles) levelSpec.cityTiles.climate = levelSpec.climate || 'temperate';
+  if (typeof mapSkillAnnotationForLevel === "function") {
+    const annotation = mapSkillAnnotationForLevel(levelSpec);
+    if (annotation) levelSpec.skillAnnotation = annotation;
+  }
+  LEVEL_POOLS[levelIndex].push(levelSpec);
+}
+
+// Bump when publishing map payloads, including starting-traffic snapshots.
+const MAP_ASSET_VERSION = 'charts18-20261212a';
+// The game plays the course (owner, 2026-11-23: levels are ordered map lists,
+// played in turn): every map is loaded, in catalogue order, and
+// maps/course.js then puts them in course order. Level 1 starts on map 1004,
+// whose first natural loop already matches the planner's best: a first level
+// "impossible not to beat" (Railbound; docs/research/TUTORIAL_RESEARCH.md).
+//
+// For tools only, ?tiers=1 loads one map per bus tier, picked as before the
+// course: the art, map-data and bake tools address maps by tier and by the
+// order of Math.random calls (tools/map-bake.cjs). The game never sets it.
+MAP_LIBRARY.forEach(function(mapFiles, levelIndex) {
+  if (!mapFiles.length && typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return;
+  if (!mapFiles.length) throw new Error("No maps registered for level " + (levelIndex + 1));
+  if (tierModeRequested()) {
+    const src = firstRunMapFile(levelIndex, mapFiles) || mapFiles[Math.floor(Math.random() * mapFiles.length)];
+    document.write('<script src="' + src + '?v=' + MAP_ASSET_VERSION + '"><\/script>');
+    return;
+  }
+  mapFiles.forEach(function(src) {
+    document.write('<script src="' + src + '?v=' + MAP_ASSET_VERSION + '"><\/script>');
+  });
+});
+if (!tierModeRequested()) document.write('<script src="maps/course.js?v=demo-20261212b"><\/script>');
+// Tier mode's first run opened Level 1 on map 1004, as the course does.
+function firstRunMapFile(levelIndex, mapFiles) {
+  if (levelIndex !== 0) return null;
+  let tips = true;
+  try {
+    tips = /(?:^|[?&])tutorial=1(?:&|$)/.test(location.search) || !localStorage.getItem("goodService.tutorial.v1");
+  } catch (err) {}
+  return tips ? mapFiles.find(function(f) { return /map-1004\.js$/.test(f); }) || null : null;
+}
+function tierModeRequested() {
+  try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
+}
+document.write('<script src="maps/bus-visual-experiments.js?v=streaks-20261212-4003"><\/script>');
+document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
+document.write('<script src="maps/route-undo.js?v=restore-20261130a"><\/script>');
+document.write('<script src="maps/lesson-traps.js?v=scoring18-20261211a"><\/script>');
+document.write('<script src="maps/lesson-debrief.js?v=lessons-20261208a"><\/script>');
+document.write('<script src="maps/hint-ladder.js?v=lessons-20261208a"><\/script>');
+document.write('<script src="maps/rule-checks-lib.js?v=rules-20261207a"><\/script>');
+document.write('<script src="maps/rule-checks.js?v=rules-20261207a"><\/script>');
+document.write('<script src="maps/route-notes.js?v=lessons-20261208a"><\/script>');
+document.write('<script src="maps/citaro-bus-data.js?v=arms-20261022a"><\/script>');
+document.write('<script src="maps/map-bake-data.js?v=bake-20261201a"><\/script>');
+document.write('<script src="maps/map-bake.js?v=bake-20261201a"><\/script>');
+document.write('<script src="maps/citaro-bus-tints.js?v=tints-20261108a"><\/script>');
+document.write('<script src="maps/citaro-bus.js?v=load-20261123a"><\/script>');
+document.write('<script src="maps/city-native-assets.js?v=flat-20261130a"><\/script>');
+document.write('<script src="maps/city-entrance-assets.js?v=props-20261022b"><\/script>');
+document.write('<script src="maps/city-whole-building-assets.js?v=roofs-20261201a"><\/script>');
+document.write('<script src="maps/city-climate.js?v=works-20261201a"><\/script>');
+document.write('<script src="maps/city-surface-policy.js?v=city-20261020a"><\/script>');
+document.write('<script src="maps/city-building-calibration.js?v=roofs-20261201a"><\/script>');
+document.write('<script src="maps/city-building-views.js?v=roofs-20261201a"><\/script>');
+document.write('<script src="maps/city-building-areas.js?v=roofs-20261201a"><\/script>');
+document.write('<script src="maps/city-scenery.js?v=noside-20261123a"><\/script>');
+document.write('<script src="maps/city-fallback-palette.js?v=pre265-veg-20261102a"><\/script>');
+document.write('<script src="maps/city-prop-views.js?v=resolution-20261024a"><\/script>');
+document.write('<script src="maps/city-building-roofs.js?v=merge-20261202a"><\/script>');
+document.write('<script src="maps/city-textures.js?v=retry-20261202b"><\/script>');
+document.write('<script src="maps/city-traffic-signals.js?v=resolution-20261024a"><\/script>');
+document.write('<script src="maps/city-lot-details.js?v=parking-20261130a"><\/script>');
+document.write('<script src="maps/city-street-art.js?v=noside-20261123a"><\/script>');
+document.write('<script src="maps/city-building-access.js?v=housing-20261201a"><\/script>');
+document.write('<script src="maps/city-driveways.js?v=housing-20261201a"><\/script>');
+
+window.addEventListener("load", function() {
+  const svg = document.getElementById("map");
+  if (!svg) return;
+
+  // Traffic/collision physics lives in game_with_real_city-8.html.  Do not
+  // wrap blockingDistanceAhead here: D1's two inline service berths and the
+  // junction/give-way precedence logic depend on the core function seeing its
+  // full argument/state set.
+
+  const routeStyle = document.createElement("style");
+  routeStyle.textContent =
+    ".route-line{stroke-linecap:round;stroke-linejoin:round;}" +
+    ".clock-badge{z-index:30!important;}" +
+    "#solutionHistoryWrap{display:none;padding-top:5px;border-top:1px solid var(--border);margin-top:5px;}" +
+    "#solutionHistoryLabel{font-family:var(--mono);font-size:8px;color:var(--muted);margin-bottom:3px;text-transform:uppercase;letter-spacing:.06em;}" +
+    "#solutionHistory{display:flex;gap:4px;overflow-x:auto;padding-bottom:1px;}" +
+    ".solution-history-card{position:relative;flex:0 0 auto;width:68px;background:#0E1A24;border:1px solid var(--border);border-radius:6px;padding:2px;}" +
+    ".solution-history-card svg{display:block;width:62px;height:35px;}" +
+    ".solution-history-freqs{display:flex;justify-content:center;gap:3px;flex-wrap:wrap;font-family:var(--mono);font-size:7px;line-height:1.05;margin-top:1px;}" +
+    ".solution-history-score{font-family:var(--mono);font-size:8px;color:var(--text);text-align:center;margin-top:1px;}" +
+    "#timetableContent{font-family:var(--mono);font-size:10px;}" +
+    ".tt-route{margin:0 0 14px;}" +
+    ".tt-route-head{font-weight:700;margin-bottom:5px;}" +
+    ".tt-scroll{overflow-x:auto;}" +
+    ".tt-table{border-collapse:collapse;white-space:nowrap;width:max-content;min-width:100%;}" +
+    ".tt-table th,.tt-table td{padding:3px 6px;border-bottom:1px solid var(--border);text-align:center;}" +
+    ".tt-table th:first-child,.tt-table td:first-child{text-align:left;position:sticky;left:0;background:var(--panel);}" +
+    ".tt-table td:nth-child(2){color:var(--muted);text-align:left;padding-left:0;}" +
+    ".tt-arrival-row td{color:var(--muted);border-bottom:0;}" +
+    ".tt-note{color:var(--muted);font-size:9px;margin:3px 0 0;}";
+  document.head.appendChild(routeStyle);
+
+  const solutionHistoryByLevel = {};
+  // Tried networks render best-first (see rememberCurrentSolution's sorted
+  // insert), but their "#N" numbering (the solution axis caption -- see
+  // maps/bus-visual-experiments.js's renderAxis) must stay pinned to the
+  // order each network was actually FIRST tried, not to display position --
+  // otherwise every later network shifts every earlier one's number, and
+  // the very first network ever tried keeps getting renumbered upward
+  // forever instead of staying "#1". Each entry gets its ordinal once, at
+  // creation, from this per-level counter; nothing else may renumber it.
+  const solutionOrdinalCounterByLevel = {};
+  const routesRow = document.getElementById("routesRow");
+  const solutionHistoryWrap = document.createElement("div");
+  solutionHistoryWrap.id = "solutionHistoryWrap";
+  solutionHistoryWrap.innerHTML = '<div id="solutionHistoryLabel">Tried networks</div><div id="solutionHistory"></div>';
+  if (routesRow) routesRow.insertAdjacentElement("afterend", solutionHistoryWrap);
+
+  const odBtn = document.getElementById("odBtn");
+  const timetableBtn = document.createElement("button");
+  timetableBtn.className = "icon-btn";
+  timetableBtn.id = "timetableBtn";
+  timetableBtn.setAttribute("aria-label", "Detailed timetables");
+  timetableBtn.title = "Detailed timetables";
+  timetableBtn.textContent = "▦";
+  if (odBtn) odBtn.insertAdjacentElement("afterend", timetableBtn);
+
+  const odPanel = document.getElementById("odPanel");
+  const timetablePanel = document.createElement("div");
+  timetablePanel.id = "timetablePanel";
+  timetablePanel.className = "info-panel hidden";
+  timetablePanel.innerHTML = '<p class="card-title">Timetables<button class="action-btn" id="closeTimetableBtn" style="padding:2px 8px;">Close</button></p><div id="timetableContent"></div>';
+  if (odPanel) odPanel.insertAdjacentElement("afterend", timetablePanel);
+
+  // Stop and place names come from the game's compactDisplayIds (Main, M1...).
+
+  function drawPlaceLabels(svgEl) {
+    svgEl.querySelectorAll(".place-centre-label").forEach(function(el) { el.remove(); });
+    const ids = compactDisplayIds();
+    Object.keys(GRAPH.places || {}).forEach(function(place) {
+      const stops = GRAPH.places[place] || [];
+      const rects = stops.map(function(stop) { return stopFootprintRect(stop); }).filter(Boolean);
+      if (!rects.length) return;
+      const cx = rects.reduce(function(sum, r) { return sum + r.cx; }, 0) / rects.length;
+      const cy = rects.reduce(function(sum, r) { return sum + r.cy; }, 0) / rects.length;
+      const overlapBounds = stops.map(function(stop) {
+        const corners = stopFootprintCells(stop).reduce(function(all, cell) {
+          return all.concat(cellCorners(cell[0], cell[1]));
+        }, []);
+        if (!corners.length) return null;
+        const xs = corners.map(function(p) { return p.x; });
+        const ys = corners.map(function(p) { return p.y; });
+        return {
+          minX: Math.min.apply(null, xs), maxX: Math.max.apply(null, xs),
+          minY: Math.min.apply(null, ys), maxY: Math.max.apply(null, ys)
+        };
+      }).filter(function(r) {
+        return r && cx >= r.minX && cx <= r.maxX && cy >= r.minY && cy <= r.maxY;
+      });
+      const labelY = overlapBounds.length
+        ? Math.max.apply(null, overlapBounds.map(function(r) { return r.maxY; })) + 4
+        : cy;
+      const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
+      label.setAttribute("class", "node-sublabel place-centre-label");
+      label.setAttribute("data-place", place);  // found by maps/unserved-place-marks.js
+      label.setAttribute("x", cx.toFixed(1));
+      label.setAttribute("y", labelY.toFixed(1));
+      label.setAttribute("dominant-baseline", "central");
+      // As a style: the .node-sublabel rule's muted fill outranks a fill
+      // attribute, and a place's name belongs in the colour of its stops.
+      label.style.fill = PLACE_COLORS[place] || "#EAF2F5";
+      label.setAttribute("font-weight", "700");
+      label.setAttribute("stroke", "#0E1A24");
+      label.setAttribute("stroke-width", "0.8");
+      label.setAttribute("paint-order", "stroke");
+      label.setAttribute("pointer-events", "none");
+      label.textContent = ids.names[place] || ids.places[place] || place;
+      svgEl.appendChild(label);
+    });
+  }
+
+  // Map text is sized only by `font-size: var(--map-text-user-size, 9px)
+  // !important`, set on the root SVG (syncMapTextScreenSize). Reading it there
+  // avoids forcing a style recalc of the half-built map once per stop.
+  function mapTextFontSize(txt) {
+    const svg = txt.ownerSVGElement;
+    if (svg && txt.isConnected && ["map", "mapDynamic", "mapLabels"].includes(svg.id)) {
+      const size = parseFloat(svg.style.getPropertyValue("--map-text-user-size"));
+      return size > 0 ? size : 9;
+    }
+    return parseFloat(getComputedStyle(txt).fontSize);
+  }
+
+  // Developer labels (TGT over LRD) below an anchor stop, one column per
+  // running route there (the anchor badges they sat under are gone).
+  function fitLayoverLabels(root, nodeId) {
+    const devLabels = Array.from(root.querySelectorAll(".dwell-next-slot"));
+    if (!devLabels.length) return;
+    const fontSize = mapTextFontSize(devLabels[0]) || 6;
+    const firstY = Math.min.apply(null, devLabels.map(function(el) { return parseFloat(el.getAttribute("y")) || 0; })) + fontSize * 0.5;
+    const activeAtNode = routes.filter(function(r) {
+      return r.buses > 0 && (r.route.displayAnchor1 === nodeId || r.route.displayAnchor2 === nodeId);
+    });
+    const lineSpacing = fontSize * 1.15;
+    const columnSpacing = fontSize * 3.75;
+    const startX = -((activeAtNode.length - 1) * columnSpacing) / 2;
+    activeAtNode.forEach(function(r, i) {
+      const x = startX + i * columnSpacing;
+      [["anchorTarget-", 0], ["anchorLrd-", 1]].forEach(function(spec) {
+        const el = root.querySelector("#" + spec[0] + nodeId + "-" + r.id);
+        if (!el) return;
+        el.setAttribute("x", x.toFixed(2));
+        el.setAttribute("y", (firstY + spec[1] * lineSpacing).toFixed(2));
+        el.style.transform = "none";
+      });
+    });
+  }
+
+  function compactODEdgeRows() {
+    const rows = Array.from(document.querySelectorAll("#odContent .od-edge-row"));
+    if (!rows.length) return;
+    const ids = compactDisplayIds();
+    // renderODPanel emits one row per route edge, and route edges are now
+    // one per tile step (positionsFromTiles), so each endpoint arrives as a
+    // "col,row" tile coordinate rather than a graph node id. Resolve stop
+    // tiles back to their stop names so rows break at, and are labelled
+    // by, real stops instead of running through them as raw coordinates.
+    function stopAt(node) {
+      if (STOP_TILE_TO_NAME && STOP_TILE_TO_NAME[node]) return STOP_TILE_TO_NAME[node];
+      return GRAPH.nodeTypes && GRAPH.nodeTypes[node] === "stop" ? node : null;
+    }
+    function displayNode(node) { const stop = stopAt(node); return stop ? (ids.stops[stop] || stop) : node; }
+    let group = null;
+    rows.forEach(function(row) {
+      const children = row.children;
+      if (children.length < 3) { group = null; return; }
+      const match = children[0].textContent.trim().match(/^(R\d+)\s+(.+)→(.+)$/);
+      if (!match) { group = null; return; }
+      const route = match[1], from = match[2], to = match[3];
+      const value = children[children.length - 1].textContent.trim();
+      const sharedIsStop = !!stopAt(from);
+      if (group && group.route === route && group.to === from && group.value === value && !sharedIsStop) {
+        group.to = to;
+        group.row.children[0].textContent = route + " " + displayNode(group.from) + "→" + displayNode(to);
+        row.remove();
+      } else {
+        children[0].textContent = route + " " + displayNode(from) + "→" + displayNode(to);
+        group = { route: route, from: from, to: to, value: value, row: row };
+      }
+    });
+  }
+
+  if (typeof legPathString === "function") {
+    legPathString = function(leg) {
+      const ids = compactDisplayIds();
+      const from = ids.stops[leg.board] || leg.board;
+      const to = ids.stops[leg.alight] || leg.alight;
+      return from === to ? from : from + " \u2192 " + to;
+    };
+  }
+
+  // Whole minutes past the hour (owner, 2026-11-29: no seconds).
+  function formatTimetableMinute(value) {
+    return String(Math.round(mod(value, 60.0)) % 60).padStart(2, "0");
+  }
+
+  function renderTimetablePanel() {
+    const content = document.getElementById("timetableContent");
+    if (!content) return;
+    const contexts = lastFeasibleResult && lastFeasibleResult.contexts;
+    if (!contexts || !contexts.length) {
+      content.innerHTML = "<p class='hint' style='margin:0;'>Complete a scoreable network to see its optimized timetable.</p>";
+      return;
+    }
+    const active = routes.filter(function(r) { return r.buses > 0; });
+    const ids = compactDisplayIds();
+    let html = "<p class='tt-note'>Departures, in minutes past the hour; the hour repeats. Buses wait at the timing stops, which also show arrivals (grey).</p>";
+    contexts.forEach(function(rc, i) {
+      const live = active[i];
+      const color = live ? live.color : "#EAF2F5";
+      const stops = stopsOn(rc.route);
+      const anchors = [rc.route.anchor1, rc.route.anchor2].filter(Boolean);
+      const trips = dispatchTimes(rc.frequency, rc.offset);
+      html += "<div class='tt-route'><div class='tt-route-head' style='color:" + color + ";'>R" + (live && typeof routeNumberOf === "function" ? routeNumberOf(live) : i + 1) + " &middot; " + rc.frequency + "/h &middot; " + rc.buses + " bus" + (rc.buses === 1 ? "" : "es") + "</div>";
+      html += "<div class='tt-scroll'><table class='tt-table'><thead><tr><th>Stop</th><th></th>";
+      trips.forEach(function(_, trip) { html += "<th>T" + (trip + 1) + "</th>"; });
+      html += "</tr></thead><tbody>";
+      stops.forEach(function(stop) {
+        const name = ids.stops[stop] || stop;
+        if (anchors.includes(stop)) {
+          const arrivals = arrivalTimesAtStop(rc, stop);
+          html += "<tr class='tt-arrival-row'><td>" + name + "</td><td>arr</td>";
+          for (let trip = 0; trip < trips.length; trip++) {
+            // At the first stop, the bus departing on THIS trip is the same
+            // physical vehicle that arrived rc.buses trip-slots earlier (each
+            // of the rc.buses vehicles handles every rc.buses-th slot -- see
+            // eventDwellTime's identical previousTrip=mod(trip-rc.buses,...)).
+            // A fixed "-1" paired the departure with an unrelated vehicle's
+            // arrival from a different point in the cycle.
+            const arrivalTrip = stop === stops[0] ? mod(trip - rc.buses, trips.length) : trip;
+            html += "<td>" + formatTimetableMinute(arrivals[arrivalTrip]) + "</td>";
+          }
+          html += "</tr>";
+        }
+        const departures = dispatchTimesAtStop(rc, stop);
+        html += "<tr><td>" + (anchors.includes(stop) ? "" : name) + "</td><td>dep</td>";
+        for (let trip = 0; trip < trips.length; trip++) html += "<td>" + formatTimetableMinute(departures[trip]) + "</td>";
+        html += "</tr>";
+      });
+      html += "</tbody></table></div></div>";
+    });
+    content.innerHTML = html;
+  }
+
+  timetableBtn.onclick = function() {
+    timetablePanel.classList.toggle("hidden");
+    ["odPanel", "infoPanel", "settingsPanel"].forEach(function(id) {
+      const el = document.getElementById(id);
+      if (el) el.classList.add("hidden");
+    });
+    if (!timetablePanel.classList.contains("hidden")) renderTimetablePanel();
+  };
+  document.getElementById("closeTimetableBtn").onclick = function(e) {
+    e.stopPropagation();
+    timetablePanel.classList.add("hidden");
+  };
+  document.addEventListener("click", function(e) {
+    if (["odBtn", "infoBtn", "settingsBtn"].includes(e.target && e.target.id)) timetablePanel.classList.add("hidden");
+  });
+
+  if (typeof platformConflictMessage === "function") {
+    platformConflictMessage = function(result) {
+      const conflicts = (result && result.platformConflicts) || [];
+      if (!conflicts.length) return "";
+      const ids = compactDisplayIds();
+      const byStop = {};
+      conflicts.forEach(function(c) {
+        if (!byStop[c.stop]) byStop[c.stop] = { count: 0, total: 0 };
+        byStop[c.stop].count += 1;
+        byStop[c.stop].total += Number(c.shortfall || 0);
+      });
+      const parts = Object.keys(byStop).map(function(stop) {
+        const item = byStop[stop];
+        return item.count + " times/h at " + (ids.stops[stop] || stop) + ", avg " + (item.total / item.count).toFixed(1) + " min";
+      });
+      return "Platform occupancy overlaps: " + parts.join("; ");
+    };
+  }
+
+  const statusLine = document.getElementById("statusLine");
+  if (statusLine) {
+    const trimOverlapDelay = function() {
+      const text = statusLine.textContent;
+      const trimmed = text.replace(/\s*Included overlap delay:\s*[0-9.]+\s*min\/passenger\.?/g, "");
+      if (trimmed !== text) statusLine.textContent = trimmed;
+    };
+    new MutationObserver(trimOverlapDelay).observe(statusLine, { childList: true, characterData: true, subtree: true });
+  }
+
+  function roundRenderedRouteTurns(svgEl) {
+    function segment(line) {
+      const a = { x: Number(line.getAttribute("x1")), y: Number(line.getAttribute("y1")) };
+      const b = { x: Number(line.getAttribute("x2")), y: Number(line.getAttribute("y2")) };
+      const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+      return { line: line, a: a, b: b, dx: dx, dy: dy, len: len, ux: dx / len, uy: dy / len };
+    }
+    function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+    function turn(a, b) {
+      if (!a.len || !b.len) return null;
+      const dot = a.ux * b.ux + a.uy * b.uy;
+      const cross = a.ux * b.uy - a.uy * b.ux;
+      if (Math.abs(dot) > 0.12 || Math.abs(cross) < 0.9) return null;
+      const den = a.dx * b.dy - a.dy * b.dx;
+      if (Math.abs(den) < 1e-9) return null;
+      const qx = b.a.x - a.a.x, qy = b.a.y - a.a.y;
+      const tt = (qx * b.dy - qy * b.dx) / den;
+      const corner = { x: a.a.x + a.dx * tt, y: a.a.y + a.dy * tt };
+      if (dist(corner, a.b) > TILE || dist(corner, b.a) > TILE) return null;
+      const radius = Math.min(TILE * 0.5, a.len * 0.5, b.len * 0.5);
+      if (radius < 0.75) return null;
+      return {
+        corner: corner,
+        inX: a.ux, inY: a.uy,
+        outX: b.ux, outY: b.uy,
+        before: { x: corner.x - a.ux * radius, y: corner.y - a.uy * radius },
+        after: { x: corner.x + b.ux * radius, y: corner.y + b.uy * radius },
+        radius: radius,
+        sweep: cross > 0 ? 1 : 0
+      };
+    }
+    function replaceRun(lines) {
+      if (lines.length < 2) return;
+      const segs = lines.map(segment).filter(function(s) { return s.len > 1e-9; });
+      if (segs.length < 2) return;
+      const turns = [];
+      const closed = dist(segs[segs.length - 1].b, segs[0].a) < TILE;
+      const closingTurn = closed ? turn(segs[segs.length - 1], segs[0]) : null;
+      const start = closingTurn ? closingTurn.after : segs[0].a;
+      let d = "M " + start.x.toFixed(1) + " " + start.y.toFixed(1);
+      for (let i = 0; i < segs.length - 1; i++) {
+        const t = turn(segs[i], segs[i + 1]);
+        if (t) {
+          turns.push(t);
+          d += " L " + t.before.x.toFixed(1) + " " + t.before.y.toFixed(1) +
+            " A " + t.radius.toFixed(1) + " " + t.radius.toFixed(1) + " 0 0 " + t.sweep + " " +
+            t.after.x.toFixed(1) + " " + t.after.y.toFixed(1);
+        } else {
+          d += " L " + segs[i].b.x.toFixed(1) + " " + segs[i].b.y.toFixed(1);
+          if (dist(segs[i].b, segs[i + 1].a) > 0.5)
+            d += " L " + segs[i + 1].a.x.toFixed(1) + " " + segs[i + 1].a.y.toFixed(1);
+        }
+      }
+      if (closingTurn) {
+        turns.push(closingTurn);
+        d += " L " + closingTurn.before.x.toFixed(1) + " " + closingTurn.before.y.toFixed(1) +
+          " A " + closingTurn.radius.toFixed(1) + " " + closingTurn.radius.toFixed(1) + " 0 0 " + closingTurn.sweep + " " +
+          closingTurn.after.x.toFixed(1) + " " + closingTurn.after.y.toFixed(1) + " Z";
+      } else {
+        d += " L " + segs[segs.length - 1].b.x.toFixed(1) + " " + segs[segs.length - 1].b.y.toFixed(1);
+      }
+      const first = lines[0];
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", d);
+      path.setAttribute("class", "route-line route-rounded-path" + (first.classList.contains("route-draft-line") ? " route-draft-line" : ""));
+      path.setAttribute("fill", "none");
+      path.setAttribute("stroke", first.getAttribute("stroke") || "currentColor");
+      path.__routeTurns = turns;
+      const dash = first.getAttribute("stroke-dasharray");
+      if (dash) path.setAttribute("stroke-dasharray", dash);
+      // The draft line's arrow gaps (drawRouteLines) live in a mask.
+      const mask = first.getAttribute("mask");
+      if (mask) path.setAttribute("mask", mask);
+      // This run's own <line> elements carry data-route-id (set by
+      // drawRouteLines in game_with_real_city-8.html) so the route-drag
+      // overlay can dim the specific route being edited -- without copying
+      // it here, that identity is lost the moment lines get merged into a
+      // rounded path, which is what actually renders on screen.
+      const routeId = first.getAttribute("data-route-id");
+      if (routeId !== null) path.setAttribute("data-route-id", routeId);
+      first.parentNode.insertBefore(path, first);
+      lines.forEach(function(line) { line.remove(); });
+    }
+
+    const lines = Array.from(svgEl.querySelectorAll("line.route-line"));
+    let run = [];
+    lines.forEach(function(line) {
+      if (!run.length) { run.push(line); return; }
+      const prev = run[run.length - 1];
+      const sameStyle = prev.getAttribute("stroke") === line.getAttribute("stroke") &&
+        prev.getAttribute("stroke-dasharray") === line.getAttribute("stroke-dasharray") &&
+        prev.parentNode === line.parentNode;
+      const ps = segment(prev), cs = segment(line);
+      if (sameStyle && ps.len && cs.len && dist(ps.b, cs.a) < TILE) run.push(line);
+      else { replaceRun(run); run = [line]; }
+    });
+    replaceRun(run);
+  }
+
+  // Exposed so the route-drag overlay (maps/route-drag-edit.js, a separate
+  // script/closure) can round its own candidate-preview lines the exact
+  // same way a committed route is rounded here, instead of drawing its own
+  // sharp-cornered approximation of that look. Pure geometry over whatever
+  // svgEl is passed in -- only reads/writes that element's own
+  // line.route-line children, no dependency on this being the main map.
+  window.roundRenderedRouteTurns = roundRenderedRouteTurns;
+
+  function alignFrequencyArrowsToRoundedRoutes(svgEl) {
+    const paths = Array.from(svgEl.querySelectorAll("path.route-rounded-path")).filter(function(path) {
+      return !path.getAttribute("stroke-dasharray") && path.__routeTurns && path.__routeTurns.length;
+    });
+    if (!paths.length) return;
+
+    const arrowGroups = Array.from(svgEl.children).filter(function(el) {
+      if (el.tagName.toLowerCase() !== "g" || !el.children.length) return false;
+      return Array.from(el.children).every(function(child) {
+        return child.tagName.toLowerCase() === "polygon" && /^translate\(/.test(child.getAttribute("transform") || "");
+      });
+    });
+    arrowGroups.forEach(function(group) {
+      Array.from(group.children).forEach(function(arrow) {
+        const fill = arrow.getAttribute("fill");
+        const path = paths.find(function(candidate) { return candidate.getAttribute("stroke") === fill; });
+        if (!path) return;
+        const match = (arrow.getAttribute("transform") || "").match(/translate\(([-0-9.]+),([-0-9.]+)\)/);
+        if (!match) return;
+        const ax = Number(match[1]), ay = Number(match[2]);
+        let best = null;
+
+        path.__routeTurns.forEach(function(t) {
+          const vx = ax - t.corner.x, vy = ay - t.corner.y;
+          const inBack = -(vx * t.inX + vy * t.inY);
+          const outForward = vx * t.outX + vy * t.outY;
+          const inSide = Math.abs(vx * t.inY - vy * t.inX);
+          const outSide = Math.abs(vx * t.outY - vy * t.outX);
+          let progress = null, error = Infinity;
+          if (inBack >= -0.5 && inBack <= t.radius + 0.5 && inSide <= 1.5) {
+            progress = (t.radius - Math.max(0, Math.min(t.radius, inBack))) / (2 * t.radius);
+            error = inSide;
+          }
+          if (outForward >= -0.5 && outForward <= t.radius + 0.5 && outSide <= 1.5 && outSide < error) {
+            progress = (t.radius + Math.max(0, Math.min(t.radius, outForward))) / (2 * t.radius);
+            error = outSide;
+          }
+          if (progress !== null && (!best || error < best.error)) best = { t: t, progress: progress, error: error };
+        });
+        if (!best) return;
+
+        const t = best.t;
+        const centreX = t.before.x + t.outX * t.radius;
+        const centreY = t.before.y + t.outY * t.radius;
+        const startAngle = Math.atan2(t.before.y - centreY, t.before.x - centreX);
+        const dir = t.sweep ? 1 : -1;
+        const angle = startAngle + dir * Math.PI * 0.5 * best.progress;
+        const x = centreX + Math.cos(angle) * t.radius;
+        const y = centreY + Math.sin(angle) * t.radius;
+        const tangent = (angle + dir * Math.PI * 0.5) * 180 / Math.PI;
+        arrow.setAttribute("transform", "translate(" + x.toFixed(1) + "," + y.toFixed(1) + ") rotate(" + tangent.toFixed(1) + ")");
+      });
+    });
+  }
+
+  function routeMiniaturePoints(route) {
+    return (route.tileSeq || []).map(function(point) { return [Number(point[0]), Number(point[1])]; });
+  }
+
+  // Offsets EVERY route's miniature points together (not one route at a
+  // time): two routes sharing a physical corridor need to negotiate which
+  // visual lane each gets, and that negotiation is fundamentally a
+  // cross-route question -- no per-route-only formula can answer it. Two
+  // requirements, together:
+  //   1. Two routes sharing a physical edge must NEVER land on the exact
+  //      same drawn point, however each of them happens to be traveling
+  //      it (see the "opposite direction" note below).
+  //   2. A single route's own line must never appear to swap which side of
+  //      another route it's on as you follow it around its own loop (the
+  //      original bug report: an L/U-shaped shared corridor with one route
+  //      "outer" on one leg and "inner" on the other).
+  // A naive per-route formula can satisfy (1) using a fixed reference
+  // direction per edge (e.g. sort the edge's own two endpoint tile
+  // coordinates) independent of which route or which way it's traversed --
+  // exactly what this function used to do -- but that same coordinate-sort
+  // reference is what causes (2): "smaller-x-first" points in genuinely
+  // different physical directions on a west-running street than on an
+  // east-running one, so a route offset a fixed amount from it can be
+  // pulled from one side to the other between two differently-oriented
+  // street segments even though it never actually changed sides of
+  // anything.
+  //
+  // The fix used here: every route sharing a given edge offsets from the
+  // SAME reference direction (guaranteeing (1) exactly as before), but that
+  // reference is no longer an arbitrary coordinate sort -- it's the real
+  // travel direction of one specific route (the lowest-indexed one present,
+  // the "leader") at that edge. Since a route's tileSeq is always a simple,
+  // non-self-intersecting closed loop (buildRoute rejects anything else),
+  // one route's own real direction turns smoothly with its own physical
+  // path and can never itself flip sides of that path (a basic property of
+  // any simple closed curve) -- which is what gives (2). Every route in the
+  // group (the leader included) gets a fixed rank from its own array index,
+  // applied along that shared reference, the same way a fixed per-route
+  // sign always did -- which is what still gives (1).
+  function offsetAllRoutePoints(allPoints, offsetAmount) {
+    if (!offsetAmount || !allPoints.length) return allPoints;
+
+    function tileKey(p) { return p[0] + "," + p[1]; }
+    function edgeKey(a, b) {
+      const ka = tileKey(a), kb = tileKey(b);
+      return ka < kb ? ka + "|" + kb : kb + "|" + ka;
+    }
+    // Arbitrary but fixed per edge -- used only to compare two routes'
+    // relative travel direction on a shared edge, never to decide the
+    // drawn offset directly (that direct use is exactly what caused bug
+    // (2) above).
+    function isForward(a, b) { return tileKey(a) < tileKey(b); }
+
+    // Pass 1: which routes use which physical edge, and which way.
+    const edgeUsage = new Map();
+    allPoints.forEach(function(points, routeIdx) {
+      for (let i = 0; i < points.length - 1; i++) {
+        const a = points[i], b = points[i + 1];
+        const key = edgeKey(a, b);
+        if (!edgeUsage.has(key)) edgeUsage.set(key, []);
+        edgeUsage.get(key).push({ routeIndex: routeIdx, dir: isForward(a, b) ? 1 : -1 });
+      }
+    });
+
+    // The shift (already scaled by offsetAmount) that separates route
+    // `routeIdx`'s directed segment a->b from whichever OTHER routes share
+    // this exact physical edge. A route alone on an edge needs no shift --
+    // there's nothing to separate it from.
+    function shiftForSegment(routeIdx, a, b) {
+      const users = edgeUsage.get(edgeKey(a, b));
+      if (!users || users.length < 2) return [0, 0];
+      const group = users.slice().sort(function(u, v) { return u.routeIndex - v.routeIndex; });
+      const leader = group[0];
+      const myRank = group.findIndex(function(u) { return u.routeIndex === routeIdx; }) - (group.length - 1) / 2;
+
+      const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
+      const forward = isForward(a, b) ? [dx / len, dy / len] : [-dx / len, -dy / len];
+      const leaderTangent = [forward[0] * leader.dir, forward[1] * leader.dir];
+      const normal = [-leaderTangent[1], leaderTangent[0]];
+      const scale = myRank * offsetAmount;
+      return [normal[0] * scale, normal[1] * scale];
+    }
+
+    // Pass 2: per route, per point. A route's tileSeq is always a closed
+    // loop (see buildRoute/rerootRouteForAnchor) -- treat it cyclically so
+    // the shared start/end vertex sees its TRUE two neighbouring segments
+    // (the closing one wrapping from the far end, and the opening one)
+    // instead of each copy only seeing one side, and so a corner (where the
+    // incoming and outgoing segments differ in axis) sits at the exact
+    // intersection of the two adjacent straight runs' own shift, not an
+    // averaged diagonal that can pull a neighbouring straight run off axis.
+    // Every segment here joins two adjacent grid tiles, so in these RAW,
+    // pre-offset coordinates it is always EXACTLY horizontal or vertical --
+    // never ambiguous.
+    return allPoints.map(function(points, routeIdx) {
+      if (points.length < 2) return points;
+      const n = points.length;
+      const closed = n > 2 && points[0][0] === points[n - 1][0] && points[0][1] === points[n - 1][1];
+
+      function seg(i, j) {
+        const a = points[i], b = points[j];
+        return { axis: a[1] === b[1] ? "h" : "v", shift: shiftForSegment(routeIdx, a, b) };
+      }
+      function before(i) { return seg(i > 0 ? i - 1 : n - 2, i); }
+      function after(i) { return seg(i, i < n - 1 ? i + 1 : 1); }
+
+      function offsetOne(p, i) {
+        const b = closed || i > 0 ? before(i) : null;
+        const a = closed || i < n - 1 ? after(i) : null;
+        if (b && a && b.axis !== a.axis) {
+          const h = b.axis === "h" ? b : a;
+          const v = b.axis === "v" ? b : a;
+          return [p[0] + v.shift[0], p[1] + h.shift[1]];
+        }
+        let sx = 0, sy = 0, count = 0;
+        if (b) { sx += b.shift[0]; sy += b.shift[1]; count++; }
+        if (a) { sx += a.shift[0]; sy += a.shift[1]; count++; }
+        count = count || 1;
+        return [p[0] + sx / count, p[1] + sy / count];
+      }
+
+      const shifted = points.map(offsetOne);
+      // Guarantee an exact seam: index 0 and the last index are the same
+      // tile, and with the cyclic neighbours above they resolve to the
+      // identical (before, after) pair -- but compute the shared point
+      // once and reuse it rather than relying on two separate float
+      // computations to agree.
+      if (closed) shifted[n - 1] = shifted[0];
+      return shifted;
+    });
+  }
+
+  function currentNetworkSignature() {
+    return routes.filter(function(r) { return r.buses > 0; }).map(function(r) {
+      return r.buses + "@" + (r.route.edges || []).map(function(e) { return e.u + ">" + e.v; }).join(",");
+    }).sort().join("||");
+  }
+
+  // What the network serves, for the solution axis's similarity (maps/bus-
+  // visual-experiments.js): every directed stop-to-next-stop segment of every
+  // route with buses, weighted by the buses per hour running it. Streets are
+  // left out on purpose -- two networks that serve the same stops in the same
+  // order are the same network to a passenger.
+  function currentNetworkSegments() {
+    const segments = {};
+    routes.filter(function(r) { return r.buses > 0; }).forEach(function(r) {
+      const stops = stopsOn(r.route), frequency = fMax(r.route, r.buses);
+      if (stops.length < 2 || !(frequency > 0)) return;
+      stops.forEach(function(stop, i) {
+        const key = stop + ">" + stops[(i + 1) % stops.length];
+        segments[key] = (segments[key] || 0) + frequency;
+      });
+    });
+    return segments;
+  }
+
+  function snapshotCurrentSolution(score) {
+    const routeSnapshots = routes.filter(function(r) { return r.buses > 0; }).map(function(r) {
+      return { color: r.color, frequency: fMax(r.route, r.buses), points: routeMiniaturePoints(r.route) };
+    }).filter(function(r) { return r.points.length > 1; });
+    if (!routeSnapshots.length) return null;
+    const allPoints = [];
+    routeSnapshots.forEach(function(r) { Array.prototype.push.apply(allPoints, r.points); });
+    const xs = allPoints.map(function(p) { return p[0]; });
+    const ys = allPoints.map(function(p) { return p[1]; });
+    let minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
+    let minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+    const span = Math.max(maxX - minX, maxY - minY);
+    const pad = Math.max(1.0, span * 0.12);
+    minX -= pad; minY -= pad; maxX += pad; maxY += pad;
+    if (maxX <= minX) maxX = minX + 1;
+    if (maxY <= minY) maxY = minY + 1;
+    // What Restore puts back (restoreTriedNetwork): each route's shape, colour
+    // and buses. Never scored from here: a restore rebuilds every route with
+    // buildRoute and lets the game score it as after any edit.
+    const network = routes.filter(function(r) { return r.buses > 0; }).map(function(r) {
+      return { color: r.color, tiles: r.route.tileSeq.map(function(t) { return t.slice(); }), buses: r.buses };
+    });
+    return { signature: currentNetworkSignature(), segments: currentNetworkSegments(), score: score, routes: routeSnapshots, network: network, viewBox: [minX, minY, maxX - minX, maxY - minY] };
+  }
+
+  // Put a tried network back as one edit (the Solution space chart's Restore,
+  // maps/bus-visual-experiments.js). False if it cannot be restored now.
+  function restoreTriedNetwork(ordinal) {
+    const history = solutionHistoryByLevel[currentLevelIndex] || [];
+    const entry = history.find(function(e) { return String(e.ordinal) === String(ordinal); });
+    if (!entry || !entry.network || !window.GoodServiceReplaceNetwork) return false;
+    if (window.GoodServiceUndo && window.GoodServiceUndo.blockedReason()) return false;
+    const ok = window.GoodServiceReplaceNetwork.replace(entry.network.map(function(r) {
+      return { tiles: r.tiles.map(function(t) { return t.slice(); }), color: r.color, buses: r.buses };
+    }), "restore", String(entry.ordinal), { atOnce: true });
+    if (!ok && typeof showBlockedActionHint === "function") showBlockedActionHint("This network can no longer be drawn on this map.");
+    return ok;
+  }
+  window.restoreTriedNetwork = restoreTriedNetwork;
+
+  // Whether the map already shows exactly this tried network as Restore would
+  // put it back: the same routes in the same order, with the same colours and
+  // buses (PR review: the chart's signature ignores colours, so two routes
+  // redrawn in swapped order must still be restorable).
+  function triedNetworkOnMap(ordinal) {
+    const history = solutionHistoryByLevel[currentLevelIndex] || [];
+    const entry = history.find(function(e) { return String(e.ordinal) === String(ordinal); });
+    if (!entry || !entry.network) return false;
+    const key = function(color, buses, tiles) { return color + "|" + buses + "|" + tiles.map(function(t) { return t.join(","); }).join(";"); };
+    const saved = entry.network.map(function(r) { return key(r.color, r.buses, r.tiles); });
+    const live = routes.filter(function(r) { return r.buses > 0; }).map(function(r) { return key(r.color, r.buses, r.route.tileSeq); });
+    return saved.join("||") === live.join("||");
+  }
+  window.triedNetworkOnMap = triedNetworkOnMap;
+
+  function renderSolutionHistory() {
+    const history = solutionHistoryByLevel[currentLevelIndex] || [];
+    const host = document.getElementById("solutionHistory");
+    if (!host) return;
+    host.innerHTML = "";
+    solutionHistoryWrap.style.display = history.length ? "block" : "none";
+    const pending = [];
+    history.forEach(function(entry) {
+      const card = document.createElement("div");
+      card.className = "solution-history-card";
+      // Exposed so the solution axis (maps/bus-visual-experiments.js) can
+      // recognize when the player re-creates a network that's already a
+      // card here, even though no NEW card gets added for it (see
+      // rememberCurrentSolution's dedup check just above).
+      card.dataset.signature = entry.signature;
+      // The network's permanent creation-order number (see
+      // solutionOrdinalCounterByLevel) -- renderAxis reads this for its "#N"
+      // caption instead of this card's current DISPLAY position, which
+      // changes whenever a better network is tried (best-first).
+      card.dataset.ordinal = entry.ordinal;
+      // Exact score for the solution axis: the visible text is rounded to
+      // 2 decimals, which on a narrow histogram (map 1002's spans 0.25 min)
+      // is enough to miss the matching solver dot and shift the axis scale.
+      card.dataset.score = String(entry.score);
+      // Served stop segments, for the axis's similarity ordering (see
+      // currentNetworkSegments).
+      card.dataset.segments = JSON.stringify(entry.segments || {});
+      // Whether Restore can put it back: a card saved without route shapes cannot.
+      if (entry.network && entry.network.length) card.dataset.restorable = "1";
+      const mini = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      mini.setAttribute("viewBox", entry.viewBox.join(" "));
+      mini.setAttribute("preserveAspectRatio", "xMidYMid meet");
+      const lines = entry.routes.map(function(r) {
+        const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+        line.setAttribute("fill", "none");
+        line.setAttribute("stroke", r.color);
+        line.setAttribute("stroke-width", "1.5");
+        line.setAttribute("stroke-linecap", "round");
+        line.setAttribute("stroke-linejoin", "round");
+        line.setAttribute("vector-effect", "non-scaling-stroke");
+        // offsetAllRoutePoints already places every point exactly (straight
+        // runs stay on-axis, corners sit at the true intersection -- see its
+        // own comment), so the separate DOM-based straightening pass in
+        // maps/bus-visual-experiments-core.js has nothing left to fix here;
+        // skip it rather than have it re-guess axes from already-correct
+        // points.
+        line.dataset.preciseMiniature = "1";
+        mini.appendChild(line);
+        return line;
+      });
+      card.appendChild(mini);
+      const freqs = document.createElement("div");
+      freqs.className = "solution-history-freqs";
+      entry.routes.forEach(function(r) {
+        const f = document.createElement("span");
+        f.style.color = r.color;
+        f.textContent = r.frequency + "/h";
+        freqs.appendChild(f);
+      });
+      card.appendChild(freqs);
+      const score = document.createElement("div");
+      score.className = "solution-history-score";
+      score.textContent = entry.score.toFixed(2) + " min";
+      card.appendChild(score);
+      host.appendChild(card);
+      pending.push({ entry: entry, mini: mini, lines: lines });
+    });
+    // Lane-separation gap must be computed from the SVG's TRUE on-screen
+    // size, not a hardcoded guess: .solution-history-card svg's CSS width is
+    // responsive (e.g. a 2-column grid cell in the landscape layout -- see
+    // maps/ui-skin.css), so it can render far larger than any fixed
+    // constant, and computing the tile-space offset against the wrong scale
+    // makes the on-screen gap read as a fixed screen-pixel target in name
+    // only -- it was actually several times too wide whenever the card
+    // rendered wider than that guess. getBoundingClientRect() forces a
+    // synchronous layout, but this only runs when the tried-network list
+    // actually changes, not per animation frame, so the cost is fine.
+    pending.forEach(function(c) {
+      const rect = c.mini.getBoundingClientRect();
+      const w = rect.width || 62, h = rect.height || 35;
+      const scale = Math.min(w / c.entry.viewBox[2], h / c.entry.viewBox[3]);
+      // Just above the 1.5px stroke width, so adjacent lanes stay visibly
+      // separate without the offset itself reading as an exaggerated spread.
+      const laneGapPx = 1.7;
+      const offsetAmount = scale > 0 ? laneGapPx / scale : 0;
+      const shiftedAll = offsetAllRoutePoints(c.entry.routes.map(function(r) { return r.points; }), offsetAmount);
+      shiftedAll.forEach(function(shifted, i) {
+        c.lines[i].setAttribute("points", shifted.map(function(p) { return p[0].toFixed(2) + "," + p[1].toFixed(2); }).join(" "));
+      });
+    });
+  }
+
+  function rememberCurrentSolution() {
+    // Draft geometry is not part of currentNetworkSignature(); the completed
+    // active network is still a valid tried solution while another route is
+    // being sketched.
+    const scoreNum = document.getElementById("scoreNum");
+    const scoreChip = document.getElementById("scoreChip");
+    if (!scoreNum || !scoreChip) return;
+    // The preview's estimate while the full search runs is not a score.
+    if (/(^|\s)provisional(\s|$)/.test(scoreChip.className || "")) return;
+    const shown = Number(scoreNum.textContent);
+    if (!Number.isFinite(shown)) return;
+    // The chip shows 2 decimals; the game also stores the unrounded score.
+    // Use it only when it is the score being shown (never a stale one).
+    const exact = Number(scoreNum.getAttribute("data-exact"));
+    const score = Number.isFinite(exact) && exact.toFixed(2) === scoreNum.textContent ? exact : shown;
+    const signature = currentNetworkSignature();
+    if (!signature) return;
+    // A whole-network replacement (Restore, Explore Networks) still giving out
+    // its buses: the part-allocated networks on the way are not tries.
+    const replacing = typeof window !== "undefined" ? window.GoodServiceReplaceNetwork : null;
+    if (replacing && replacing.pending()) return;
+    const history = solutionHistoryByLevel[currentLevelIndex] || (solutionHistoryByLevel[currentLevelIndex] = []);
+    if (history.some(function(entry) { return entry.signature === signature; })) return;
+    const snapshot = snapshotCurrentSolution(score);
+    if (!snapshot) return;
+    // Assigned once, here, from the monotonic per-level counter -- this is
+    // the network's permanent "#N" (see the counter's own comment above),
+    // independent of where it ends up displayed.
+    snapshot.ordinal = (solutionOrdinalCounterByLevel[currentLevelIndex] =
+      (solutionOrdinalCounterByLevel[currentLevelIndex] || 0) + 1);
+    // Best (lowest score) first; a tie goes after the networks already
+    // there. Anything tracking a particular card (the solution axis's
+    // selection/current marker) keys on its ordinal, never its position.
+    let insertAt = history.findIndex(function(entry) { return entry.score > snapshot.score; });
+    if (insertAt < 0) insertAt = history.length;
+    history.splice(insertAt, 0, snapshot);
+    renderSolutionHistory();
+  }
+
+  if (typeof drawStopNode === "function") {
+    const originalDrawStopNode = drawStopNode;
+    drawStopNode = function(svgEl, nodeId, valid) {
+      originalDrawStopNode(svgEl, nodeId, valid);
+      const g = svgEl.lastElementChild;
+      if (!g) return;
+      const placeSub = g.querySelector(".node-sublabel");
+      if (placeSub) placeSub.remove();
+      fitLayoverLabels(g, nodeId);
+    };
+  }
+
+  if (typeof renderMap === "function") {
+    const originalRenderMap = renderMap;
+    renderMap = function() {
+      originalRenderMap();
+      roundRenderedRouteTurns(svg);
+      if (!drawing) alignFrequencyArrowsToRoundedRoutes(svg);
+      drawPlaceLabels(svg);
+    };
+  }
+
+  if (typeof renderODPanel === "function") {
+    const originalRenderODPanel = renderODPanel;
+    renderODPanel = function() {
+      originalRenderODPanel();
+      compactODEdgeRows();
+    };
+  }
+
+  if (typeof renderControls === "function") {
+    const originalRenderControls = renderControls;
+    // renderControls() is now async (it awaits computeScore()'s chunked
+    // timetable search -- see game_with_real_city-8.html's DECISIONS.md
+    // entry on the network-completion freeze fix). Calling it here without
+    // awaiting meant rememberCurrentSolution() always ran against whatever
+    // scoreNum showed at the SYNCHRONOUS instant this wrapper started --
+    // the "..." pending placeholder, never the real resolved score -- so no
+    // tried network was ever recorded again after that change (confirmed
+    // live: drawing and scoring a certified network left the "Tried
+    // networks" panel at 0 cards). Must await the real result first.
+    renderControls = async function() {
+      await originalRenderControls();
+      rememberCurrentSolution();
+      if (!timetablePanel.classList.contains("hidden")) renderTimetablePanel();
+    };
+  }
+
+  if (typeof loadLevel === "function") {
+    const originalLoadLevel = loadLevel;
+    // loadLevel() is now async (it awaits verifyParWitness()'s chunked
+    // timetable search -- see the network-completion freeze fix). The
+    // history reset above is synchronous and already correct either way
+    // (it clears state for the incoming level before that level's own data
+    // is even read), but not awaiting the real level load left this
+    // wrapper's own returned promise resolving before PAR was actually
+    // verified -- fragile for any future caller that awaits loadLevel()
+    // expecting the level to be fully ready.
+    loadLevel = async function(idx) {
+      const host = document.getElementById("solutionHistory");
+      if (host) host.innerHTML = "";
+      solutionHistoryWrap.style.display = "none";
+      solutionHistoryByLevel[idx] = [];
+      solutionOrdinalCounterByLevel[idx] = 0;
+      timetablePanel.classList.add("hidden");
+      const result = await originalLoadLevel(idx);
+      renderSolutionHistory();
+      return result;
+    };
+  }
+
+  renderSolutionHistory();
+  if (typeof renderMap === "function") renderMap();
+
+  function hideHoverTile() {
+    const marker = document.getElementById("routeHoverTile");
+    if (marker) marker.remove();
+    hideHoverPreview();
+  }
+
+  // The part of the route a tap would add, dimmed, under the hover circle
+  // (owner, 2026-11-28). It comes from the same search that places the
+  // circle, so it costs one path update per answered search.
+  function hideHoverPreview() {
+    const preview = document.getElementById("routeHoverPreview");
+    if (preview) preview.remove();
+  }
+  function showHoverPreview(tiles, colour, marker, key) {
+    let preview = document.getElementById("routeHoverPreview");
+    if (!preview) {
+      preview = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      preview.setAttribute("id", "routeHoverPreview");
+      preview.setAttribute("class", "route-hover-preview");
+      preview.setAttribute("fill", "none");
+      preview.setAttribute("stroke-width", "3");
+      preview.setAttribute("stroke-dasharray", "6 5");
+      preview.setAttribute("stroke-opacity", "0.45");
+      preview.setAttribute("pointer-events", "none");
+    }
+    // Under the circle, so the circle stays on top of its own route.
+    if (preview.parentNode !== marker.parentNode || preview.nextSibling !== marker) marker.parentNode.insertBefore(preview, marker);
+    preview.setAttribute("stroke", colour);
+    preview.dataset.key = key;
+    preview.setAttribute("d", tiles.map(function(t, i) {
+      const c = cellCenter(t[0], t[1]);
+      return (i ? "L" : "M") + c.x.toFixed(1) + " " + c.y.toFixed(1);
+    }).join(" "));
+  }
+
+  function routeDrawMarkerRadius() {
+    try {
+      const ctm = (typeof cachedScreenCTM === "function" ? cachedScreenCTM(svg) : svg.getScreenCTM());
+      if (!ctm) return 7;
+      const scale = (Math.hypot(ctm.a, ctm.b) + Math.hypot(ctm.c, ctm.d)) / 2;
+      return scale > 0 && Number.isFinite(scale) ? 7 / scale : 7;
+    } catch (_) {
+      return 7;
+    }
+  }
+
+  let routeDrawHoverCache = null;
+  let routeDrawHoverSearchToken = 0;
+
+  function cancelRouteDrawHoverSearch() {
+    routeDrawHoverSearchToken++;
+    routeDrawHoverCache = null;
+  }
+
+  function routeDrawPotentialPath(tile) {
+    if (!drawing || !tile) return Promise.resolve(null);
+    const drawingRef = drawing;
+    const prefixLen = drawingRef.tileSeq.length;
+    const key = tile[0] + "," + tile[1];
+    if (routeDrawHoverCache &&
+        routeDrawHoverCache.drawing === drawingRef &&
+        routeDrawHoverCache.prefixLen === prefixLen &&
+        routeDrawHoverCache.key === key) {
+      return routeDrawHoverCache.promise;
+    }
+
+    const token = ++routeDrawHoverSearchToken;
+    const seq = drawingRef.tileSeq.slice();
+    const start = seq[0];
+    const existingIdx = seq.findIndex(function(t) {
+      return t[0] === tile[0] && t[1] === tile[1];
+    });
+
+    // A street the draft uses on one lane: the same choice a tap makes
+    // (tapStreetChoice): cut back, or extend to the other lane.
+    if (typeof tapStreetTwins === "function" && tapStreetTwins(tile[0], tile[1], drawingRef)) {
+      const streetCache = { drawing: drawingRef, prefixLen: prefixLen, key: key, promise: null };
+      routeDrawHoverCache = streetCache;
+      const streetStale = function() {
+        return token !== routeDrawHoverSearchToken || drawing !== drawingRef || drawingRef.tileSeq.length !== prefixLen;
+      };
+      streetCache.promise = tapStreetChoice(tile[0], tile[1], streetStale).then(function(choice) {
+        if (streetStale() || routeDrawHoverCache !== streetCache || !choice) return null;
+        if (choice.path) {
+          const last = choice.path[choice.path.length - 1];
+          return { path: seq.concat(choice.path.map(function(t) { return [t[0], t[1]]; })), target: [last[0], last[1]], from: seq.length };
+        }
+        return { path: seq.slice(0, choice.cutIdx + 1), target: seq[choice.cutIdx], from: choice.cutIdx };
+      }).catch(function() { return null; });
+      return streetCache.promise;
+    }
+
+    let immediatePath = null;
+    if (tile[0] === start[0] && tile[1] === start[1]) {
+      // Closing is intentionally not pre-searched on hover: exact closure can
+      // be expensive and belongs to the click itself. The existing draft line
+      // is still the only route currently implied by hovering the start.
+      immediatePath = seq.slice();
+    } else if (existingIdx !== -1) {
+      const cell = cellAt(tile[0], tile[1]);
+      const stop = STOP_TILE_TO_NAME[tile[0] + "," + tile[1]] || null;
+      if (!(cell && isJunctionCell(cell) && !stop)) {
+        // Clicking an ordinary already-used tile shortens to it.
+        immediatePath = seq.slice(0, existingIdx + 1);
+      }
+    }
+
+    const cache = {
+      drawing: drawingRef,
+      prefixLen: prefixLen,
+      key: key,
+      promise: null
+    };
+    routeDrawHoverCache = cache;
+
+    // Closing the loop arrives at the start in its own lane's direction, the
+    // draft's first step; never the draft's distant last step (third review of
+    // #334).
+    const closingDir = seq.length > 1 ? [seq[1][0] - seq[0][0], seq[1][1] - seq[0][1]] : null;
+    if (immediatePath) {
+      // from: where the part of the path the tap would add begins.
+      const closing = tile[0] === start[0] && tile[1] === start[1];
+      cache.promise = Promise.resolve({ path: immediatePath, target: tile, from: immediatePath.length - 1,
+                                        dir: closing ? closingDir : undefined });
+      return cache.promise;
+    }
+
+    // The same choice a real tap makes (laneSnapCandidates, 2026-11-21): the
+    // marker previews the lane the route will take, not the tapped lane.
+    const onRoute = function(t) { return seq.some(function(s) { return s[0] === t[0] && s[1] === t[1]; }); };
+    let candidates = [tile];
+    // Distance only where the tap snaps (off the route, several lanes), as in
+    // onTileClickCooperative; otherwise the tap's fastest drive (review of #341).
+    let snapped = false;
+    // Only a tile off the route snaps, as in the tap handler: a tile already
+    // on the draft (a junction revisit) keeps its exact meaning (second
+    // review of #334).
+    if (existingIdx === -1 && typeof laneSnapCandidates === "function") {
+      const lanes = laneSnapCandidates(tile[0], tile[1]);
+      if (lanes.length > 1) {
+        if (drawingRef.stopsVisited.size >= 2 && lanes.some(function(t) { return t[0] === start[0] && t[1] === start[1]; })) {
+          cache.promise = Promise.resolve({ path: seq.slice(), target: start, from: seq.length - 1, dir: closingDir });
+          return cache.promise;
+        }
+        candidates = lanes.filter(function(t) { return !onRoute(t); });
+        snapped = true;
+      }
+    }
+
+    // Hover preview must never monopolize the UI thread. Use the same
+    // cooperative local-only pathfinder as a real drawing click, and cancel
+    // it as soon as the pointer moves to another snapped tile or the draft
+    // route changes underneath it.
+    if (typeof findFastestFeasibleTilePathToAsync !== "function") {
+      cache.promise = Promise.resolve(null);
+      return cache.promise;
+    }
+    const stale = function() {
+      return token !== routeDrawHoverSearchToken ||
+        drawing !== drawingRef ||
+        drawingRef.tileSeq.length !== prefixLen;
+    };
+    cache.promise = (async function() {
+      if (!candidates.length) return null;
+      // One search for every candidate, as a real tap: the first one reached
+      // is the shortest drive (review of #334; by distance, owner 2026-11-21).
+      const best = await findFastestFeasibleTilePathToAsync(candidates[0][0], candidates[0][1], false, stale, false, candidates.slice(1), snapped);
+      if (stale() || routeDrawHoverCache !== cache || !best || !best.length) return null;
+      const last = best[best.length - 1];
+      return { path: seq.concat(best.map(function(t) { return [t[0], t[1]]; })), target: [last[0], last[1]], from: seq.length };
+    })().catch(function() { return null; });
+    return cache.promise;
+  }
+
+  function routeDrawMarkerPoint(tile, clientX, clientY, path) {
+    let point = null;
+    try {
+      point = typeof window.clientToSvgPoint === "function"
+        ? window.clientToSvgPoint(svg, clientX, clientY) : null;
+    } catch (_) {}
+    if (!point) return cellCenter(tile[0], tile[1]);
+
+    try {
+      if (path && typeof window.routeEditClosestPointOnPath === "function") {
+        const projected = window.routeEditClosestPointOnPath(point, path);
+        if (projected) return projected;
+      }
+    } catch (_) {}
+
+    // While the cooperative prospective search is still running, keep the
+    // marker on the snapped target rather than blocking pointermove.
+    return cellCenter(tile[0], tile[1]);
+  }
+
+  svg.addEventListener("pointerdown", function() {
+    if (drawing) cancelRouteDrawHoverSearch();
+  });
+
+  svg.addEventListener("pointermove", function(e) {
+    if (!drawing) { cancelRouteDrawHoverSearch(); hideHoverTile(); return; }
+    const tile = clientToTile(svg, e.clientX, e.clientY);
+    if (!tile) { cancelRouteDrawHoverSearch(); hideHoverTile(); return; }
+    const cell = cellAt(tile[0], tile[1]);
+    if (!cell || cell.surfaceType !== SURFACE_ROAD) {
+      cancelRouteDrawHoverSearch();
+      hideHoverTile();
+      return;
+    }
+
+    // A circle on the lane the route will take, with an arrow for the way
+    // the bus will travel there (owner, 2026-11-21).
+    let marker = document.getElementById("routeHoverTile");
+    if (!marker || String(marker.tagName || "").toLowerCase() !== "g") {
+      if (marker) marker.remove();
+      const NS = "http://www.w3.org/2000/svg";
+      marker = document.createElementNS(NS, "g");
+      marker.setAttribute("id", "routeHoverTile");
+      marker.setAttribute("pointer-events", "none");
+      const ring = document.createElementNS(NS, "circle");
+      ring.setAttribute("class", "route-hover-ring");
+      ring.setAttribute("fill", "var(--bg,#111310)");
+      ring.setAttribute("fill-opacity", "0.9");
+      ring.setAttribute("stroke-width", "2");
+      ring.setAttribute("vector-effect", "non-scaling-stroke");
+      marker.appendChild(ring);
+      const arrow = document.createElementNS(NS, "polygon");
+      arrow.setAttribute("class", "route-hover-arrow");
+      arrow.setAttribute("points", "-0.45,-0.42 0.5,0 -0.45,0.42");
+      arrow.style.display = "none";
+      marker.appendChild(arrow);
+      // Hidden until it is placed: on a two-lane street that waits for the
+      // search, so the circle never shows on the wrong lane first.
+      marker.style.visibility = "hidden";
+      svg.appendChild(marker);
+    }
+    // The draft's colour: the one the route will get when it is closed.
+    const colour = typeof draftRouteColor === "function" ? draftRouteColor() : "#EAF2F5";
+    const ring = marker.querySelector(".route-hover-ring"), arrow = marker.querySelector(".route-hover-arrow");
+    ring.setAttribute("stroke", colour);
+    arrow.setAttribute("fill", colour);
+    const place = function(point, r, dir) {
+      marker.style.visibility = "";
+      ring.setAttribute("cx", point.x.toFixed(1));
+      ring.setAttribute("cy", point.y.toFixed(1));
+      ring.setAttribute("r", r.toFixed(2));
+      if (dir) {
+        const ang = Math.atan2(dir[1], dir[0]) * 180 / Math.PI;
+        arrow.setAttribute("transform", "translate(" + point.x.toFixed(1) + "," + point.y.toFixed(1) + ") rotate(" + ang.toFixed(0) + ") scale(" + r.toFixed(2) + ")");
+        arrow.style.display = "";
+      } else {
+        arrow.style.display = "none";
+      }
+    };
+
+    const clientX = e.clientX, clientY = e.clientY;
+    const key = tile[0] + "," + tile[1];
+    // A tile on a two-lane street may snap to the lane across the road, so
+    // the circle waits for the search instead of first showing on the
+    // hovered lane and then jumping (owner, 2026-11-22). Until then it stays
+    // where it was. A tile on the draft, or with one lane, can't snap, so the
+    // circle moves there at once.
+    const onDraft = drawing.tileSeq.some(function(t) { return t[0] === tile[0] && t[1] === tile[1]; });
+    const mayFlip = (!onDraft && typeof laneSnapCandidates === "function" && laneSnapCandidates(tile[0], tile[1]).length > 1) ||
+      (typeof tapStreetTwins === "function" && !!tapStreetTwins(tile[0], tile[1], drawing));
+    if (!mayFlip) {
+      place(cellCenter(tile[0], tile[1]), routeDrawMarkerRadius(), null);
+      // The circle has moved on, so a preview of another tile's route would
+      // now point the wrong way until the search answers (review of #387).
+      // On a tile that may snap, both stay at the previous target instead.
+      const preview = document.getElementById("routeHoverPreview");
+      if (preview && preview.dataset.key !== key) hideHoverPreview();
+    }
+
+    const pending = routeDrawPotentialPath(tile);
+    pending.then(function(result) {
+      const current = routeDrawHoverCache;
+      // Only the search still current may place the circle: leaving a tile
+      // and coming back starts a new search with the same key, and the
+      // cancelled one's null must not draw the fallback (review of #351).
+      if (!drawing || !current || current.promise !== pending ||
+          current.drawing !== drawing ||
+          current.prefixLen !== drawing.tileSeq.length ||
+          current.key !== key) return;
+      if (!document.getElementById("routeHoverTile")) return;
+      // No route there: show the hovered tile, without an arrow, and no preview.
+      if (!result) { hideHoverPreview(); if (mayFlip) place(cellCenter(tile[0], tile[1]), routeDrawMarkerRadius(), null); return; }
+      // The circle stays on the previewed route, which ends on the lane the
+      // tap will take; the arrow shows the bus's direction at that point.
+      const path = result.path;
+      const point = routeDrawMarkerPoint(result.target, clientX, clientY, path);
+      // Only the steps the tap would add count, never an earlier pass through
+      // the same tile (second review of #334).
+      let dir = result.dir !== undefined ? result.dir : null, nearest = Infinity;
+      for (let i = Math.max(1, result.from || 1); result.dir === undefined && i < path.length; i++) {
+        const c = cellCenter(path[i][0], path[i][1]), d = Math.hypot(c.x - point.x, c.y - point.y);
+        if (d < nearest && (path[i][0] !== path[i - 1][0] || path[i][1] !== path[i - 1][1])) {
+          nearest = d; dir = [path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]];
+        }
+      }
+      place(point, routeDrawMarkerRadius(), dir);
+      // The steps a tap would add, from the draft's current end. Only when
+      // the path goes past the draft: a hover on the draft (cut back) or on
+      // the start (close) adds no new road to show.
+      const drawn = drawing.tileSeq.length;
+      if (path.length > drawn) showHoverPreview(path.slice(drawn - 1), colour, marker, key);
+      else hideHoverPreview();
+    });
+  });
+  svg.addEventListener("pointerleave", function() { cancelRouteDrawHoverSearch(); hideHoverTile(); });
+});

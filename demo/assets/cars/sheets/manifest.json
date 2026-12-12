@@ -1,0 +1,92 @@
+{
+ "sourceHash": "8abf32e1c8c363d45820ebd3cc21f78cd955ece81842cdc4daafc2a9dcc5c6bc",
+ "tile": 34,
+ "format": {
+  "type": "image/webp",
+  "quality": 0.95,
+  "ext": ".webp"
+ },
+ "layout": "8x4 frames, index i at column i%8, row floor(i/8)",
+ "tiers": {
+  "full": {
+   "factor": 1,
+   "models": {
+    "hatchback": {
+     "framePx": 107,
+     "cssSize": 32.23703703703704,
+     "dpr": 3.2941176470588234
+    },
+    "van": {
+     "framePx": 120,
+     "cssSize": 36.266666666666666,
+     "dpr": 3.2941176470588234
+    },
+    "sedan": {
+     "framePx": 123,
+     "cssSize": 37.19658119658119,
+     "dpr": 3.2941176470588234
+    },
+    "crossover": {
+     "framePx": 117,
+     "cssSize": 35.38211382113821,
+     "dpr": 3.2941176470588234
+    },
+    "suv": {
+     "framePx": 128,
+     "cssSize": 38.684444444444445,
+     "dpr": 3.2941176470588234
+    },
+    "pickup": {
+     "framePx": 148,
+     "cssSize": 44.635897435897434,
+     "dpr": 3.2941176470588234
+    },
+    "minivan": {
+     "framePx": 130,
+     "cssSize": 39.207207207207205,
+     "dpr": 3.2941176470588234
+    }
+   }
+  },
+  "lite": {
+   "factor": 0.5,
+   "models": {
+    "hatchback": {
+     "framePx": 54,
+     "cssSize": 32.23703703703704,
+     "dpr": 1.6470588235294117
+    },
+    "van": {
+     "framePx": 60,
+     "cssSize": 36.266666666666666,
+     "dpr": 1.6470588235294117
+    },
+    "sedan": {
+     "framePx": 62,
+     "cssSize": 37.19658119658119,
+     "dpr": 1.6470588235294117
+    },
+    "crossover": {
+     "framePx": 59,
+     "cssSize": 35.38211382113821,
+     "dpr": 1.6470588235294117
+    },
+    "suv": {
+     "framePx": 64,
+     "cssSize": 38.684444444444445,
+     "dpr": 1.6470588235294117
+    },
+    "pickup": {
+     "framePx": 74,
+     "cssSize": 44.635897435897434,
+     "dpr": 1.6470588235294117
+    },
+    "minivan": {
+     "framePx": 65,
+     "cssSize": 39.207207207207205,
+     "dpr": 1.6470588235294117
+    }
+   }
+  }
+ }
+}

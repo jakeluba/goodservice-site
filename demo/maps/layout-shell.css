@@ -1,0 +1,674 @@
+/* One map-first shell at every viewport size and browser zoom level. */
+#app > #topBar, #app > #statusLine, #app > #bottomBar,
+#app > #scoreDistChart, #app > #transitionStatus {display:none!important}
+
+#app {
+  position:relative!important;display:block!important;
+  width:100vw!important;height:100dvh!important;overflow:hidden!important;
+}
+#mapWrap {
+  --shell-inset:12px;
+  /* Shared control size, equal columns; text can use their inner width. */
+  --shell-column-width:calc(var(--ui-control-size) + 16px);
+  --shell-rail-width:calc(2 * var(--shell-column-width));
+  --shell-route-cell:var(--ui-control-size);
+  --shell-route-slot:calc(var(--shell-column-width) - 10px);
+  position:absolute!important;inset:0!important;
+  display:block!important;width:100%!important;height:100%!important;
+  min-width:0!important;min-height:0!important;
+  grid-column:auto!important;grid-row:auto!important;border:0!important;
+}
+#layoutTopHud,#layoutRightRail,#layoutBottomFloat {display:flex;position:absolute}
+/* Larger GUI on larger PC windows (--gui-scale, maps/layout-shell.js); touch
+   screens keep 100%. Only panels placed by CSS: callouts placed by script at
+   pixel positions are not zoomed. --gui-zoom is what the panels use. */
+:root {--gui-zoom:1}
+@media (pointer:fine) {:root {--gui-zoom:var(--gui-scale,1)}}
+#layoutTopHud,#layoutRightRail,#layoutBottomFloat,#mapWrap .info-panel {zoom:var(--gui-zoom)}
+#layoutBottomDock {display:contents}
+/* One restrained floating panel. Disclosure reveals content DOWNWARD;
+   the top score/status never moves or changes width. */
+#layoutTopHud {
+  z-index:42;top:var(--shell-inset);left:var(--shell-inset);
+  width:min(288px,calc(100% - var(--shell-rail-width) - 3 * var(--shell-inset)));
+  /* Zoom (--gui-zoom) multiplies viewport units too; divide it back out. */
+  max-height:calc(100dvh / var(--gui-zoom,1) - 2 * var(--shell-inset));
+  min-width:0;overflow:hidden;
+  flex-direction:column;align-items:stretch;gap:0;
+  background:rgba(17,19,16,.97);border:1px solid var(--border);
+}
+/* The chevron labels only the collapsible details section, not the score. */
+#layoutTopHud #layoutLeftToggle {
+  position:static!important;inset:auto!important;
+  display:flex!important;align-items:center;justify-content:flex-start;
+  flex:0 0 auto!important;width:100%!important;height:auto!important;
+  min-width:0!important;min-height:var(--ui-control-size)!important;
+  margin:0!important;padding:9px 14px!important;
+  border:0!important;border-top:1px solid var(--border-soft)!important;
+  border-radius:0!important;background:transparent!important;
+  color:var(--text)!important;
+  font:600 var(--ui-small-text-size)/1.25 var(--display)!important;
+  text-align:left!important;cursor:pointer;
+}
+/* A small graphic chevron immediately precedes the heading. */
+#layoutTopHud #layoutLeftToggle::before {
+  content:"";width:8px;height:8px;flex:0 0 8px;
+  margin-right:11px;
+  border-right:2px solid currentColor;border-bottom:2px solid currentColor;
+  transform:translateY(-2px) rotate(45deg);
+  color:var(--accent);
+}
+#layoutTopHud.is-open #layoutLeftToggle::before {
+  transform:translateY(2px) rotate(225deg);
+}
+#layoutTopHud #layoutLeftToggle:hover {
+  background:var(--surface-hi)!important;color:var(--text)!important;
+}
+/* The existing Next Level button lives here at every viewport size.
+   Its inline display:none remains authoritative until a level is complete. */
+#layoutTopHud #nextLevelBtn {
+  align-self:stretch!important;width:auto!important;
+  min-height:var(--ui-control-size)!important;
+  margin:11px 14px 12px!important;padding:8px 12px!important;
+  border:1px solid var(--accent)!important;border-radius:0!important;
+  background:var(--accent)!important;color:var(--bg)!important;
+  font:650 var(--ui-text-size)/1.25 var(--display)!important;
+  text-align:left!important;white-space:normal!important;
+  cursor:pointer;
+}
+#layoutTopHud #nextLevelBtn::before {
+  content:"✓"!important;
+  display:inline-block;margin-right:9px;font:700 var(--ui-text-size)/1 var(--display);
+}
+/* It takes the colour of the tier the network reached (owner, 2026-11-30):
+   gold the accent, silver a cool light grey, a pass a quiet outlined button
+   (data-tier, set with the score). */
+#layoutTopHud #nextLevelBtn[data-tier="silver"] {
+  background:var(--silver)!important;border-color:var(--silver)!important;
+}
+#layoutTopHud #nextLevelBtn[data-tier="pass"] {
+  background:var(--surface-hi)!important;border-color:var(--muted)!important;color:var(--text)!important;
+}
+#layoutTopHud #nextLevelBtn:hover:not(:disabled) {
+  filter:brightness(1.08);
+}
+#layoutScoreStatus {
+  position:static!important;display:flex;flex:0 0 auto;
+  flex-direction:column;align-items:stretch;gap:0;
+  width:100%;min-width:0;padding:0;
+}
+#layoutScoreStatus #scoreChip {
+  position:static!important;display:block!important;align-self:stretch;
+  width:100%!important;min-width:0;flex:0 0 auto;
+  margin:0!important;padding:10px 14px 9px!important;
+  border:0!important;background:transparent!important;
+  font-size:28px!important;line-height:1.15!important;
+  white-space:nowrap;
+}
+#layoutScoreStatus #scoreChip .score-unit {
+  font-size:var(--ui-small-text-size)!important;
+}
+#layoutScoreStatus #scoreChip .score-percent {
+  font-size:var(--ui-text-size)!important;
+}
+/* With a score, the percentage is the large number; minutes and the
+   planner's best sit underneath, smaller (RELEASE_PLAN.md, decision 13). */
+#layoutScoreStatus #scoreChip[data-percent] {
+  display:flex!important;flex-wrap:wrap;align-items:baseline;
+}
+#layoutScoreStatus #scoreChip[data-percent] .score-percent {
+  flex:0 0 100%;margin:0 0 6px!important;padding:0!important;border:0!important;
+  font:inherit!important;letter-spacing:inherit!important;color:inherit!important;
+}
+#layoutScoreStatus #scoreChip[data-percent] #scoreNum,
+#layoutScoreStatus #scoreChip[data-percent] .score-unit,
+#layoutScoreStatus #scoreChip[data-percent] .score-best {
+  font:500 var(--ui-small-text-size)/1.2 var(--sans)!important;
+  letter-spacing:0!important;color:var(--muted)!important;
+}
+#layoutScoreStatus #scoreChip[data-percent] .score-unit {margin-left:4px!important}
+/* The preview's estimate while the full search runs (DECISIONS.md,
+   2026-11-30, backlog A5): muted, captioned, never green; the final score
+   fades in its colour. */
+#layoutScoreStatus #scoreChip {transition:color .18s linear}
+#layoutScoreStatus #scoreChip.provisional {color:var(--muted)!important}
+#layoutScoreStatus #scoreChip.provisional[data-percent] .score-percent::after {
+  content:"estimating\2026";margin-left:8px;
+  font:500 var(--ui-small-text-size)/1.2 var(--sans);letter-spacing:0;color:var(--muted);
+}
+#layoutScoreStatus #scoreChip .score-best {margin-left:5px}
+#layoutScoreStatus #scoreChip .score-best:empty {display:none}
+/* The tier (maps/goals.js), in the score's small line: plain text, no badge.
+   Gold takes the accent, silver the text colour; a pass and the pass line to
+   reach stay muted. */
+#layoutScoreStatus #scoreChip .score-tier {
+  margin-left:5px;font:500 var(--ui-small-text-size)/1.2 var(--sans)!important;letter-spacing:0!important;color:var(--muted)!important;
+}
+#layoutScoreStatus #scoreChip .score-tier:empty {display:none}
+#layoutScoreStatus #scoreChip .score-tier.tier-gold {color:var(--accent)!important;font-weight:650!important}
+#layoutScoreStatus #scoreChip .score-tier.tier-silver {color:var(--text)!important;font-weight:600!important}
+#layoutScoreStatus #statusLine {
+  position:static!important;display:block!important;
+  width:100%;min-width:0;max-width:none;
+  grid-column:auto!important;grid-row:auto!important;
+  margin:0!important;padding:9px 14px 11px!important;
+  border:0!important;border-top:1px solid var(--border-soft)!important;
+  font:400 var(--ui-small-text-size)/1.4 var(--sans)!important;
+  color:var(--muted)!important;text-align:left!important;
+  white-space:normal!important;overflow:visible!important;
+  text-overflow:clip!important;overflow-wrap:break-word;
+}
+/* Nothing to add to the score row (a scored network below the best): no
+   line. While a tip shows, the tip says it instead, at every size (owner,
+   2026-11-30: no fact twice on screen). */
+#layoutScoreStatus #statusLine:empty,
+#mapWrap.tutorial-active #layoutScoreStatus #statusLine {display:none!important}
+#layoutLeftPanel {
+  display:none;flex:0 1 auto;min-width:0;min-height:0;width:100%;
+  padding:0 14px 16px;
+  overflow-x:hidden;overflow-y:auto;
+  border-top:1px solid var(--border-soft);
+  background:transparent;
+}
+#layoutScoreStatus #transitionStatus:not([hidden]) {
+  margin:0!important;padding:9px 14px 11px!important;
+  border-top:1px solid var(--border-soft);
+  text-align:left!important;overflow-wrap:break-word;
+}
+#layoutLeftPanel.is-open {display:block}
+/* The old top bar only holds the game title and menu buttons,
+   which have already moved to the rail. No empty header space. */
+#layoutLeftPanel #topBar {display:none!important}
+#layoutLeftPanel #topBar h1 {display:none!important}
+#layoutLeftPanel #scoreDistChart {
+  grid-column:auto!important;grid-row:auto!important;
+  margin:0!important;padding:14px 0!important;max-height:none!important;
+  border-top:0!important;
+}
+#layoutLeftPanel #solutionAxis {margin:4px 0 16px!important}
+#layoutLeftPanel #solutionHistoryWrap {
+  display:flex!important;position:static!important;
+  grid-column:auto!important;grid-row:auto!important;
+  flex-direction:column!important;min-height:0!important;
+  margin:12px 0 0!important;padding:14px 0 0!important;overflow:visible!important;
+}
+#layoutLeftPanel #solutionHistoryWrap[style*="display: none"] {display:none!important}
+#layoutLeftPanel #solutionHistory {
+  display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
+  gap:9px!important;flex:0 0 auto!important;
+  max-height:none!important;overflow:visible!important;align-content:start!important;
+}
+#layoutLeftPanel .solution-history-card {width:auto!important;min-width:0!important}
+
+#layoutRightRail {
+  z-index:43;right:var(--shell-inset);top:var(--shell-inset);bottom:var(--shell-inset);
+  width:var(--shell-rail-width);
+  min-height:0;overflow:hidden;
+  flex-direction:row;align-items:stretch;gap:0;padding:0;
+  background:rgba(17,19,16,.97);border:1px solid var(--border);
+}
+#layoutRailActions {
+  display:flex;flex:0 0 var(--shell-column-width);min-height:0;flex-direction:column;
+  align-items:center;gap:3px;padding:6px 4px;
+  overflow-y:auto;overflow-x:hidden;scrollbar-width:none;
+}
+#layoutRailActions::-webkit-scrollbar {display:none}
+#layoutRailActions .icon-btn {
+  display:flex!important;position:static!important;inset:auto!important;
+  align-items:center;justify-content:center;
+  flex:0 0 var(--ui-control-size)!important;
+  width:var(--ui-control-size)!important;height:var(--ui-control-size)!important;
+  min-width:var(--ui-control-size)!important;margin:0!important;padding:0!important;
+  font-size:var(--ui-symbol-size)!important;line-height:1!important;
+  border:1px solid transparent!important;background:transparent!important;
+  color:var(--text)!important;
+}
+#layoutRailActions .icon-btn:hover,
+#layoutRailActions .icon-btn.active {
+  border-color:var(--border)!important;background:var(--surface-hi)!important;
+}
+/* Developer tools share this icon column with view and map controls.
+   The old absolute map-left placement was obscured by the expandable HUD. */
+#layoutRailActions #debugToggleBtn {
+  position:static!important;inset:auto!important;z-index:auto!important;
+  display:flex!important;align-items:center!important;justify-content:center!important;
+  flex:0 0 var(--ui-control-size)!important;
+  width:var(--ui-control-size)!important;height:var(--ui-control-size)!important;
+  min-width:var(--ui-control-size)!important;min-height:var(--ui-control-size)!important;
+  margin:0!important;padding:0!important;
+  background:transparent!important;border:1px solid transparent!important;
+  color:var(--muted)!important;box-shadow:none!important;
+  font-size:0!important;line-height:1!important;text-align:center;
+  cursor:pointer;
+}
+#layoutRailActions #debugToggleBtn {margin-top:9px!important}
+#layoutRailActions #debugToggleBtn::before {
+  font:600 var(--ui-small-text-size)/1 var(--mono)!important;
+}
+#layoutRailActions #debugToggleBtn:hover {
+  background:var(--surface-hi)!important;border-color:var(--border)!important;
+  color:var(--text)!important;
+}
+#layoutRailActions #debugToggleBtn.active {
+  color:var(--accent)!important;border-color:var(--border-soft)!important;
+}
+
+#layoutRailRoutes {
+  /* A single vertical stack of square cells, beside the tool-icon strip. */
+  min-width:0;min-height:0;flex:1 1 auto;
+  display:flex;flex-direction:column;align-items:center;
+  border-left:1px solid var(--border-soft);
+  padding:8px 2px 12px;
+  overflow-y:auto;overflow-x:hidden;
+  scrollbar-width:none;
+  /* The list has no scrollbar, so a soft edge marks routes scrolled out of
+     view, above or below (playtest 2026-11-20: past 3 routes the rest were
+     hard to find). Pure CSS: the panel-coloured covers scroll with the
+     content and hide each edge once it is reached. */
+  background:
+    linear-gradient(var(--panel) 30%, transparent) center top / 100% 40px no-repeat local,
+    linear-gradient(transparent, var(--panel) 70%) center bottom / 100% 40px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(242,239,231,.4), transparent) center top / 100% 18px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(242,239,231,.4), transparent) center bottom / 100% 18px no-repeat scroll;
+}
+#layoutRailRoutes::-webkit-scrollbar {display:none}
+#layoutRailRoutes #bottomBar {
+  position:static!important;display:block!important;
+  grid-column:auto!important;grid-row:auto!important;
+  width:var(--shell-route-slot)!important;height:auto!important;min-height:0!important;
+  overflow:visible!important;margin:0!important;padding:0!important;
+  background:transparent!important;border:0!important;
+}
+#layoutRailRoutes #routesRow {
+  display:flex!important;flex-direction:column!important;align-items:center!important;
+  grid-column:auto!important;grid-row:auto!important;
+  padding:0!important;margin:0!important;gap:0!important;
+  min-width:0!important;overflow:visible!important;
+}
+#layoutRailRoutes #routesRow:empty::after {
+  content:"—";
+  display:flex;align-items:center;justify-content:center;
+  width:var(--shell-route-slot);height:var(--shell-route-cell);
+  color:var(--muted);font-size:var(--ui-small-text-size);
+  pointer-events:none;
+}
+/* Distinct route groups, not little nested cards. Metrics may breathe;
+   only the actual buttons use the global square control dimensions. */
+#layoutRailRoutes #routesRow>.chip {
+  position:relative;display:flex!important;flex-direction:column!important;
+  justify-content:flex-start!important;align-items:center!important;
+  width:var(--shell-route-slot)!important;min-width:0!important;min-height:0!important;
+  flex:0 0 auto!important;gap:0!important;
+  margin:0 0 7px!important;padding:11px 0 15px!important;
+  background:transparent!important;border:0!important;
+  border-bottom:1px solid var(--border)!important;
+  text-align:center!important;
+}
+/* Colour identifies the whole route: a thin continuous stripe alongside
+   its controls, without using an extra square. */
+#layoutRailRoutes .chip-dot {
+  position:absolute!important;top:11px;left:-3px;
+  width:2px!important;height:calc(100% - 22px)!important;
+  border-radius:0!important;flex:none!important;pointer-events:none;
+}
+/* display:contents promotes frequency and spare into separate flex cells.
+   All routes, including unallocated ones, render their heading in a <div>. */
+#layoutRailRoutes .chip-freq {display:contents!important}
+#layoutRailRoutes .chip>.chip-route-number,
+#layoutRailRoutes .chip-freq>div:first-child,
+#layoutRailRoutes .chip-spare,
+#layoutRailRoutes .chip>.count,
+#layoutRailRoutes .chip>button {
+  display:flex!important;align-items:center!important;justify-content:center!important;
+  flex:0 0 var(--shell-route-cell)!important;
+  width:var(--shell-route-slot)!important;height:var(--shell-route-cell)!important;
+  min-width:var(--shell-route-slot)!important;min-height:var(--shell-route-cell)!important;
+  max-width:var(--shell-route-slot)!important;max-height:var(--shell-route-cell)!important;
+  margin:0!important;padding:2px!important;
+  color:var(--text)!important;text-align:center!important;
+}
+/* Text uses the FULL route-column inner width and natural row heights.
+   Long "round" labels break deliberately into value + descriptor. */
+#layoutRailRoutes .chip-freq>div:first-child {
+  flex:0 0 auto!important;height:auto!important;min-height:20px!important;
+  margin-top:6px!important;padding:0!important;
+}
+#layoutRailRoutes .chip-spare {
+  flex:0 0 auto!important;height:auto!important;min-height:34px!important;
+  display:flex!important;flex-direction:column!important;
+  align-items:center!important;justify-content:center!important;
+  margin:2px 0 9px!important;padding:0!important;
+}
+#layoutRailRoutes .chip-spare .route-time-value {
+  display:block;font:600 var(--ui-small-text-size)/1.2 var(--display);
+  color:var(--text);white-space:nowrap;
+}
+#layoutRailRoutes .chip-spare .route-time-kind {
+  display:block;font:400 var(--ui-small-text-size)/1.2 var(--sans);
+  color:var(--muted);white-space:nowrap;
+}
+#layoutRailRoutes .chip>.count {
+  flex:0 0 auto!important;height:27px!important;min-height:27px!important;
+}
+#layoutRailRoutes .chip>button:nth-of-type(2) {margin-top:5px!important}
+#layoutRailRoutes .chip>button:nth-of-type(1) {margin-bottom:0!important}
+/* Route data shares the vertical rhythm but isn't framed like a button. */
+#layoutRailRoutes .chip-freq>div:first-child,
+#layoutRailRoutes .chip-spare,
+#layoutRailRoutes .chip>.count {
+  border:0!important;border-radius:0!important;
+  background:transparent!important;box-shadow:none!important;
+  cursor:default;
+}
+/* The inline route colour wins; the badge is round, not a drawn button. */
+/* Subway bullet: 30px circle within the existing 36px control grid. The box
+   only places it; the circle itself is drawn in the SVG below. */
+#layoutRailRoutes .chip>.chip-route-number {
+  display:grid!important;place-items:center!important;align-self:center!important;
+  flex:0 0 calc(var(--ui-control-size) - 6px)!important;
+  width:calc(var(--ui-control-size) - 6px)!important;
+  height:calc(var(--ui-control-size) - 6px)!important;
+  min-width:calc(var(--ui-control-size) - 6px)!important;
+  min-height:calc(var(--ui-control-size) - 6px)!important;
+  max-width:calc(var(--ui-control-size) - 6px)!important;
+  max-height:calc(var(--ui-control-size) - 6px)!important;
+  margin-left:auto!important;margin-right:auto!important;padding:0!important;
+  border:0!important;border-radius:50%!important;
+  background:transparent!important;
+}
+/* The circle and its numeral are one SVG (renderControls): one numeral size,
+   .6 of the circle, for one and two digits (subway bullets; owner,
+   2026-11-30), its baseline set from the shipped font's metrics so the ink
+   is exactly in the middle. tools/check-route-roundels.cjs measures it. */
+#layoutRailRoutes .chip>.chip-route-number>svg {
+  display:block;width:100%;height:100%;overflow:visible;
+}
+#layoutRailRoutes .chip>.chip-route-number text {
+  fill:var(--bg);font-family:var(--display);font-weight:700;
+  letter-spacing:0;font-variant-numeric:tabular-nums;
+}
+#layoutRailRoutes .chip>.chip-route-number {
+  margin-bottom:1px!important;
+}
+#layoutRailRoutes #routesRow>.chip:last-child {
+  border-bottom:0!important;margin-bottom:0!important;
+}
+/* The route badge already identifies the route. */
+#layoutRailRoutes .chip-route-prefix {display:none!important}
+#layoutRailRoutes .chip-freq>div:first-child {
+  font:600 var(--ui-text-size)/1.15 var(--display)!important;
+  white-space:normal!important;overflow-wrap:normal!important;
+  text-wrap:balance;
+}
+#layoutRailRoutes .chip-spare {
+  font:500 var(--ui-small-text-size)/1.2 var(--sans)!important;
+  white-space:normal!important;overflow-wrap:normal!important;
+  color:var(--muted)!important;
+}
+#layoutRailRoutes .chip>.count {
+  font:600 18px var(--display)!important;
+}
+/* Vertical allocation follows the usual up/increase, down/decrease
+   convention. Keep the count between + and - without changing the DOM or
+   the underlying control order. */
+#layoutRailRoutes .chip>.chip-route-number {order:0}
+#layoutRailRoutes .chip-freq>div:first-child {order:1}
+#layoutRailRoutes .chip-spare {order:2}
+#layoutRailRoutes .chip>button:nth-of-type(2) {order:3} /* + */
+#layoutRailRoutes .chip>.count {order:4}
+#layoutRailRoutes .chip>button:nth-of-type(1) {order:5} /* - */
+#layoutRailRoutes .chip>.route-eye-btn {order:6}
+
+/* Only real actions carry outlined squares, shared with tool buttons. */
+#layoutRailRoutes .chip>button {
+  flex:0 0 var(--ui-control-size)!important;
+  width:var(--ui-control-size)!important;height:var(--ui-control-size)!important;
+  min-width:var(--ui-control-size)!important;min-height:var(--ui-control-size)!important;
+  max-width:var(--ui-control-size)!important;max-height:var(--ui-control-size)!important;
+  font:500 var(--ui-symbol-size) var(--display)!important;
+  border:1px solid var(--border-soft)!important;border-radius:0!important;
+  background:rgba(255,255,255,.025)!important;
+  box-shadow:none!important;
+  cursor:pointer;
+}
+#layoutRailRoutes .chip>button:hover:not(:disabled) {
+  background:var(--surface-hi)!important;border-color:var(--border)!important;
+}
+#layoutRailRoutes .chip>button:disabled {
+  opacity:.35!important;cursor:not-allowed!important;
+}
+#layoutRailRoutes .chip>button.route-add-unavailable:not(:disabled) {
+  color:var(--muted)!important;
+  opacity:.35!important;
+  cursor:pointer!important;
+}
+#layoutRailRoutes .chip>.route-eye-btn {
+  margin-top:7px!important;
+  font-size:0!important;
+  border-color:transparent!important;background:transparent!important;
+  color:var(--muted)!important;
+}
+#layoutRailRoutes .chip>.route-eye-btn:hover {
+  background:var(--surface-hi)!important;color:var(--text)!important;
+}
+#layoutRailRoutes .chip>.route-delete {
+  color:var(--bad)!important;
+}
+#layoutRailRoutes .chip>.route-delete:hover {
+  border-color:var(--bad)!important;
+}
+/* Armed by a first tap; the second tap deletes (confirmRouteDelete). */
+#layoutRailRoutes .chip>.route-delete.armed {
+  background:var(--bad)!important;color:var(--bg)!important;border-color:var(--bad)!important;
+}
+
+#layoutBottomFloat {
+  z-index:42;bottom:var(--shell-inset);
+  left:50%;
+  transform:translateX(-50%);
+  max-width:calc(100% - 2 * var(--shell-inset));
+  min-height:calc(var(--ui-control-size) + 10px);align-items:center;gap:12px;
+  padding:6px 12px;white-space:nowrap;
+  background:rgba(17,19,16,.96);border:1px solid var(--border);
+}
+#layoutBottomFloat #clockBadge {
+  display:inline-flex!important;align-items:center;justify-content:center;gap:6px;
+  position:static!important;inset:auto!important;
+  flex:0 0 auto;padding:5px 12px 5px 2px!important;margin:0!important;
+  border:0!important;background:transparent!important;
+  box-shadow:none!important;
+  border-right:1px solid var(--border-soft)!important;
+}
+#layoutBottomFloat #clockBadge .clock-icon {
+  display:block;flex:0 0 14px;vertical-align:middle;
+}
+#layoutBottomFloat #clockBadgeTime {line-height:14px;}
+#layoutBottomFloat #layoutQuickActions {
+  display:flex!important;position:static!important;
+  grid-column:auto!important;grid-row:auto!important;
+  flex-direction:row!important;align-items:center!important;
+  gap:12px!important;margin:0!important;padding:0!important;min-width:0!important;
+}
+#layoutBottomFloat #layoutQuickActions>.row {
+  display:flex!important;gap:8px!important;flex-wrap:nowrap!important;
+  align-items:center!important;
+}
+#layoutBottomFloat .remaining-label {font-size:12px!important}
+#layoutBottomFloat .action-btn {min-height:32px!important;padding:5px 9px!important}
+
+#mapWrap .info-panel {
+  position:absolute!important;z-index:45!important;
+  left:auto!important;right:calc(var(--shell-rail-width) + 22px)!important;
+  top:var(--shell-inset)!important;bottom:var(--shell-inset)!important;
+  width:min(370px,calc(100% - var(--shell-rail-width) - 46px))!important;
+  max-height:none!important;overflow-y:auto!important;
+  margin:0!important;padding:18px!important;
+  border:1px solid var(--border)!important;border-radius:0!important;
+}
+#mapWrap .developer-panel {
+  width:min(390px,calc(100% - var(--shell-rail-width) - 46px))!important;
+}
+@media (max-width:1040px) {
+  /* Compact, not hidden: it is the only place that says why there is no
+     score yet ("Missing places", "Assign all buses"), or that the level is
+     matched (playtest 2026-11-20). While the tutorial card shows, the card
+     says it instead. */
+  #layoutScoreStatus #statusLine {
+    font-size:12px!important;line-height:1.4!important;
+    display:-webkit-box!important;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden!important;
+    /* The clamp clips at the padding edge: bottom padding showed a slice of
+       the third line under the lines below it (the debrief and hints). The
+       gap is a margin instead. */
+    padding-bottom:0!important;margin-bottom:11px!important;
+  }
+  #layoutScoreStatus #statusLine[role="button"] {cursor:pointer}
+  #layoutScoreStatus #statusLine:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+  #layoutScoreStatus #statusLine.status-expanded {display:block!important;-webkit-line-clamp:unset;line-clamp:none;overflow:visible!important}
+  #layoutBottomFloat {gap:5px;padding:4px 7px}
+  #layoutBottomFloat #layoutQuickActions {gap:7px!important}
+  #layoutBottomFloat #layoutQuickActions>.row {gap:5px!important}
+  #layoutBottomFloat #remainingLabel {display:none!important}
+}
+
+/* Keep the same bottom controls clear of the rail on narrow screens. */
+@media (max-width:760px) {
+  #layoutBottomFloat {
+    left:var(--shell-inset);transform:none;
+    max-width:calc(100% - var(--shell-rail-width) - 3 * var(--shell-inset));
+    flex-wrap:wrap;gap:4px;
+  }
+  #layoutBottomFloat #clockBadge {border-right:0!important}
+  #layoutBottomFloat #layoutQuickActions,
+  #layoutBottomFloat #layoutQuickActions>.row {flex-wrap:wrap!important}
+}
+
+/* Portrait phones rearrange the same controls into a compact bottom dock. */
+@media (orientation:portrait) and (max-width:600px) {
+  #mapWrap {--shell-inset:8px;--ui-control-size:44px}
+  #layoutTopHud {
+    top:max(8px,env(safe-area-inset-top));
+    left:max(8px,env(safe-area-inset-left));
+    right:max(8px,env(safe-area-inset-right));width:auto;
+    display:grid;grid-template-columns:minmax(0,1fr) auto;
+    max-height:45dvh;
+  }
+  #layoutScoreStatus #scoreChip {font-size:24px!important;padding:8px 12px!important}
+  #layoutTopHud #layoutLeftToggle {
+    width:auto!important;padding:8px 12px!important;
+    border-top:0!important;border-left:1px solid var(--border-soft)!important;
+  }
+  #layoutTopHud #nextLevelBtn {grid-column:1 / -1;grid-row:2;margin:8px 12px!important}
+  #layoutLeftPanel {grid-column:1 / -1;overflow-y:auto}
+  #layoutBottomDock {
+    display:flex;position:absolute;z-index:43;flex-direction:column;gap:6px;
+    left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));
+    bottom:max(8px,env(safe-area-inset-bottom));
+    max-height:45dvh;min-height:0;
+  }
+  #layoutBottomFloat,#layoutRightRail {
+    position:static;inset:auto;transform:none;width:100%;max-width:none;
+    flex:0 0 auto;
+  }
+  #layoutBottomFloat {min-height:44px;gap:6px;flex-wrap:nowrap;justify-content:space-between}
+  #layoutBottomFloat #remainingLabel {display:flex!important}
+  #layoutBottomFloat #layoutQuickActions {flex:1;justify-content:space-between}
+  #layoutBottomFloat .action-btn {min-height:44px!important;min-width:44px}
+  #layoutRightRail {flex:0 1 auto;flex-direction:column;min-height:0}
+  #layoutRailActions {
+    order:2;flex:0 0 auto;flex-direction:row;gap:4px;padding:6px;
+    overflow-x:auto;overflow-y:hidden;
+  }
+  #layoutRailActions #debugToggleBtn {margin-top:0!important}
+  #layoutRailRoutes {
+    order:1;flex:0 1 auto;align-items:stretch;
+    max-height:144px;padding:0 6px;border-left:0;border-bottom:1px solid var(--border-soft);
+  }
+  #layoutRailRoutes:has(#routesRow:empty) {display:none}
+  #layoutRailRoutes #bottomBar {width:100%!important}
+  #layoutRailRoutes #routesRow {align-items:stretch!important}
+  #layoutRailRoutes #routesRow>.chip {
+    width:100%!important;display:grid!important;
+    grid-template-columns:44px minmax(44px,1fr) 44px 28px 44px 44px;
+    gap:4px!important;margin:0!important;padding:7px 0!important;
+  }
+  #layoutRailRoutes .chip-dot {top:7px;left:0;height:calc(100% - 14px)!important}
+  #layoutRailRoutes .chip-freq {
+    display:flex!important;flex-direction:column;align-items:center;min-width:0;order:1;
+  }
+  #layoutRailRoutes .chip-freq>div:first-child,
+  #layoutRailRoutes .chip-spare {
+    width:auto!important;min-width:0!important;max-width:none!important;
+    margin:0!important;min-height:0!important;
+  }
+  #layoutRailRoutes .chip-spare {flex-direction:column!important;gap:0}
+  #layoutRailRoutes .chip-spare .route-time-kind {font-size:11px}
+  #layoutRailRoutes .chip>.chip-route-number {margin:0 auto!important}
+  #layoutRailRoutes .chip>button:nth-of-type(1) {order:2}
+  #layoutRailRoutes .chip>.count {order:3;width:28px!important;min-width:28px!important}
+  #layoutRailRoutes .chip>button:nth-of-type(2) {order:4;margin-top:0!important}
+  #layoutRailRoutes .chip>.route-eye-btn {order:5;margin-top:0!important}
+  #mapWrap .info-panel,#mapWrap .developer-panel {
+    left:max(8px,env(safe-area-inset-left))!important;
+    right:max(8px,env(safe-area-inset-right))!important;
+    top:max(8px,env(safe-area-inset-top))!important;
+    bottom:max(8px,env(safe-area-inset-bottom))!important;
+    width:auto!important;padding:14px!important;
+  }
+  #mapWrap .developer-panel {
+    bottom:calc(max(8px,env(safe-area-inset-bottom)) + var(--shell-dock-height,0px) + 8px)!important;
+  }
+  #mapWrap .info-panel .card-title>button {width:44px;height:44px;flex-shrink:0}
+  #mapWrap .info-panel button {min-height:44px}
+}
+
+/* The armed delete keeps its red under the pointer: the second tap is made
+   with the pointer still over it (cold tutorial review, 2026-11-20). */
+#layoutRailRoutes .chip>.route-delete.armed:hover:not(:disabled) {
+  background:var(--bad)!important;color:var(--bg)!important;border-color:var(--bad)!important;
+}
+/* Hidden from players unless developer access is on (maps/developer-mode.js). */
+#layoutRailActions #debugToggleBtn[hidden],#debugToggleBtn[hidden],
+#layoutRailActions #menuBtn[hidden],#menuBtn[hidden],
+#layoutRailActions #networkSearchBtn[hidden],#networkSearchBtn[hidden] {display:none!important}
+
+/* Settings sections (owner, 2026-11-24): Game, Display, Progress, and
+   Developer only with developer access (maps/developer-mode.js). */
+#settingsPanel .settings-head,#infoPanel .settings-head{font:600 11px/1 var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin:16px 0 8px}
+#settingsPanel .settings-head:first-of-type,#infoPanel .settings-head:first-of-type{margin-top:4px}
+/* Settings rows: name and help on the left, a square on/off switch on the
+   right (owner, 2026-11-30). The button is a 44px touch target; its text is
+   hidden (the row's name labels it) and its state is aria-pressed. */
+#settingsPanel .setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--border-soft)}
+#settingsPanel .setting-text{display:flex;flex-direction:column;gap:2px;min-width:0;text-align:left}
+#settingsPanel .setting-name{font:500 13px/1.3 var(--sans);color:var(--text)}
+#settingsPanel .setting-desc{font:11.5px/1.4 var(--sans);color:var(--muted)}
+#settingsPanel .setting-switch{position:relative;flex:0 0 48px;width:48px;height:44px;padding:0;margin:0;border:0;border-radius:0;background:transparent;font-size:0;color:transparent;cursor:pointer}
+#settingsPanel .setting-switch::before{content:"";position:absolute;left:5px;top:12px;width:36px;height:18px;border:1px solid var(--border);background:var(--panel-2,#1b1f1a)}
+#settingsPanel .setting-switch::after{content:"";position:absolute;left:9px;top:16px;width:12px;height:12px;background:var(--muted-2)}
+#settingsPanel .setting-switch[aria-pressed="true"]::before{background:var(--accent);border-color:var(--accent)}
+#settingsPanel .setting-switch[aria-pressed="true"]::after{left:25px;background:#1a1200}
+#settingsPanel .setting-switch:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+#settingsPanel .setting-reset{margin-top:10px}
+#settingsPanel #settingsDeveloper[hidden]{display:none!important}
+/* A rail tool with nothing to do (Undo with nothing to undo): visibly off. */
+#layoutRailActions .icon-btn:disabled { opacity: .35; cursor: default; }
+/* Score counter (search G, DECISIONS.md 2026-12-10): rolling digits, no drum
+   or slot drawn; the roll fades out at the top and bottom of each digit. */
+#scoreChip .score-percent {--counter-h:1.15em}
+#scoreChip #scoreNum {--counter-h:1.2em}
+#scoreChip .counter-digit,#scoreChip .counter-char {
+  display:inline-block;vertical-align:top;height:var(--counter-h);line-height:var(--counter-h);
+}
+#scoreChip .counter-digit {
+  position:relative;overflow:hidden;
+  -webkit-mask-image:linear-gradient(180deg,transparent 0,#000 16%,#000 84%,transparent 100%);
+          mask-image:linear-gradient(180deg,transparent 0,#000 16%,#000 84%,transparent 100%);
+}
+#scoreChip .counter-strip {display:block;will-change:transform}
+#scoreChip .counter-strip>span {display:block;height:var(--counter-h);line-height:var(--counter-h);text-align:center}
+#scoreChip .counter-sr {position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+#layoutScoreStatus #scoreChip.counting[data-percent] .score-percent::after {content:none}
+@media (prefers-reduced-motion:reduce){#scoreChip .counter-digit.unsure{opacity:.45}}
+/* The counter's score is in the text colour from the start (owner), not
+   muted like the old estimate. */
+#layoutScoreStatus #scoreChip.provisional.counting {color:var(--text)!important}
