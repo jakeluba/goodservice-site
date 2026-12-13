@@ -49,6 +49,8 @@
     : typeof COURSE_ENTRIES !== "undefined" ? COURSE_ENTRIES.map(function(e) { return String(e.mapId); })
     : typeof DEMO_MAPS !== "undefined" ? DEMO_MAPS.map(String) : null;
   const SAVED_COURSE = DEMO_ORDER ? "demo:" + DEMO_ORDER.join(",") : COURSE;
+  // The first staged web demo's lineup, saved before demos named theirs.
+  const FIRST_DEMO_ORDER = ["1004", "2001", "2003", "3004"];
   // Earlier courses whose positions can be carried over, as their map order.
   // "course-1" is the order before map 3005 joined Level 7 (2026-11-29):
   // a saved position there is the same map's position now (review of #388).
@@ -106,9 +108,11 @@
         out.current = current >= 0 ? Math.min(current, unlocked) : unlocked;
         out.skipped = Array.isArray(data.skipped) ? data.skipped.map(String) : [];
       }
-    } else if (DEMO_ORDER && Array.isArray(data.order)) {
-      // An earlier demo lineup: the same maps keep their place.
-      const order = data.order.map(String);
+    } else if (DEMO_ORDER && (Array.isArray(data.order) || data.course === COURSE)) {
+      // An earlier demo lineup: the same maps keep their place. The first
+      // staged demo (game e80fd105) saved "course-2" and no order; its maps
+      // were FIRST_DEMO_ORDER (review of goodservice-site#2).
+      const order = Array.isArray(data.order) ? data.order.map(String) : FIRST_DEMO_ORDER;
       const unlocked = carryBack(order, int(data.unlocked));
       if (unlocked >= 0) {
         out.unlocked = unlocked;
