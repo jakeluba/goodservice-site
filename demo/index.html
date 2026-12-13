@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Line Dispatch — Tiny Town</title>
+<title>Good Service</title>
 <style>
   /* The game's one typeface, shipped with it so every device shows the same
      text (owner, 2026-11-22; DECISIONS.md). Variable weight 200-800 covers
@@ -287,7 +287,6 @@
 <link rel="stylesheet" href="maps/layout-shell.css?v=counter-20261210b">
 </head>
 <body>
-<div id="buildStamp" style="position:fixed; bottom:4px; right:6px; z-index:9999; font-family:var(--mono); font-size:10px; color:var(--muted); opacity:0.55; pointer-events:none; user-select:none;">built 2026-08-24 10:33 BST</div>
 <div id="app">
   <header id="topBar">
     <h1>Line <span class="accent">Dispatch</span></h1>
@@ -394,8 +393,8 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=demo-20261212b"></script>
-<script src="maps/index.js?v=demo-20261212c"></script>
-<script src="maps/progress.js?v=demo-20261212a"></script>
+<script src="maps/index.js?v=streaks-20261212-4004"></script>
+<script src="maps/progress.js?v=demo-20261213a"></script>
 <script src="maps/goals.js?v=silver-20261208a"></script>
 <script>
 
@@ -4230,6 +4229,77 @@ function passengerEventFlows(contexts,events,optimalByDest,actionFlow){
   return {depart:depart,alight:alight,finalAlight:finalAlight};
 }
 
+// The final-alight passenger flow of each event, exactly as
+// passengerEventFlows(..., neutralEventActionFlow(...)).finalAlight -- the
+// only flow the platform delay reads -- with integer keys instead of strings
+// (DECISIONS.md 2026-12-12, "Faster final scores"). Pending and action flows
+// keep first-insertion order, so every sum adds the same terms in the same
+// order and every value is identical; null exactly where either of those two
+// returns null. A Float64Array indexed by event.
+function platformFinalAlightFlow(contexts,events,sourceGroups,optimalByDest){
+  const n=events.length,destIndex=new Map(),destActions=[];
+  function destOf(d){let i=destIndex.get(d);if(i===undefined){i=destActions.length;destIndex.set(d,i);destActions.push(optimalByDest[d]||[]);}return i;}
+  let pending=new Map();
+  for(const g of sourceGroups){
+    if(g.flow<=1e-12)continue;
+    const d=destOf(g.dest),actionsByEvent=destActions[d];
+    const tied=g.tied.filter(function(eid){return (actionsByEvent[eid]||[]).length>0;});
+    if(!tied.length)return null;
+    const share=g.flow/tied.length;
+    tied.forEach(function(eid){const k=d*n+eid;pending.set(k,(pending.get(k)||0)+share);});
+  }
+  const guard=1+Object.keys(optimalByDest).reduce(function(c,d){return c+(optimalByDest[d]||[]).length;},0);
+  const afRows=new Map(),afFlow=[],afD=[],afEid=[],afAi=[];
+  let settled=false;
+  for(let step=0;step<guard;step++){
+    if(!pending.size){settled=true;break;}
+    const current=pending;pending=new Map();
+    for(const ent of current){
+      const k=ent[0],flow=ent[1];
+      if(flow<=1e-12)continue;
+      const eid=k%n,d=(k-eid)/n,actions=destActions[d][eid]||[];
+      if(!actions.length)return null;
+      const share=flow/actions.length;
+      let row=afRows.get(k);if(!row){row=[];afRows.set(k,row);}
+      for(let ai=0;ai<actions.length;ai++){
+        let at=row[ai];
+        if(at===undefined){at=row[ai]=afFlow.length;afFlow.push(0);afD.push(d);afEid.push(eid);afAi.push(ai);}
+        afFlow[at]=afFlow[at]+share;
+        const next=actions[ai].nextEvent;
+        if(next!==null){const nk=d*n+next;pending.set(nk,(pending.get(nk)||0)+share);}
+      }
+    }
+  }
+  if(!settled)return null;
+  // Event of (route, stop, trip); the last event wins, as in a Map keyed
+  // "ci|stop|trip".
+  const eventAt=contexts.map(function(){return new Map();});
+  events.forEach(function(ev,eid){const m=eventAt[ev.ci];let byTrip=m.get(ev.stop);if(!byTrip){byTrip=[];m.set(ev.stop,byTrip);}byTrip[ev.trip]=eid;});
+  function eventOf(ci,stop,trip){const byTrip=eventAt[ci].get(stop);return byTrip?byTrip[trip]:undefined;}
+  const finalAlight=new Float64Array(n),orders={};
+  for(let at=0;at<afFlow.length;at++){
+    const flow=afFlow[at];if(flow<=1e-12)continue;
+    const eid=afEid[at],ai=afAi[at],actionsForEvent=destActions[afD[at]][eid];
+    if(eid>=events.length||!actionsForEvent||ai>=actionsForEvent.length)return null;
+    const a=actionsForEvent[ai],ev=events[eid],ci=ev.ci,rc=contexts[ci];
+    if(!orders[ci])orders[ci]=stopsOn(rc.route).slice().sort(function(a,b){const da=cumTime(rc.route,a),db=cumTime(rc.route,b);return da-db||String(a).localeCompare(String(b));});
+    const order=orders[ci];let idx=order.indexOf(a.board),trip=ev.trip,stop=a.board;
+    if(idx<0)return null;
+    let done=false;
+    for(let m=0;m<=order.length;m++){
+      if(stop===a.alight){
+        const aeid=eventOf(ci,stop,trip);if(aeid===undefined)return null;
+        if(a.nextEvent===null)finalAlight[aeid]=finalAlight[aeid]+flow;
+        done=true;break;
+      }
+      if(eventOf(ci,stop,trip)===undefined)return null;
+      const nxt=(idx+1)%order.length;if(nxt===0)trip=mod(trip+rc.buses,rc.frequency);idx=nxt;stop=order[idx];
+    }
+    if(!done)return null;
+  }
+  return finalAlight;
+}
+
 function platformDelayFromEventFlows(platform,events,depart,alight){
   const delays=platform.eventDelays||{};let total=0;
   events.forEach(function(ev,eid){
@@ -4242,15 +4312,13 @@ function platformDelayFromEventFlows(platform,events,depart,alight){
 function platformPassengerDelayMinutes(contexts,events,sourceGroups,optimalByDest,platform){
   const conflicts=platform.conflicts||[],risks=platform.reversalRisks||[];
   if(!conflicts.length&&!risks.length){platform.reversalDelayPassengerMinutes=0;return 0;}
-  const actionFlow=neutralEventActionFlow(sourceGroups,optimalByDest);
-  if(actionFlow===null)return null;
-  const flows=passengerEventFlows(contexts,events,optimalByDest,actionFlow);
-  if(flows===null)return null;
+  const finalAlight=platformFinalAlightFlow(contexts,events,sourceGroups,optimalByDest);
+  if(finalAlight===null)return null;
   function passengerMinutesFor(trialConflicts){
     if(!trialConflicts.length)return 0;
     const eventDelays=propagatedPlatformEventDelays(contexts,trialConflicts);
     if(eventDelays===null)return null;
-    return platformDelayFromEventFlows({eventDelays:eventDelays},events,flows.depart,flows.finalAlight);
+    return platformDelayFromEventFlows({eventDelays:eventDelays},events,null,finalAlight);
   }
   const nominal=passengerMinutesFor(conflicts);if(nominal===null)return null;
   let reversalExtra=0;
@@ -4316,13 +4384,22 @@ function buildEventGraphBasis(contexts, places, rideCache) {
   const serviceDelays=platformServiceDelays(contexts);
   // T2 read once per build; off, the flat cost as before (review of #416).
   const t2=TRANSFER_COST_T2,headways=t2?contexts.map(function(rc){return rc.frequency?60.0/rc.frequency:0;}):null;
+  // transferCost is pure in (wait, headway) and many edges share both, so
+  // each route's costs are worked out once per wait in this build.
+  const transferCostMemo=t2?contexts.map(function(){return new Map();}):null;
   const serviceKey=function(ci,stop,trip){return ci+'|'+stop+'|'+trip;};
   Object.entries(places).forEach(function(ent){ent[1].forEach(function(st){stopToPlace[st]=ent[0];});});
   // Small integer per alighting stop, so each destination can test "alights
   // inside me" with an array lookup instead of a string Set per edge.
   const alightStops=[],alightIndex=new Map();
   function alightIdxOf(stop){let i=alightIndex.get(stop);if(i===undefined){i=alightStops.length;alightIndex.set(stop,i);alightStops.push(stop);}return i;}
-  const legs=events.map(function(ev){
+  // Flat, allocation-light layout (DECISIONS.md 2026-12-12, "Faster final
+  // scores"): each leg keeps its transfer edges as parallel arrays (next
+  // event, cost, walk target) and builds an edge's action object only when a
+  // policy keeps it; every leg is also listed in (event, leg) order for the
+  // destinations' sink edges. Same edges, same costs, same order as before.
+  const legEid=[],legRide=[],legAlightIdx=[],revCount=new Int32Array(events.length);
+  const legs=events.map(function(ev,eid){
     const rc=contexts[ev.ci],out=[];
     rideOptionsFor(rideCache,rc,ev,stopToPlace,places).forEach(function(opt){
       const alight=opt.alight,ride=opt.ride;
@@ -4331,32 +4408,53 @@ function buildEventGraphBasis(contexts, places, rideCache) {
         alightTrip=mod(alightTrip+rc.buses,rc.frequency);
       const serviceDelay=Math.max(0,Number(serviceDelays[serviceKey(ev.ci,alight,alightTrip)]||0));
       const rideToService=serviceDelay>0?ride+serviceDelay:ride;
-      const site=opt.site,transfers=[];
+      const site=opt.site,tNext=[],tCost=[],tTarget=[];
       if(site!==undefined){
         opt.walks.forEach(function(tw){
-          const target=tw[0],walk=tw[1],ready=mod(ev.phase+rideToService+walk,60.0);
-          (byStop[target]||[]).forEach(function(nextEid){
-            const wait=mod(events[nextEid].phase-ready,60.0);
-            const cost=rideToService+(t2?transferCost(wait,headways[events[nextEid].ci]):TRANSFER_PENALTY)+walk+wait;
-            const action={ci:ev.ci,board:ev.stop,alight:alight,target:target,nextEvent:nextEid,cost:cost};
-            transfers.push({next:nextEid,cost:cost,action:action});
-          });
+          // mod(x, 60) written out (the same arithmetic): this runs per edge.
+          const target=tw[0],walk=tw[1],ready=((ev.phase+rideToService+walk)%60.0+60.0)%60.0;
+          const at=byStop[target];if(!at)return;
+          for(let k=0;k<at.length;k++){
+            const nextEid=at[k];
+            const wait=((events[nextEid].phase-ready)%60.0+60.0)%60.0;
+            let change=TRANSFER_PENALTY;
+            if(t2){const nci=events[nextEid].ci,memo=transferCostMemo[nci];change=memo.get(wait);if(change===undefined){change=transferCost(wait,headways[nci]);memo.set(wait,change);}}
+            const cost=rideToService+change+walk+wait;
+            tNext.push(nextEid);tCost.push(cost);tTarget.push(target);revCount[nextEid]++;
+          }
         });
       }
-      out.push({alight:alight,alightIdx:alightIdxOf(alight),ride:rideToService,nominalRide:ride,serviceDelay:serviceDelay,site:site,transfers:transfers});
+      const alightIdx=alightIdxOf(alight);
+      legEid.push(eid);legRide.push(rideToService);legAlightIdx.push(alightIdx);
+      out.push({alight:alight,alightIdx:alightIdx,ride:rideToService,nominalRide:ride,serviceDelay:serviceDelay,site:site,
+        tNext:tNext,tCost:tCost,tTarget:tTarget,tAction:null});
     });
     return out;
   });
-  // Reverse transfer edges, in the order the per-destination graph used to
-  // push them; each keeps its alight stop so a destination can skip the ones
-  // that alight inside it.
-  const revTransfers=Array.from({length:events.length},function(){return[];});
-  legs.forEach(function(eventLegs,eid){
-    eventLegs.forEach(function(leg){
-      leg.transfers.forEach(function(edge){revTransfers[edge.next].push([eid,edge.cost,leg.alight,leg.alightIdx]);});
-    });
-  });
-  return {events:events,byStop:byStop,legs:legs,revTransfers:revTransfers,alightStops:alightStops};
+  // Reverse transfer edges, grouped by the event they reach (compressed rows),
+  // in the order the per-destination graph used to push them; each keeps its
+  // alight stop so a destination can skip the ones that alight inside it.
+  const n=events.length,revStart=new Int32Array(n+1);
+  for(let v=0;v<n;v++)revStart[v+1]=revStart[v]+revCount[v];
+  const m=revStart[n],revEid=new Int32Array(m),revCost=new Float64Array(m),revAlightIdx=new Int32Array(m),fill=revStart.slice(0,n);
+  for(let eid=0;eid<n;eid++){
+    const eventLegs=legs[eid];
+    for(let li=0;li<eventLegs.length;li++){
+      const leg=eventLegs[li],tNext=leg.tNext,tCost=leg.tCost;
+      for(let ti=0;ti<tNext.length;ti++){const p=fill[tNext[ti]]++;revEid[p]=eid;revCost[p]=tCost[ti];revAlightIdx[p]=leg.alightIdx;}
+    }
+  }
+  return {events:events,byStop:byStop,legs:legs,alightStops:alightStops,
+    legEid:legEid,legRide:legRide,legAlightIdx:legAlightIdx,
+    revStart:revStart,revEid:revEid,revCost:revCost,revAlightIdx:revAlightIdx};
+}
+// The action of a leg's ti-th transfer edge, built once per graph on first use.
+function transferActionOf(graph, eid, leg, ti) {
+  let acts=leg.tAction;
+  if(acts===null)acts=leg.tAction=new Array(leg.tNext.length);
+  let a=acts[ti];
+  if(a===undefined){const ev=graph.events[eid];a=acts[ti]={ci:ev.ci,board:ev.stop,alight:leg.alight,target:leg.tTarget[ti],nextEvent:leg.tNext[ti],cost:leg.tCost[ti]};}
+  return a;
 }
 
 function eventValuesForDestination(destPlace, graph, places) {
@@ -4364,41 +4462,53 @@ function eventValuesForDestination(destPlace, graph, places) {
   // generalized travel time. Shared by the full policy (below) and the
   // search's scalar score (travelTimeScore), so both see identical values.
   const events=graph.events;
-  const n=events.length,sink=n,destNodes=new Set(places[destPlace]||[]),legs=graph.legs;
+  const n=events.length,sink=n,destNodes=new Set(places[destPlace]||[]);
   const inDest=new Uint8Array(graph.alightStops.length);
   graph.alightStops.forEach(function(st,i){if(destNodes.has(st))inDest[i]=1;});
   // Same edges, in the same order, as building the graph per destination:
   // alighting in the destination ends the trip (an edge into the sink);
   // alighting anywhere else may transfer. Transfer edges out of a stop in the
   // destination place are skipped rather than copied into fresh lists.
-  const revSink=[];
-  legs.forEach(function(eventLegs,eid){
-    eventLegs.forEach(function(leg){if(destNodes.has(leg.alight))revSink.push([eid,leg.ride]);});
-  });
+  const legEid=graph.legEid,legRide=graph.legRide,legAlightIdx=graph.legAlightIdx,sinkEid=[],sinkCost=[];
+  for(let i=0;i<legEid.length;i++)if(inDest[legAlightIdx[i]]){sinkEid.push(legEid[i]);sinkCost.push(legRide[i]);}
+  const revStart=graph.revStart,revEid=graph.revEid,revCost=graph.revCost,revAlightIdx=graph.revAlightIdx;
 
   // Binary min-heap for reverse Dijkstra from the destination sink, kept as
   // parallel key/node arrays (no per-push allocation; this runs once per
   // destination per scored timetable state). The comparisons are exactly
   // those of the former [key,node]-pair heap, so the pop order -- and with
   // it every tie-sensitive distance -- is unchanged.
-  const hk=[],hv=[];let hn=0,popK=0,popV=0;
-  function push(key,val){let i=hn++;while(i>0){const p=(i-1)>>1;if(hk[p]<=key)break;hk[i]=hk[p];hv[i]=hv[p];i=p;}hk[i]=key;hv[i]=val;}
-  function pop(){popK=hk[0];popV=hv[0];const lastK=hk[hn-1],lastV=hv[hn-1];hn--;if(hn){let i=0;while(true){let l=i*2+1,r=l+1;if(l>=hn)break;let c=(r<hn&&hk[r]<hk[l])?r:l;if(hk[c]>=lastK)break;hk[i]=hk[c];hv[i]=hv[c];i=c;}hk[i]=lastK;hv[i]=lastV;}}
-  const dist=Array(n+1).fill(Infinity);dist[sink]=0;push(0,sink);
-  while(hn){pop();const d=popK,v=popV;if(d>dist[v]+1e-12)continue;
-    const back=v===sink?revSink:graph.revTransfers[v];
-    for(let i=0;i<back.length;i++){
-      const edge=back[i];if(v!==sink&&inDest[edge[3]])continue;
-      const u=edge[0],nd=d+edge[1],du=dist[u];
-      if(nd<du&&(du===Infinity||!numericTie(nd,du))){dist[u]=nd;push(nd,u);}
+  // Typed arrays, grown when full (a node can be pushed more than once), with
+  // push and pop written out inline so the heap lives in locals.
+  let cap=revEid.length+sinkEid.length+1,hk=new Float64Array(cap),hv=new Int32Array(cap),hn=0;
+  const dist=new Float64Array(n+1).fill(Infinity);dist[sink]=0;
+  hk[0]=0;hv[0]=sink;hn=1;  // push(0,sink)
+  while(hn){
+    // pop
+    const d=hk[0],v=hv[0],lastK=hk[hn-1],lastV=hv[hn-1];hn--;
+    if(hn){let i=0;while(true){const l=i*2+1,r=l+1;if(l>=hn)break;const c=(r<hn&&hk[r]<hk[l])?r:l;if(hk[c]>=lastK)break;hk[i]=hk[c];hv[i]=hv[c];i=c;}hk[i]=lastK;hv[i]=lastV;}
+    if(d>dist[v]+1e-12)continue;
+    const fromSink=v===sink,end=fromSink?sinkEid.length:revStart[v+1];
+    for(let i=fromSink?0:revStart[v];i<end;i++){
+      let u,nd;
+      if(fromSink){u=sinkEid[i];nd=d+sinkCost[i];}
+      else{if(inDest[revAlightIdx[i]])continue;u=revEid[i];nd=d+revCost[i];}
+      const du=dist[u];
+      if(nd<du&&(du===Infinity||!numericTie(nd,du))){
+        dist[u]=nd;
+        // push(nd,u)
+        if(hn===cap){cap*=2;const k2=new Float64Array(cap),v2=new Int32Array(cap);k2.set(hk);v2.set(hv);hk=k2;hv=v2;}
+        let j=hn++;while(j>0){const q=(j-1)>>1;if(hk[q]<=nd)break;hk[j]=hk[q];hv[j]=hv[q];j=q;}hk[j]=nd;hv[j]=u;
+      }
     }
   }
   return {dist:dist,inDest:inDest};
 }
 function optimalActionsAtEvent(eid, dist, inDest, graph, out) {
   // The tied optimal actions of one event, in the fixed leg/transfer order;
-  // calls visit(next) for each transfer it keeps.
+  // returns the next events of the transfers it keeps.
   const here=dist[eid],ev=graph.events[eid],eventLegs=graph.legs[eid],next=[];
+  const lim=1e-9*((here<0?-here:here)+1);
   for(let li=0;li<eventLegs.length;li++){
     const leg=eventLegs[li];
     if(inDest[leg.alightIdx]){
@@ -4407,8 +4517,14 @@ function optimalActionsAtEvent(eid, dist, inDest, graph, out) {
       continue;
     }
     if(leg.site===undefined)continue;
-    const transfers=leg.transfers;
-    for(let ti=0;ti<transfers.length;ti++){const edge=transfers[ti],tail=dist[edge.next];if(Number.isFinite(tail)&&numericTie(edge.cost+tail,here)){out.push(edge.action);next.push(edge.next);}}
+    // An edge more than lim above `here` cannot tie with it (numericTie's
+    // tolerance is 64 ulp-sized, far below lim), so most edges skip the test.
+    const tNext=leg.tNext,tCost=leg.tCost;
+    for(let ti=0;ti<tNext.length;ti++){
+      const nx=tNext[ti],tail=dist[nx];if(!Number.isFinite(tail))continue;
+      const s=tCost[ti]+tail;if(s-here>lim)continue;
+      if(numericTie(s,here)){out.push(transferActionOf(graph,eid,leg,ti));next.push(nx);}
+    }
   }
   return next;
 }
@@ -4421,18 +4537,19 @@ function eventPolicyForDestination(destPlace, contexts, places, basis) {
     if(!Number.isFinite(dist[eid]))continue;
     optimalActionsAtEvent(eid,dist,v.inDest,graph,optimal[eid]);
   }
-  return {events:events,byStop:byStop,values:dist.slice(0,n),optimal:optimal};
+  return {events:events,byStop:byStop,values:Array.prototype.slice.call(dist,0,n),optimal:optimal};
 }
 function reachableOptimalActions(dist, inDest, graph, starts) {
   // As eventPolicyForDestination's optimal actions, but only for events
   // reachable along them from the passengers' source events -- the only
   // ones the platform-delay flows read (solver.py's _reachable_optimal_actions).
+  // Only visited events get a list; the rest stay holes, which every reader
+  // treats as no actions ((list[eid]||[])).
   const n=graph.events.length,optimal=new Array(n),seen=new Uint8Array(n),stack=Array.from(starts);
-  for(let i=0;i<n;i++)optimal[i]=[];
   while(stack.length){
     const eid=stack.pop();if(seen[eid])continue;seen[eid]=1;
     if(!Number.isFinite(dist[eid]))continue;
-    const next=optimalActionsAtEvent(eid,dist,inDest,graph,optimal[eid]);
+    const next=optimalActionsAtEvent(eid,dist,inDest,graph,optimal[eid]=[]);
     for(let i=0;i<next.length;i++)if(!seen[next[i]])stack.push(next[i]);
   }
   return optimal;
@@ -4440,10 +4557,24 @@ function reachableOptimalActions(dist, inDest, graph, starts) {
 
 function originEventIntervals(originPlace, policy, places, costOnly) {
   const events=policy.events,byStop=policy.byStop,values=policy.values,candidates=[];
-  (places[originPlace]||[]).forEach(function(st){(byStop[st]||[]).forEach(function(eid){if(Number.isFinite(values[eid]))candidates.push(eid);});});
-  if(!candidates.length)return {cost:Infinity,groups:[]};
   const phaseKey=function(x){return mod(Math.round(mod(x,60)*1e12)/1e12,60);};
-  const phases=Array.from(new Set(candidates.map(function(eid){return phaseKey(events[eid].phase);}))).sort(function(a,b){return a-b;});
+  const phasesOf=function(list){return Array.from(new Set(list.map(function(eid){return phaseKey(events[eid].phase);}))).sort(function(a,b){return a-b;});};
+  // policy.originEvents (travelTimeScore: one per timetable state) keeps each
+  // origin's events and their sorted distinct phases across destinations;
+  // when every one of them is reachable, those are this call's phases too.
+  let atOrigin=policy.originEvents?policy.originEvents.get(originPlace):undefined;
+  if(atOrigin===undefined){
+    const all=[];
+    (places[originPlace]||[]).forEach(function(st){(byStop[st]||[]).forEach(function(eid){all.push(eid);});});
+    atOrigin={all:all,phases:null};
+    if(policy.originEvents)policy.originEvents.set(originPlace,atOrigin);
+  }
+  const all=atOrigin.all;
+  for(let j=0;j<all.length;j++)if(Number.isFinite(values[all[j]]))candidates.push(all[j]);
+  if(!candidates.length)return {cost:Infinity,groups:[]};
+  let phases;
+  if(candidates.length===all.length){if(atOrigin.phases===null)atOrigin.phases=phasesOf(all);phases=atOrigin.phases;}
+  else phases=phasesOf(candidates);
   // Allocation-free form of the per-phase scoring (once per origin per
   // destination per scored state): same expressions, same min, same tie
   // test as building a [score,eid] array per phase.
@@ -4452,8 +4583,9 @@ function originEventIntervals(originPlace, policy, places, costOnly) {
   let integral=0;const groups=[];
   for(let i=0;i<phases.length;i++){
     const start=phases[i],next=phases[(i+1)%phases.length];let gap=mod(next-start,60);if(gap<=1e-12)gap=60;
+    // mod(x,60) and Math.min written out: the same arithmetic, no calls.
     let best=Infinity;
-    for(let j=0;j<nc;j++){let delta=mod(candPhase[j]-start,60);if(delta<=1e-12)delta=60;best=Math.min(best,delta+candValue[j]);}
+    for(let j=0;j<nc;j++){let delta=((candPhase[j]-start)%60+60)%60;if(delta<=1e-12)delta=60;const t=delta+candValue[j];if(t<best)best=t;}
     // costOnly: the tied set is not needed, and it is never empty (best is
     // a finite minimum over the same terms, which ties with itself).
     if(costOnly){integral+=gap*best-0.5*gap*gap;groups.push(null);continue;}
@@ -4466,8 +4598,10 @@ function originEventIntervals(originPlace, policy, places, costOnly) {
   return {cost:integral/60,groups:groups};
 }
 
-function tripSegmentKeysBetween(rc,tripIdx,board,alight){
-  const edgeIds=edgeIndicesBetween(rc.route,board,alight,roundTripTime(rc));
+function tripSegmentKeysBetween(rc,tripIdx,board,alight,edgeIds){
+  // edgeIds: edgeIndicesBetween's result for this route, board and alight,
+  // when the caller already has it (it depends on nothing else).
+  if(edgeIds===undefined)edgeIds=edgeIndicesBetween(rc.route,board,alight,roundTripTime(rc));
   let slot=mod(tripIdx,rc.frequency),first=true;const out=[];
   edgeIds.forEach(function(eidx){
     if(!first&&eidx===0)slot=mod(slot+rc.buses,rc.frequency);
@@ -4543,6 +4677,12 @@ function travelTimeObjective(allStops, contexts, demand, places) {
 // events reach (solver.py's conflict-free cost basis and
 // _travel_time_objective_scalar). The winner is still scored in full.
 function travelTimeScore(allStops, contexts, demand, places, platform, rideCache) {
+  return scoreTimetableState(allStops, contexts, demand, places, platform, rideCache, false);
+}
+// travelTimeScore's body. withPolicies: also build the source groups and
+// reachable optimal actions when there is no conflict, and return them (with
+// the events) for evaluateSolutionScore. The score is the same either way.
+function scoreTimetableState(allStops, contexts, demand, places, platform, rideCache, withPolicies) {
   for(const rc of contexts){
     if(rc.frequency<1 || !frequencyFeasible(rc.route,rc.buses,rc.frequency))return {ok:false};
     if(rc.route.anchor2){
@@ -4552,28 +4692,31 @@ function travelTimeScore(allStops, contexts, demand, places, platform, rideCache
   }
   platform=platform||platformSchedulePenalty(contexts);
   const conflicted=(platform.conflicts||[]).length>0||(platform.reversalRisks||[]).length>0;
+  const flowsNeeded=conflicted||!!withPolicies;
   const odByDest=parsedDemandByDestination(demand);
   const destinations=Array.from(odByDest.keys()).sort();
   if(!destinations.length)return {ok:false};
-  const graph=buildEventGraphBasis(contexts,places,rideCache),events=graph.events;
+  const graph=buildEventGraphBasis(contexts,places,rideCache),events=graph.events,originEvents=new Map();
   let totalWeighted=0,totalDemand=0;const sourceGroups=[],policies={};
   for(const dPlace of destinations){
     const v=eventValuesForDestination(dPlace,graph,places);
-    const policy={events:events,byStop:graph.byStop,values:v.dist};
-    const starts=conflicted?new Set():null;
+    const policy={events:events,byStop:graph.byStop,values:v.dist,originEvents:originEvents};
+    const starts=flowsNeeded?new Set():null;
     for(const od of odByDest.get(dPlace)){
       const o=od[0],dem=od[1];
-      const origin=originEventIntervals(o,policy,places,!conflicted);
+      const origin=originEventIntervals(o,policy,places,!flowsNeeded);
       if(!Number.isFinite(origin.cost)||!origin.groups.length)return {ok:false};
       totalDemand+=dem;totalWeighted+=dem*origin.cost;
-      if(conflicted)origin.groups.forEach(function(g){const flow=dem*g[0];if(flow>1e-12){sourceGroups.push({origin:o,dest:dPlace,flow:flow,tied:g[1]});g[1].forEach(function(e){starts.add(e);});}});
+      if(flowsNeeded)origin.groups.forEach(function(g){const flow=dem*g[0];if(flow>1e-12){sourceGroups.push({origin:o,dest:dPlace,flow:flow,tied:g[1]});g[1].forEach(function(e){starts.add(e);});}});
     }
-    if(conflicted)policies[dPlace]=reachableOptimalActions(v.dist,v.inDest,graph,starts);
+    if(flowsNeeded)policies[dPlace]=reachableOptimalActions(v.dist,v.inDest,graph,starts);
   }
   if(totalDemand<=0)return {ok:false};
   const delayMinutes=conflicted?platformPassengerDelayMinutes(contexts,events,sourceGroups,policies,platform):0;
   if(delayMinutes===null||!Number.isFinite(delayMinutes))return {ok:false};
-  return {ok:true,avgTravelTime:totalWeighted/totalDemand+delayMinutes/totalDemand,platformPenalty:platform.totalShortfall};
+  const out={ok:true,avgTravelTime:totalWeighted/totalDemand+delayMinutes/totalDemand,platformPenalty:platform.totalShortfall};
+  if(withPolicies){out.events=events;out.sourceGroups=sourceGroups;out.policies=policies;}
+  return out;
 }
 
 function neutralSourceEventFlow(sourceGroups,optimalByDest){
@@ -4595,14 +4738,18 @@ function neutralSourceEventFlow(sourceGroups,optimalByDest){
 function loadsFromEventActionFlow(contexts,events,optimalByDest,actionFlow){
   // Returns null (never throws) on failure, matching solver.py's
   // _loads_from_event_action_flow -- see neutralEventActionFlow's comment above.
-  const load={},tripLoad={};
+  const load={},tripLoad={},edgeIdsOf=new Map();
   for(const k of Object.keys(actionFlow)){
     const flow=actionFlow[k];if(flow<=1e-12)continue;
     const parts=k.split('|'),ai=Number(parts.pop()),eid=Number(parts.pop()),dest=parts.join('|');
     const actions=optimalByDest[dest]||[],action=(actions[eid]||[])[ai];
     if(!action)return null;
     const rc=contexts[action.ci];
-    tripSegmentKeysBetween(rc,events[eid].trip,action.board,action.alight).forEach(function(seg){
+    // The route's edges from board to alight, worked out once per pair.
+    const ek=action.ci+'|'+action.board+'|'+action.alight;
+    let edgeIds=edgeIdsOf.get(ek);
+    if(edgeIds===undefined){edgeIds=edgeIndicesBetween(rc.route,action.board,action.alight,roundTripTime(rc));edgeIdsOf.set(ek,edgeIds);}
+    tripSegmentKeysBetween(rc,events[eid].trip,action.board,action.alight,edgeIds).forEach(function(seg){
       const tk=seg[0]+':'+seg[1]+':'+seg[2],sk=seg[0]+':'+seg[2];
       tripLoad[tk]=(tripLoad[tk]||0)+flow;load[sk]=(load[sk]||0)+flow;
     });
@@ -4672,6 +4819,27 @@ function evaluateSolution(allStops, contexts, demand, places) {
     segmentLoad:loads.load,tripLoad:loads.tripLoad,
     eventActionFlow:actionFlow,sourceEventFlow:sourceFlow
   });
+}
+
+// evaluateSolution's avgTravelTime (ok:false where it fails), without the
+// policies, flows and loads it also returns: search G's keep-the-best reads
+// nothing else, and calls it for every timetable that improved a search
+// (DECISIONS.md 2026-12-12, "Faster final scores"). travelTimeObjective's
+// score is travelTimeScore's; its flows only ever read the optimal actions of
+// events reachable from the passengers' source events, which
+// reachableOptimalActions builds identically; the capacity excess is computed
+// by the same functions, from the same flows.
+function evaluateSolutionScore(allStops, contexts, demand, places) {
+  const base=scoreTimetableState(allStops,contexts,demand,places,undefined,undefined,true);
+  if(!base||!base.ok)return {ok:false};
+  const actionFlow=neutralEventActionFlow(base.sourceGroups,base.policies);
+  if(actionFlow===null)return {ok:false};
+  const flows=passengerEventFlows(contexts,base.events,base.policies,actionFlow);
+  if(flows===null)return {ok:false};
+  const excess=capacityExcessPassengers(contexts,base.events,flows.depart,flows.alight);
+  const totalPassengers=Object.values(demand).reduce(function(s,v){return s+Math.max(0,Number(v)||0);},0);
+  const fraction=totalPassengers>0?excess/totalPassengers:0;
+  return {ok:true,avgTravelTime:Number(base.avgTravelTime)*(1+fraction)};
 }
 
 // ---------------------------------------------------------------------
@@ -4807,6 +4975,23 @@ function yieldToEventLoop() {
   // chance to between chunks, which is all that's needed here.
   return new Promise(function(resolve){ setTimeout(resolve, 0); });
 }
+// The search's yield between chunks: a MessageChannel task, which the browser
+// runs once rendering and input have had their turn, as between any two
+// tasks. Chained setTimeout(0) calls are clamped to at least 4 ms each after
+// the fifth, and the search yields after almost every timetable it scores: on
+// map 4004 (48k timetables after one edit) that was over 3 minutes of waiting
+// at any CPU speed (DECISIONS.md 2026-12-12, "Faster final scores"). Without
+// MessageChannel (the Node harnesses), setTimeout as before.
+const SEARCH_YIELD_CHANNEL = typeof MessageChannel === "function" ? new MessageChannel() : null;
+const SEARCH_YIELD_WAITERS = [];
+if (SEARCH_YIELD_CHANNEL) SEARCH_YIELD_CHANNEL.port1.onmessage = function() {
+  const resolve = SEARCH_YIELD_WAITERS.shift();
+  if (resolve) resolve();
+};
+function yieldSearchChunk() {
+  if (!SEARCH_YIELD_CHANNEL) return yieldToEventLoop();
+  return new Promise(function(resolve){ SEARCH_YIELD_WAITERS.push(resolve); SEARCH_YIELD_CHANNEL.port2.postMessage(0); });
+}
 async function maybeYield(respectRouteDrawPriority) {
   // The initial PAR replay and route drawing are both cooperative CPU-heavy
   // searches on the browser's single main thread. While an interactive route
@@ -4820,7 +5005,7 @@ async function maybeYield(respectRouteDrawPriority) {
   }
   const now = performance.now();
   if (now - searchLastYieldAt >= SEARCH_YIELD_BUDGET_MS) {
-    await yieldToEventLoop();
+    await yieldSearchChunk();
     searchLastYieldAt = performance.now();
   }
 }
@@ -8640,7 +8825,7 @@ async function runTimetableSearchLadder(active, contexts, starts, progress, scor
   // One search over `list`; byIndex[i] is the context in active order.
   // Player's score of byIndex's current state; kept if it is the best yet.
   function keep() {
-    const ev = evaluateSolution(ALL_STOPS, byIndexNow, DEMAND, GRAPH.places);
+    const ev = evaluateSolutionScore(ALL_STOPS, byIndexNow, DEMAND, GRAPH.places);
     if (ev && ev.ok && ev.avgTravelTime < best - 1e-10) {
       best = ev.avgTravelTime;
       bestState = byIndexNow.map(function(rc){ return {route: rc.route, offset: rc.offset, layoverFraction: rc.layoverFraction}; });

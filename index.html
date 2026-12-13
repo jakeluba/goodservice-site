@@ -46,53 +46,53 @@
       <p class="note">Plays in your browser, on a computer or a phone. No sign-up. No download.</p>
     </div>
     <figure class="hero-shot">
-      <img src="assets/img/network-3004.jpg" width="1600" height="1322"
-           alt="A small town seen from above. Two bus routes, in yellow and teal, loop through its streets. Buses run on them.">
+      <a class="zoom" href="assets/img/network-3004.jpg"><img src="assets/img/network-3004.jpg" width="1600" height="1322"
+           alt="A small town seen from above. Two bus routes, in yellow and teal, loop through its streets. Buses run on them."></a>
     </figure>
   </section>
 
   <section class="points wrap" aria-labelledby="what">
-    <h2 id="what">What you do</h2>
+    <h2 id="what">How it works</h2>
     <ol class="lines">
       <li style="--line:#F2B441"><span class="num" aria-hidden="true">1</span>
-        <div><h3>Draw bus routes on city maps</h3>
-        <p>Each map is a small town. Click from stop to stop to draw a route. Then give it buses.</p></div></li>
+        <div><h3>Draw a line</h3>
+        <p>Every map is a small town full of people with places to be. Click from stop to stop to draw a route, then give it buses.</p></div></li>
       <li style="--line:#35C9B0"><span class="num" aria-hidden="true">2</span>
-        <div><h3>Match the planner's best</h3>
-        <p>Every map has a best average trip time, worked out by a planner. Your score shows how close you get.</p></div></li>
+        <div><h3>Catch the planner</h3>
+        <p>For every town, a planner has worked out the fastest possible network. Your score shows how close you come. Matching it is rare, and very satisfying.</p></div></li>
       <li style="--line:#F0637A"><span class="num" aria-hidden="true">3</span>
-        <div><h3>Transfers and timetables</h3>
-        <p>People change buses when it gets them there sooner. How often your buses run sets how long they wait.</p></div></li>
+        <div><h3>Mind the change</h3>
+        <p>People will happily change buses if it gets them home sooner. Run your buses often and nobody waits long. Run them rarely and, well, they'll let you know.</p></div></li>
       <li style="--line:#9C8CE0"><span class="num" aria-hidden="true">4</span>
-        <div><h3>A live city</h3>
-        <p>Buses, people and cars move in real time. Better buses mean more people leave the car at home.</p></div></li>
+        <div><h3>A town that notices</h3>
+        <p>Buses, people and cars all move in real time. Run good buses and some drivers leave the car at home. They won't say thank you. But they'll take the bus.</p></div></li>
     </ol>
   </section>
 
   <section class="shots wrap" aria-labelledby="look">
-    <h2 id="look">Screenshots</h2>
+    <h2 id="look">Have a look around</h2>
     <div class="grid">
       <figure>
-        <img src="assets/img/network-2001.jpg" width="1600" height="950" loading="lazy"
-             alt="A town with two bus routes, in yellow and teal. The score in the corner reads 70.7 percent.">
-        <figcaption>Level 2: two buses and a score to beat.</figcaption>
+        <a class="zoom" href="assets/img/network-2001.jpg"><img src="assets/img/network-2001.jpg" width="1600" height="950" loading="lazy"
+             alt="A town with two bus routes, in yellow and teal. The score in the corner reads 70.7 percent."></a>
+        <figcaption>Two buses, one town, and a score to chase.</figcaption>
       </figure>
       <figure>
-        <img src="assets/img/detail-3004.jpg" width="1600" height="950" loading="lazy"
-             alt="A closer view of the town. Buses on two routes, cars at a junction, people waiting at stops.">
-        <figcaption>Up close: buses, people and traffic.</figcaption>
+        <a class="zoom" href="assets/img/detail-3004.jpg"><img src="assets/img/detail-3004.jpg" width="1600" height="950" loading="lazy"
+             alt="A closer view of the town. Buses on two routes, cars at a junction, people waiting at stops."></a>
+        <figcaption>Up close, where the buses meet the traffic.</figcaption>
       </figure>
       <figure>
-        <img src="assets/img/schematic-3004.jpg" width="1600" height="950" loading="lazy"
-             alt="The same town as a simple diagram. Plain streets, coloured routes, and buses with their riders inside.">
-        <figcaption>The schematic view: just the routes.</figcaption>
+        <a class="zoom" href="assets/img/schematic-3004.jpg"><img src="assets/img/schematic-3004.jpg" width="1600" height="950" loading="lazy"
+             alt="The same town as a simple diagram. Plain streets, coloured routes, and buses with their riders inside."></a>
+        <figcaption>The schematic view: just the lines, like a proper transit map.</figcaption>
       </figure>
     </div>
   </section>
 
   <section class="cta wrap">
-    <h2>Four maps, free in your browser</h2>
-    <p>The demo is the game's first three levels. Your progress is saved in your browser.</p>
+    <h2>Four towns, free in your browser</h2>
+    <p>The demo is the first three levels of the game. It remembers where you got to, so you can hop off at any stop.</p>
     <div class="actions">
       <a class="btn primary" href="demo/">Play the free demo <span aria-hidden="true">&rarr;</span></a>
       <a class="btn" id="wishlist2" href="#" target="_blank" rel="noopener" hidden>Wishlist on Steam <span aria-hidden="true">&nearr;</span></a>
@@ -100,10 +100,14 @@
   </section>
 </main>
 
+<dialog class="viewer" id="viewer" aria-label="Picture">
+  <button class="viewer-close" type="button" aria-label="Close">&times;</button>
+  <img alt="">
+  <p class="viewer-caption"></p>
+</dialog>
 <footer class="foot">
   <div class="wrap">
-    <p>Good Service &middot; Full game in development.</p>
-    <p class="draft">Draft page: wording and pictures are not final.</p>
+    <p>Good Service &middot; The full game is on its way.</p>
   </div>
 </footer>
 
@@ -113,6 +117,25 @@ var STEAM_WISHLIST_URL = "";
 if (STEAM_WISHLIST_URL) ["wishlist", "wishlist2"].forEach(function (id) {
   var a = document.getElementById(id); a.href = STEAM_WISHLIST_URL; a.hidden = false;
 });
+// Pictures open larger in a viewer; without script the link opens the file.
+(function () {
+  var v = document.getElementById("viewer");
+  if (!v || typeof v.showModal !== "function") return;
+  var big = v.querySelector("img"), cap = v.querySelector(".viewer-caption");
+  document.querySelectorAll("a.zoom").forEach(function (a) {
+    a.addEventListener("click", function (e) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+      e.preventDefault();
+      var img = a.querySelector("img"), fc = a.closest("figure").querySelector("figcaption");
+      big.src = a.href; big.alt = img.alt;
+      cap.textContent = fc ? fc.textContent : ""; cap.hidden = !fc;
+      v.showModal();
+    });
+  });
+  // Any click closes it (on the picture, the backdrop or the button); so does Esc.
+  v.addEventListener("click", function () { v.close(); });
+  v.addEventListener("close", function () { big.removeAttribute("src"); });
+})();
 </script>
 </body>
 </html>

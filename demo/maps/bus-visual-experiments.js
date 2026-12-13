@@ -12,6 +12,7 @@ document.write('<script src="maps/private-car-traffic.js?v=amber-20261210a"><\/s
 
 document.write('<script src="maps/passenger-arrival-process.js?v=starting-traffic-20261109a"><\/script>');
 document.write('<script src="maps/passenger-stop-layout.js?v=bus-20261209a"><\/script>');
+document.write('<script src="maps/passenger-patience.js?v=patience-20261212c"><\/script>');
 document.write('<script src="maps/view-mode-policy.js?v=zoom-20261101a"><\/script>');
 document.write('<script src="maps/map-view-controls.js?v=arrow-20261210a"><\/script>');
 document.write('<script src="maps/map-labels.js?v=merge-20261202a"><\/script>');
@@ -19,7 +20,7 @@ document.write('<script src="maps/schematic-label-layout.js?v=sized-20261207d"><
 document.write('<script src="maps/route-draw-feedback.js?v=close-cue-20261201a"><\/script>');
 document.write('<script src="maps/route-served-rings.js?v=cross-20261130c"><\/script>');
 document.write('<script src="maps/unserved-place-marks.js?v=review-20261130a"><\/script>');
-document.write('<script src="maps/chart-dot-error.js?v=streaks-20261212-4003"><\/script>');
+document.write('<script src="maps/chart-dot-error.js?v=streaks-20261212-4004"><\/script>');
 document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/script>');
 
 (function() {
