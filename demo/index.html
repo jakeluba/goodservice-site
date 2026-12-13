@@ -2354,13 +2354,18 @@ function roadVehicleFootprint(path,dist) {
 function roadFootprintsOverlap(a,b,gap=0) {
   const dx=b.x-a.x,dy=b.y-a.y;
   if(Math.hypot(dx,dy)>Math.hypot(a.halfLength,a.halfWidth)+Math.hypot(b.halfLength,b.halfWidth)+gap) return false;
-  for(const axis of [[a.ux,a.uy],[-a.uy,a.ux],[b.ux,b.uy],[-b.uy,b.ux]]) {
-    const [x,y]=axis;
-    const ra=a.halfLength*Math.abs(x*a.ux+y*a.uy)+a.halfWidth*Math.abs(-x*a.uy+y*a.ux);
-    const rb=b.halfLength*Math.abs(x*b.ux+y*b.uy)+b.halfWidth*Math.abs(-x*b.uy+y*b.ux);
-    if(Math.abs(dx*x+dy*y)>=ra+rb+gap) return false;
-  }
-  return true;
+  return !(roadFootprintsSeparated(a,b,dx,dy,a.ux,a.uy,gap)||roadFootprintsSeparated(a,b,dx,dy,-a.uy,a.ux,gap)||
+    roadFootprintsSeparated(a,b,dx,dy,b.ux,b.uy,gap)||roadFootprintsSeparated(a,b,dx,dy,-b.uy,b.ux,gap));
+}
+// (After roadFootprintsOverlap: tests load that function as a slice up to
+// roadObstacleOverlaps.) One separating-axis test of roadFootprintsOverlap. The four axes used to be
+// a fresh array of arrays on every call, the hottest allocation of the car
+// simulation (min-spec profile, DECISIONS.md 2026-12-12); the arithmetic is
+// unchanged, so every answer is bit-identical.
+function roadFootprintsSeparated(a,b,dx,dy,x,y,gap) {
+  const ra=a.halfLength*Math.abs(x*a.ux+y*a.uy)+a.halfWidth*Math.abs(-x*a.uy+y*a.ux);
+  const rb=b.halfLength*Math.abs(x*b.ux+y*b.uy)+b.halfWidth*Math.abs(-x*b.uy+y*b.ux);
+  return Math.abs(dx*x+dy*y)>=ra+rb+gap;
 }
 
 
@@ -2448,7 +2453,11 @@ function junctionBodySweep(path,from,to) {
   // every few seconds each junction pair redid its full sweep comparison.
   if(cache.size>=256)cache.delete(cache.keys().next().value);
   bodies=[];const step=TILE*.025;
-  for(let d=from;d<to+step;d+=step)bodies.push({...roadVehicleFootprint(path,Math.min(d,to)),frontDist:Math.min(d,to)});
+  for(let d=from;d<to+step;d+=step){
+    // The same fields in the same order as {...footprint, frontDist}, without the spread.
+    const f=roadVehicleFootprint(path,Math.min(d,to));
+    bodies.push({x:f.x,y:f.y,ux:f.ux,uy:f.uy,halfLength:f.halfLength,halfWidth:f.halfWidth,frontDist:Math.min(d,to)});
+  }
   cache.set(key,bodies);
   return bodies;
 }
@@ -2493,6 +2502,10 @@ function junctionRemainingConflictEntry(path,dist,movement,obs,other) {
   const theirs=obs.reservation?obs.reservation.footprints:junctionBodySweep(obs.path,
     from,clear);
   const mine=junctionMovementSweep(path,movement);
+  // A grid cell's key: one number instead of an "i,j" string per lookup (the
+  // strings were most of the overlap test's allocations; DECISIONS.md
+  // 2026-12-12). Unique while |j| < 2^20, about 10^7 px at any cell size here.
+  const junctionGridKey=(i,j)=>i*2097152+j;
   // Every pair test starts by comparing centre distance with both radii plus
   // the gap, so only their poses in nearby grid cells can overlap one of
   // ours. Their sweep follows their position (new each frame while they
@@ -2503,7 +2516,7 @@ function junctionRemainingConflictEntry(path,dist,movement,obs,other) {
     grid={size:Math.max(1,2*radius+ROAD_VEHICLE_GAP),radius,cells:new Map(),
       minX:Infinity,minY:Infinity,maxX:-Infinity,maxY:-Infinity};
     for(const p of theirs){
-      const key=Math.floor(p.x/grid.size)+','+Math.floor(p.y/grid.size);
+      const key=junctionGridKey(Math.floor(p.x/grid.size),Math.floor(p.y/grid.size));
       let cell=grid.cells.get(key);if(!cell)grid.cells.set(key,cell=[]);cell.push(p);
       grid.minX=Math.min(grid.minX,p.x);grid.maxX=Math.max(grid.maxX,p.x);grid.minY=Math.min(grid.minY,p.y);grid.maxY=Math.max(grid.maxY,p.y);
     }
@@ -2514,7 +2527,7 @@ function junctionRemainingConflictEntry(path,dist,movement,obs,other) {
     if(body.x<grid.minX-reach||body.x>grid.maxX+reach||body.y<grid.minY-reach||body.y>grid.maxY+reach)return false;
     const span=Math.ceil(reach/grid.size),cx=Math.floor(body.x/grid.size),cy=Math.floor(body.y/grid.size);
     for(let i=cx-span;i<=cx+span;i++)for(let j=cy-span;j<=cy+span;j++){
-      const cell=grid.cells.get(i+','+j);
+      const cell=grid.cells.get(junctionGridKey(i,j));
       if(cell&&cell.some(p=>roadFootprintsOverlap(body,p,ROAD_VEHICLE_GAP)))return true;
     }
     return false;
@@ -14697,7 +14710,7 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/tutorial.js?v=lessons-20261208a"></script>
 <script src="maps/action-feedback.js"></script>
 <script src="maps/lesson-card.js?v=lessons-20261208a"></script>
-<script src="maps/menu.js?v=order-20261213h"></script>
+<script src="maps/menu.js?v=order-20261213j"></script>
 <script src="maps/audio.js?v=audio-20261212b"></script>
 </body>
 </html>
