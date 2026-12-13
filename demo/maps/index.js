@@ -55,7 +55,7 @@ MAP_LIBRARY.forEach(function(mapFiles, levelIndex) {
     document.write('<script src="' + src + '?v=' + MAP_ASSET_VERSION + '"><\/script>');
   });
 });
-if (!tierModeRequested()) document.write('<script src="maps/course.js?v=demo-20261212b"><\/script>');
+if (!tierModeRequested()) document.write('<script src="maps/course.js?v=order-20261213e"><\/script>');
 // Tier mode's first run opened Level 1 on map 1004, as the course does.
 function firstRunMapFile(levelIndex, mapFiles) {
   if (levelIndex !== 0) return null;
@@ -70,7 +70,7 @@ function tierModeRequested() {
   if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return false;
   try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
 }
-document.write('<script src="maps/bus-visual-experiments.js?v=streaks-20261212-4004"><\/script>');
+document.write('<script src="maps/bus-visual-experiments.js?v=streaks-20261213-5003"><\/script>');
 document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/route-undo.js?v=restore-20261130a"><\/script>');
 document.write('<script src="maps/lesson-traps.js?v=scoring18-20261211a"><\/script>');

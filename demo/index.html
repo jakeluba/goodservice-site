@@ -350,9 +350,6 @@
       <div id="settingsDisplay"></div>
       <div class="setting-row"><div class="setting-text"><span class="setting-name" id="perf-openBusRoofName">Open bus roofs</span><span class="setting-desc">Shows the passengers inside a bus.</span></div>
         <button class="setting-switch active" id="perf-openBusRoof" aria-labelledby="perf-openBusRoofName" aria-pressed="true" onclick="togglePerf('openBusRoof');">Open roof</button></div>
-      <!-- Temporary tuning field for the vehicle lean prototype; remove once the strength is chosen. -->
-      <div class="setting-row"><div class="setting-text"><label class="setting-name" for="busLeanInput">Vehicle lean (temporary)</label><span class="setting-desc">Strength in turns: 0 off, 15 default, up to 50.</span></div>
-        <input id="busLeanInput" type="number" min="0" max="50" step="0.5" value="15" inputmode="decimal" style="width:72px; flex:0 0 auto; min-height:var(--ui-control-size); padding:6px 8px; background:var(--surface); border:1px solid var(--border-soft); border-radius:0; color:var(--text);" oninput="const v=Number(this.value); if(this.value!==''&amp;&amp;isFinite(v)&amp;&amp;v>=0) PERF.busLean=v;"></div>
       <p class="settings-head">Progress</p>
       <div class="setting-row"><div class="setting-text"><span class="setting-name">Saved on this device</span><span class="setting-desc" id="settingsProgressSummary">Unlocked maps and best scores</span></div></div>
       <div class="row wrap setting-reset" style="gap:6px; margin-bottom:10px;">
@@ -392,9 +389,9 @@
 
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
-<script src="maps/demo.js?v=demo-20261212b"></script>
-<script src="maps/index.js?v=streaks-20261212-4004"></script>
-<script src="maps/progress.js?v=demo-20261213a"></script>
+<script src="maps/demo.js?v=order-20261213a"></script>
+<script src="maps/index.js?v=order-20261213e"></script>
+<script src="maps/progress.js?v=order-20261213d"></script>
 <script src="maps/goals.js?v=silver-20261208a"></script>
 <script>
 
@@ -5696,10 +5693,9 @@ let PERF = {
   roofTexture: true,    // real roof material patterns vs. a flat PLACE_COLORS-derived color
   trees: true,          // tree/bush sprites
   gpuLayer: false,      // will-change:transform hint on the rotating bus group
-  busLean: 15,          // body-roll view lead in turns, buses and cars: 0 off, 15 default (visual only; temporary Settings field)
+  busLean: 15,          // body-roll view lead in turns, buses and cars: 0 off, 15 default (visual only; ?busLean= overrides)
 };
 try { const q = Number(new URLSearchParams(location.search).get("busLean")); if (isFinite(q) && q >= 0 && location.search.includes("busLean=")) PERF.busLean = q; } catch (e) {}
-document.addEventListener("DOMContentLoaded", function() { const f = document.getElementById("busLeanInput"); if (f) f.value = String(PERF.busLean); });
 function togglePerf(key) {
   PERF[key] = !PERF[key];
   const btn = document.getElementById("perf-"+key);
@@ -5737,7 +5733,7 @@ function levelLabelText() {
   const lv = sessionLevelPicks[currentLevelIndex];
   const mapId = showDebugTimes && lv && lv.mapId;
   const e = courseEntry(currentLevelIndex);
-  return "Level " + (e.level + 1) + (e.maps > 1 ? " \u00b7 " + (e.map + 1) + " of " + e.maps : "") +
+  return "Level " + (e.level + 1) + (e.maps > 1 ? "." + (e.map + 1) : "") +
     (mapId ? " \u00b7 map " + mapId : "");
 }
 function refreshLevelLabel() {
@@ -14021,7 +14017,7 @@ function drawTrafficLightPhases() {
 const BUS_ROLL_DEG_PER_MS2 = 1.2;   // a city bus leans ~2-3 deg at 2 m/s^2
 const BUS_ROLL_FREQ_HZ = 1.1, BUS_ROLL_DAMPING = 0.45;
 const BUS_LEAN_VIEW_DEG_PER_ROLL = 2.5;  // view lead per degree of roll, per unit of PERF.busLean
-const BUS_LEAN_MAX_STRENGTH = 50;        // bound on PERF.busLean (Settings field and ?busLean=)
+const BUS_LEAN_MAX_STRENGTH = 50;        // bound on PERF.busLean (?busLean=)
 // Bound on the view lead. The camera looks almost straight down, so a view
 // differs mainly in the strip of bodywork showing along one edge. Up to
 // 90 deg that strip moves onto the inner side; past it, it sweeps on round
@@ -14701,7 +14697,7 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/tutorial.js?v=lessons-20261208a"></script>
 <script src="maps/action-feedback.js"></script>
 <script src="maps/lesson-card.js?v=lessons-20261208a"></script>
-<script src="maps/menu.js?v=demo-20261212b"></script>
+<script src="maps/menu.js?v=order-20261213f"></script>
 <script src="maps/audio.js?v=audio-20261212b"></script>
 </body>
 </html>

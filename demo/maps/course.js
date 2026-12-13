@@ -23,24 +23,32 @@ const COURSE = [
 // The first-run tips (maps/tutorial.js) run up to this map. From the next map
 // on the player gets the notes and the lessons (maps/route-notes.js) and the
 // help for a stuck player (maps/hint-ladder.js) instead.
-const COURSE_TIPS_LAST = "2003";
+let COURSE_TIPS_LAST = "2003";
 
-// The web demo (maps/demo.js) keeps only its maps, in course order. A level
-// with none of them is shown locked in the level select ("Full game"), so
-// the demo's levels must come first. COURSE_DEMO: the full game's counts and
-// those levels' names (null outside the demo).
+// The web demo (maps/demo.js) keeps only its maps, each level's in the order
+// DEMO_MAPS lists them (owner, 2026-12-13: the demo's Level 2 starts on the
+// easier 2003). A level with none of them is shown locked in the level
+// select ("Full game"), so the demo's levels must come first. The tips run
+// up to the last demo map that the full game's tips cover. COURSE_DEMO: the
+// full game's counts, those levels' names, and how many maps of each level
+// (the demo's, then the left-out ones) only the full game has (`more`; null
+// outside the demo).
 const COURSE_DEMO = typeof DEMO_BUILD !== "undefined" && DEMO_BUILD ? (function() {
-  const full = { fullLevels: COURSE.length, fullMaps: 0, locked: [] };
-  const kept = [];
+  const full = { fullLevels: COURSE.length, fullMaps: 0, locked: [], more: [] };
+  const kept = [], tips = [];
+  let inTips = true;
   COURSE.forEach(function(level) {
     full.fullMaps += level.maps.length;
-    const maps = level.maps.filter(function(id) { return DEMO_MAPS.indexOf(id) >= 0; });
+    level.maps.forEach(function(id) { if (inTips) tips.push(id); if (id === COURSE_TIPS_LAST) inTips = false; });
+    const maps = DEMO_MAPS.filter(function(id) { return level.maps.indexOf(id) >= 0; });
+    full.more.push(level.maps.length - maps.length);
     if (!maps.length) { full.locked.push(level.name); return; }
     if (full.locked.length) throw new Error("Demo level " + level.name + " comes after a level without demo maps");
     kept.push({ name: level.name, maps: maps });
   });
   COURSE.length = 0;
   kept.forEach(function(level) { COURSE.push(level); });
+  kept.forEach(function(level) { level.maps.forEach(function(id) { if (tips.indexOf(id) >= 0) COURSE_TIPS_LAST = id; }); });
   return full;
 })() : null;
 

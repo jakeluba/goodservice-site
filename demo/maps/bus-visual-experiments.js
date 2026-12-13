@@ -20,7 +20,7 @@ document.write('<script src="maps/schematic-label-layout.js?v=sized-20261207d"><
 document.write('<script src="maps/route-draw-feedback.js?v=close-cue-20261201a"><\/script>');
 document.write('<script src="maps/route-served-rings.js?v=cross-20261130c"><\/script>');
 document.write('<script src="maps/unserved-place-marks.js?v=review-20261130a"><\/script>');
-document.write('<script src="maps/chart-dot-error.js?v=streaks-20261212-4004"><\/script>');
+document.write('<script src="maps/chart-dot-error.js?v=streaks-20261213-5003"><\/script>');
 document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/script>');
 
 (function() {
