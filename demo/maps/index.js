@@ -866,12 +866,16 @@ window.addEventListener("load", function() {
     if (!scoreNum || !scoreChip) return;
     // The preview's estimate while the full search runs is not a score.
     if (/(^|\s)provisional(\s|$)/.test(scoreChip.className || "")) return;
-    const shown = Number(scoreNum.textContent);
+    // The rolling-digit counter (ScoreCounter) fills the chip with digit
+    // wheels; its plain text is in .counter-sr, as screen readers read it.
+    const sr = scoreNum.querySelector ? scoreNum.querySelector(".counter-sr") : null;
+    const text = (sr && sr.parentNode === scoreNum ? sr : scoreNum).textContent;
+    const shown = Number(text);
     if (!Number.isFinite(shown)) return;
     // The chip shows 2 decimals; the game also stores the unrounded score.
     // Use it only when it is the score being shown (never a stale one).
     const exact = Number(scoreNum.getAttribute("data-exact"));
-    const score = Number.isFinite(exact) && exact.toFixed(2) === scoreNum.textContent ? exact : shown;
+    const score = Number.isFinite(exact) && exact.toFixed(2) === text ? exact : shown;
     const signature = currentNetworkSignature();
     if (!signature) return;
     // A whole-network replacement (Restore, Explore Networks) still giving out
