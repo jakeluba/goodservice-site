@@ -17,7 +17,7 @@ document.write('<script src="maps/view-mode-policy.js?v=zoom-20261101a"><\/scrip
 document.write('<script src="maps/map-view-controls.js?v=arrow-20261210a"><\/script>');
 document.write('<script src="maps/map-labels.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/schematic-label-layout.js?v=sized-20261207d"><\/script>');
-document.write('<script src="maps/route-draw-feedback.js?v=close-cue-20261201a"><\/script>');
+document.write('<script src="maps/route-draw-feedback.js?v=tap-latency-20261213b"><\/script>');
 document.write('<script src="maps/route-served-rings.js?v=cross-20261130c"><\/script>');
 document.write('<script src="maps/unserved-place-marks.js?v=review-20261130a"><\/script>');
 document.write('<script src="maps/chart-dot-error.js?v=streaks-20261213-5003"><\/script>');

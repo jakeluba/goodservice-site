@@ -13,6 +13,12 @@
      the close (path back, checks, the route, its bus, the redraw) is one
      long task on a slow phone (DECISIONS.md 2026-12-01, "The closing tap
      answers on the next frame").
+   - A press on a stop is marked on the next frame after the pointerdown,
+     before the click that acts on it: the start marker if no route is being
+     drawn, else the pending ring. It is visual only (the click still does
+     everything) and goes when the click arrives, when the press moves away
+     (a pan) or is cancelled, or soon after a release with no click
+     (DECISIONS.md 2026-12-13, "A stop tap answers on the press").
    - A short label beside the cancel button says that a route is being drawn,
      from which stop, and when a path is being found. On narrow screens the
      status line is hidden, so this is the only text cue there.
@@ -26,6 +32,11 @@
 
   const NS = "http://www.w3.org/2000/svg";
   let group = null, pending = null, startToken = 0, label = null, shownStart = null;
+  // A pressed stop before its click: { col, row, x, y, id, draft }. Visual
+  // only. `draft` is the draft (or null) the press was made in: a cue whose
+  // draft has since been cancelled, closed or replaced is dropped (review of
+  // #437: cancelling with a press held turned its ring into a start marker).
+  let press = null;
 
   function css() {
     if (document.getElementById("routeDrawFeedbackCss")) return;
@@ -98,7 +109,9 @@
     const color = typeof draftRouteColor === "function" ? draftRouteColor() : "#EAF2F5";
     if (g) g.style.setProperty("--draw-color", color);
     const d = currentDrawing();
-    const start = d ? d.tileSeq[0] : pending && pending.kind === "start" ? [pending.col, pending.row] : null;
+    if (press && press.draft !== d) press = null;
+    const start = d ? d.tileSeq[0] : pending && pending.kind === "start" ? [pending.col, pending.row] :
+      press && !pending ? [press.col, press.row] : null;
     const startKey = start ? start[0] + "," + start[1] : null;
     const searching = !!(d && pending && (pending.kind === "target" || pending.kind === "close"));
     const closing = searching && pending.kind === "close";
@@ -110,6 +123,10 @@
       }
       if (closing) g.appendChild(circle("draw-pending draw-closing", start[0], start[1], 31));
       else if (searching) g.appendChild(circle("draw-pending", pending.col, pending.row, 17));
+      else if (d && press && !pending) {
+        g.appendChild(closesLoop(press.col, press.row) ? circle("draw-pending draw-closing draw-press", start[0], start[1], 31) :
+          circle("draw-pending draw-press", press.col, press.row, 17));
+      }
     }
     shownStart = startKey;
     if (!label) {
@@ -152,7 +169,48 @@
     let deferredClose = null;
     const flushClose = function() { if (deferredClose) deferredClose(); };
 
+    // The press cue. Only a stop the tap could act on: any stop while
+    // drawing, else a stop when another route may still be drawn.
+    const PRESS_SLOP_PX = 8;
+    const clearPress = function(id) {
+      if (!press || (id != null && press.id !== id)) return;
+      press = null;
+      update();
+    };
+    const mapWrap = document.getElementById("mapWrap"), mapSvg = document.getElementById("map");
+    if (mapWrap && mapSvg) {
+      mapWrap.addEventListener("pointerdown", function(e) {
+        if (press) clearPress();
+        if (!e.isPrimary || e.button !== 0) return;
+        let tile = null;
+        try {
+          const marker = e.target && e.target.closest && e.target.closest("#map .stop-marker");
+          const gp = marker ? GRID_NODES[marker.getAttribute("data-stop")] : null;
+          if (gp) tile = [gp[0], gp[1]];
+          else if (e.target && e.target.closest && e.target.closest("#mapWrap > svg")) {
+            const t = clientToTile(mapSvg, e.clientX, e.clientY);
+            if (t && stopName(t[0], t[1])) tile = t;
+          }
+        } catch (err) { tile = null; }
+        if (!tile || (!currentDrawing() && routes.length >= MAX_ROUTES)) return;
+        press = { col: tile[0], row: tile[1], x: e.clientX, y: e.clientY, id: e.pointerId, draft: currentDrawing() };
+        update();
+      }, true);
+      window.addEventListener("pointermove", function(e) {
+        if (press && e.pointerId === press.id && Math.hypot(e.clientX - press.x, e.clientY - press.y) > PRESS_SLOP_PX) clearPress();
+      }, true);
+      window.addEventListener("pointercancel", function(e) { clearPress(e.pointerId); }, true);
+      // The click follows the release in the same input; a release with no
+      // click on the map (a long press, a drag) clears the cue soon after.
+      window.addEventListener("pointerup", function(e) {
+        if (!press || e.pointerId !== press.id) return;
+        const mine = press;
+        setTimeout(function() { if (press === mine) clearPress(); }, 400);
+      }, true);
+    }
+
     window.handleMapTileClick = function(col, row, svgEl) {
+      if (press) { press = null; update(); }  // the tap's own feedback takes over below
       let cell = null;
       try { cell = cellAt(col, row); } catch (err) {}
       const road = !!cell && cell.surfaceType === SURFACE_ROAD;

@@ -390,7 +390,7 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=softlock-20261213a"></script>
+<script src="maps/index.js?v=tap-latency-20261213b"></script>
 <script src="maps/progress.js?v=order-20261213g"></script>
 <script src="maps/goals.js?v=silver-20261208a"></script>
 <script>
@@ -7109,7 +7109,7 @@ function onTileClick(col, row, svgEl) {
     if (routes.length >= MAX_ROUTES) { flashInvalid(svgEl); showBlockedActionHint("Route limit reached. Remove an unused route before drawing another."); return; }
     drawing = { tileSeq: [[col, row]], usedDirectedTileEdges: new Set(), stopsVisited: new Set([stopName]),
                 connectionState: [] };
-    render();
+    renderDraft();
     return;
   }
 
@@ -7167,14 +7167,14 @@ function onTileClick(col, row, svgEl) {
       if (!revisitPath) { refuseDraw(svgEl, DRAW_REFUSAL.unreachable, col, row); return; }
       for (const t of revisitPath) appendTileToDrawing(t);
       drawing.canClose=null;
-      render();
+      renderDraft();
       return;
     }
 
     // SHORTEN: an already-visited ordinary road tile cuts the route back to
     // that point. The starting tile is handled above as loop closure.
     truncateDrawingTo(existingIdx);
-    render();
+    renderDraft();
     return;
   }
 
@@ -7185,7 +7185,7 @@ function onTileClick(col, row, svgEl) {
   if (!path) { refuseDraw(svgEl, DRAW_REFUSAL.unreachable, col, row); return; }
   for (const t of path) appendTileToDrawing(t);
   drawing.canClose=null;
-  render();
+  renderDraft();
 }
 
 async function onTileClickCooperative(col, row, svgEl) {
@@ -7230,7 +7230,7 @@ async function onTileClickCooperative(col, row, svgEl) {
     if(cancelled()) return;
     if(choice.path){ for(const t of choice.path) appendTileToDrawing(t); drawing.canClose=null; }
     else truncateDrawingTo(choice.cutIdx);
-    render();
+    renderDraft();
     return;
   }
 
@@ -7251,7 +7251,7 @@ async function onTileClickCooperative(col, row, svgEl) {
         if(!best){ refuseDraw(svgEl, DRAW_REFUSAL.unreachable, tapCol, tapRow); return; }
         for(const t of best) appendTileToDrawing(t);
         drawing.canClose=null;
-        render();
+        renderDraft();
         return;
       }
     }
@@ -7266,7 +7266,7 @@ async function onTileClickCooperative(col, row, svgEl) {
     if(!path){
       drawing.canClose=false;
       refuseDraw(svgEl, DRAW_REFUSAL.noWayBack, tapCol, tapRow);
-      render();
+      renderDraft();
       return;
     }
     for(const t of path.slice(0,-1)) appendTileToDrawing(t);
@@ -7299,7 +7299,7 @@ async function onTileClickCooperative(col, row, svgEl) {
       if(!revisitPath){refuseDraw(svgEl, DRAW_REFUSAL.unreachable, tapCol, tapRow);return;}
       for(const t of revisitPath) appendTileToDrawing(t);
       drawing.canClose=null;
-      render();
+      renderDraft();
       return;
     }
     // Shortening is O(route length) and should remain immediate. Calling the
@@ -7312,7 +7312,7 @@ async function onTileClickCooperative(col, row, svgEl) {
   if(!path){refuseDraw(svgEl, DRAW_REFUSAL.unreachable, tapCol, tapRow);return;}
   for(const t of path) appendTileToDrawing(t);
   drawing.canClose=null;
-  render();
+  renderDraft();
 }
 
 // The tiles a real tap on (col,row) adds to the draft, when the tap extends
@@ -7512,7 +7512,7 @@ function confirmRouteDelete(rid, event) {
 }
 
 function flashInvalid(svgEl) { svgEl.classList.add("shake"); setTimeout(function(){ svgEl.classList.remove("shake"); }, 280); }
-function cancelDrawing() { routeDrawSearchToken++; drawing = null; render(); }
+function cancelDrawing() { routeDrawSearchToken++; drawing = null; renderDraft(); }
 function resetAll() {
   routeDrawSearchToken++;
   // Like removeRoute: every bus finishes at its next stop in grey and lets its
@@ -11733,6 +11733,15 @@ const freeBuses = renderFleetAvailability();
 // frame, still before that frame is painted, and is skipped if the controls
 // have finished by then -- the second draw shows the same thing.
 let DEFER_FIRST_MAP_DRAW = false;
+// A draft change (a tap that starts, extends, cuts back or cancels a draft)
+// leaves the scored network as it was, so its controls are ready within a few
+// milliseconds and the map is drawn once, by the next frame. Drawing it before
+// and after them, as render() otherwise does, cost a second full map draw
+// (100-170 ms at 4x CPU throttle) before the draft could show (2026-12-13).
+function renderDraft() {
+  DEFER_FIRST_MAP_DRAW = true;
+  try { return render(); } finally { DEFER_FIRST_MAP_DRAW = false; }
+}
 async function render() {
   // renderControls() computes the current optimized timetable and may change
   // the live layover anchors -- but that computation is now chunked/async
