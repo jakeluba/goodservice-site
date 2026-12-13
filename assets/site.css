@@ -80,3 +80,17 @@ figcaption{margin-top:8px;font-size:13px;color:var(--muted)}
   section.wrap{padding-top:36px;padding-bottom:36px}
   section.hero{padding-top:32px;padding-bottom:36px}
 }
+
+/* Enlargeable pictures (a.zoom opens #viewer). */
+a.zoom{display:block;cursor:zoom-in}
+a.zoom:hover img{border-color:var(--muted)}
+.hero-shot a.zoom img{border:0}
+.viewer{margin:0;padding:var(--gutter);width:100%;height:100%;max-width:none;max-height:none;border:0;
+  background:transparent;color:var(--text);cursor:zoom-out}
+.viewer[open]{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+.viewer::backdrop{background:rgba(10,11,9,.94)}
+.viewer img{max-width:100%;max-height:calc(100% - 48px);width:auto;height:auto;object-fit:contain;border:1px solid var(--border)}
+.viewer-caption{margin:0;font-size:14px;color:var(--muted);text-align:center}
+.viewer-close{position:absolute;top:8px;right:8px;width:44px;height:44px;border:1px solid var(--border);background:var(--surface);
+  color:var(--text);font:400 26px/1 var(--font);cursor:pointer}
+.viewer-close:hover{border-color:var(--accent)}
