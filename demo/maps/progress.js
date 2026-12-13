@@ -39,6 +39,16 @@
   // Positions saved under an unknown course are not trusted; best scores,
   // kept per map, carry over.
   const COURSE = "course-2";
+  // The web demo's course is its map list (maps/demo.js). Its saves name the
+  // list and keep it as `order`, so a later lineup carries a position over by
+  // map ID instead of trusting a bare number (review of #422).
+  // The order is the one the demo plays (COURSE_ENTRIES, in full-course
+  // order), not DEMO_MAPS as listed, since positions index COURSE_ENTRIES
+  // (second review of #422).
+  const DEMO_ORDER = !DEMO ? null
+    : typeof COURSE_ENTRIES !== "undefined" ? COURSE_ENTRIES.map(function(e) { return String(e.mapId); })
+    : typeof DEMO_MAPS !== "undefined" ? DEMO_MAPS.map(String) : null;
+  const SAVED_COURSE = DEMO_ORDER ? "demo:" + DEMO_ORDER.join(",") : COURSE;
   // Earlier courses whose positions can be carried over, as their map order.
   // "course-1" is the order before map 3005 joined Level 7 (2026-11-29):
   // a saved position there is the same map's position now (review of #388).
@@ -52,9 +62,20 @@
     if (id == null || typeof courseIndexOf !== "function") return -1;
     try { return courseIndexOf(id); } catch (err) { return -1; }
   }
+  // In the demo a map can leave the list: fall back to the nearest earlier
+  // map of the old order that is still in it (-1 if none is).
+  function carryBack(order, pos) {
+    for (let p = Math.min(pos, order.length - 1); p >= 0; p--) {
+      const at = carry(order, p);
+      if (at >= 0) return at;
+    }
+    return -1;
+  }
 
   function blank() {
-    return { version: VERSION, course: COURSE, unlocked: 0, current: 0, maps: {}, settings: {}, skipped: [] };
+    const out = { version: VERSION, course: SAVED_COURSE, unlocked: 0, current: 0, maps: {}, settings: {}, skipped: [] };
+    if (DEMO_ORDER) out.order = DEMO_ORDER.slice();
+    return out;
   }
   function int(v) { return Number.isInteger(v) && v >= 0 ? v : 0; }
   // Parses the stored record. Returns null when storage can't be read at all,
@@ -71,7 +92,7 @@
     const out = blank();
     out.maps = data.maps && typeof data.maps === "object" ? data.maps : {};
     out.settings = data.settings && typeof data.settings === "object" ? data.settings : {};
-    if (data.course === COURSE) {
+    if (data.course === SAVED_COURSE) {
       out.unlocked = int(data.unlocked);
       out.current = Math.min(int(data.current), out.unlocked);
       out.skipped = Array.isArray(data.skipped) ? data.skipped.map(String) : [];
@@ -84,6 +105,19 @@
         const current = carry(order, Math.min(int(data.current), int(data.unlocked), order.length - 1));
         out.current = current >= 0 ? Math.min(current, unlocked) : unlocked;
         out.skipped = Array.isArray(data.skipped) ? data.skipped.map(String) : [];
+      }
+    } else if (DEMO_ORDER && Array.isArray(data.order)) {
+      // An earlier demo lineup: the same maps keep their place.
+      const order = data.order.map(String);
+      const unlocked = carryBack(order, int(data.unlocked));
+      if (unlocked >= 0) {
+        out.unlocked = unlocked;
+        const current = carryBack(order, Math.min(int(data.current), int(data.unlocked)));
+        out.current = current >= 0 ? Math.min(current, unlocked) : unlocked;
+        // A skipped map that left the demo can't be replayed, so it must not
+        // block the next skip (second review of #422).
+        out.skipped = (Array.isArray(data.skipped) ? data.skipped.map(String) : [])
+          .filter(function(id) { return DEMO_ORDER.indexOf(id) >= 0; });
       }
     } else if (TIER_MODE && data.course === "course-1") {
       // Tier mode numbers its levels by bus tier: the course change moves none.

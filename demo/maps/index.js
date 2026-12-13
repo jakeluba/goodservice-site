@@ -66,9 +66,11 @@ function firstRunMapFile(levelIndex, mapFiles) {
   return tips ? mapFiles.find(function(f) { return /map-1004\.js$/.test(f); }) || null : null;
 }
 function tierModeRequested() {
+  // The web demo always plays its own course (maps/demo.js; review of #422).
+  if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return false;
   try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
 }
-document.write('<script src="maps/bus-visual-experiments.js?v=streaks-20261212-4003"><\/script>');
+document.write('<script src="maps/bus-visual-experiments.js?v=streaks-20261212-4004"><\/script>');
 document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/route-undo.js?v=restore-20261130a"><\/script>');
 document.write('<script src="maps/lesson-traps.js?v=scoring18-20261211a"><\/script>');
