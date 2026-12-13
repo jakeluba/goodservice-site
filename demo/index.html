@@ -2353,6 +2353,10 @@ function roadVehicleFootprint(path,dist) {
 }
 function roadFootprintsOverlap(a,b,gap=0) {
   const dx=b.x-a.x,dy=b.y-a.y;
+  // Exact early reject without Math.hypot: hypot(dx,dy) >= max(|dx|,|dy|),
+  // and hypot(l,w) <= l+w, so beyond this bound the radius test below fails too.
+  const reach=(a.halfLength+a.halfWidth+b.halfLength+b.halfWidth+gap)*(1+1e-9);
+  if(dx>reach||-dx>reach||dy>reach||-dy>reach) return false;
   if(Math.hypot(dx,dy)>Math.hypot(a.halfLength,a.halfWidth)+Math.hypot(b.halfLength,b.halfWidth)+gap) return false;
   return !(roadFootprintsSeparated(a,b,dx,dy,a.ux,a.uy,gap)||roadFootprintsSeparated(a,b,dx,dy,-a.uy,a.ux,gap)||
     roadFootprintsSeparated(a,b,dx,dy,b.ux,b.uy,gap)||roadFootprintsSeparated(a,b,dx,dy,-b.uy,b.ux,gap));
@@ -3249,6 +3253,30 @@ function turnAt(gp, dist) {
 // (not radius, which would be infinite right at both ends where
 // curvature is exactly 0 -- interpolating toward/from infinity doesn't
 // work) and converted to radius only at the point of use.
+// The parts of turnSampleAt one caller needs, with the same arithmetic:
+// position only, heading only, radius only (no cos/sin or objects unused).
+function turnSampleSpan(turn, frac) {
+  const n = turn.samples.length - 1;
+  const f = Math.max(0, Math.min(1, frac)) * n;
+  const i0 = Math.floor(f), i1 = Math.min(n, i0+1);
+  TURN_SPAN.t = f - i0; TURN_SPAN.a = turn.samples[i0]; TURN_SPAN.b = turn.samples[i1];
+  return TURN_SPAN;
+}
+const TURN_SPAN = { t: 0, a: null, b: null };
+function turnPosAt(turn, frac) {
+  const s = turnSampleSpan(turn, frac), a = s.a, b = s.b, t = s.t;
+  return { x: a.x + (b.x-a.x)*t, y: a.y + (b.y-a.y)*t };
+}
+function turnHeadingAt(turn, frac) {
+  const s = turnSampleSpan(turn, frac), a = s.a, b = s.b, t = s.t;
+  const theta = a.theta + (b.theta - a.theta) * t;
+  return { x: Math.cos(theta), y: Math.sin(theta) };
+}
+function turnRadiusAt(turn, frac) {
+  const s = turnSampleSpan(turn, frac), a = s.a, b = s.b, t = s.t;
+  const kappa = a.kappa + (b.kappa - a.kappa) * t;
+  return Math.abs(kappa) > 1e-9 ? 1/Math.abs(kappa) : Infinity;
+}
 function turnSampleAt(turn, frac) {
   const n = turn.samples.length - 1;
   const f = Math.max(0, Math.min(1, frac)) * n;
@@ -3285,7 +3313,7 @@ function headingVectorAtDistance(gp, dist) {
   if (turn) {
     const span = turn.exitDist - turn.entryDist;
     const frac = span > 0 ? (dist - turn.entryDist)/span : 0;
-    return turnSampleAt(turn, frac).heading;
+    return turnHeadingAt(turn, frac);
   }
   return gp.segVecs[segmentIndexAt(gp.cellDist, gp.segVecs.length-1, dist)];
 }
@@ -3314,7 +3342,7 @@ function pointAtDistance(gp, dist) {
   if (turn) {
     const span = turn.exitDist - turn.entryDist;
     const frac = span > 0 ? (d - turn.entryDist)/span : 0;
-    return turnSampleAt(turn, frac).pos;
+    return turnPosAt(turn, frac);
   }
   const i = segmentIndexAt(cd, pts.length-2, d);
   const segLen = cd[i+1]-cd[i];
@@ -3334,7 +3362,7 @@ function turnRadiusAtDistance(gp, dist) {
   if (!turn) return Infinity;
   const span = turn.exitDist - turn.entryDist;
   const frac = span > 0 ? (dist - turn.entryDist)/span : 0;
-  return turnSampleAt(turn, frac).radius;
+  return turnRadiusAt(turn, frac);
 }
 
 // Which abstract graph edge (index into route.edges, e.g. the "A->C" hop)
