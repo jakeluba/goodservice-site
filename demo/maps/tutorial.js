@@ -221,8 +221,16 @@
       const lost = s.lost && unlinked.indexOf(s.lost.place) >= 0 ? "Your last change took route " + s.lost.route + " off " + place + name(s.lost.place) + ". " : "";
       const single = s.budget === 1 && s.routes.length === 1;
       const ask = { route: (s.routes.find(function(r) { return r.buses > 0; }) || s.routes[0]).number, places: [unlinked[0]] };
-      const d = dragKnown(s, ask);
-      let fix = single
+      // The score tip has already sent the player back to redraw a route on
+      // this map, the route to drag is one of the planner's, and the planner
+      // has a route still to draw: dragging again would reshape it into the
+      // route the score tip asks to draw again, and following the tips went
+      // round for ever (map 2003 since scoring 18). Draw the next route from
+      // the planner's stop instead (DECISIONS.md 2026-12-13).
+      const keepPlanned = !single && !!s.redrawAsked && !!s.plannedPaths && s.plannedPaths.length > s.routes.length &&
+        s.routes.some(function(r) { return r.number === ask.route && s.plannedPaths.indexOf(r.path) >= 0; });
+      const d = keepPlanned ? undefined : dragKnown(s, ask);
+      let fix = keepPlanned ? "Draw a route through " + (names.length === 1 ? "it" : places + listNames(names)) + "." : single
         ? "Drag route " + s.routes[0].number + "'s line onto " + (names.length === 1 ? "one of its stops." : "a stop of each.")
         : "Draw a route through " + (names.length === 1 ? "it" : places + listNames(names)) + ", or drag a line there.";
       if (d && d.ok) {
@@ -238,7 +246,7 @@
         const planned = (s.places[p] || []).filter(function(st) { return s.plannedStops && s.plannedStops.indexOf(st) >= 0; });
         tiles = tiles.concat(planned.length ? planned.map(function(st) { return s.stopTiles[st]; }).filter(Boolean) : stopTilesOf(s, p));
       });
-      return { id: "connect", text: text, detail: lost + fix, when: "now", dragAsk: ask,
+      return { id: "connect", text: text, detail: lost + fix, when: "now", dragAsk: keepPlanned ? undefined : ask,
         target: d && d.ok ? dragTarget(d) : tiles.length ? { tiles: tiles } : null };
     }
     if (s.returningBuses > 0 && s.freeBuses <= 0) {
@@ -499,6 +507,7 @@
       stopTiles: stopTiles,
       suggestStart: suggestStart,
       plannedStops: plannedStops(pick),
+      plannedPaths: plannedLoops(pick).map(function(loop) { return read(function() { return canonicalClosedTilePathSignature(loop); }, null); }),
       budget: read(function() { return budget; }, 0),
       freeBuses: read(function() { return freeFleetCount(); }, 0),
       returningBuses: read(function() { return retiringBusCount(); }, 0),
@@ -1099,6 +1108,9 @@
   // bus off route N; only then does the tip follow the deletion (review of
   // #356: arming it on show made × turn the tip into "Keep going").
   let scoreSig = null, scoreSince = 0, redoIntent = null, redoPending = null, busIntent = null;
+  // The map (course entry) on which the score tip last asked for a route to be
+  // drawn again: the connect tip then stops offering drags of planner routes.
+  let redrawAsked = null;
   function shapesOf(s) { return JSON.stringify(s.routes.map(function(r) { return [r.number, r.stops]; })); }
   let onePlaceShown = false, onePlaceUntil = 0;
   function now() { return Date.now(); }
@@ -1154,8 +1166,10 @@
       if (!r || r.buses > busIntent.buses || shapesOf(s) !== busIntent.shapes) busIntent = null;
       else s.busTo = r.number;
     }
+    s.redrawAsked = redrawAsked !== null && redrawAsked === s.entry;
     let st = step(s);
     if (!st) return hide();
+    if (st.redo) redrawAsked = s.entry;
     if (st.redo && !redoIntent) {
       const r = s.routes.find(function(x) { return x.number === st.redo; });
       redoPending = { route: st.redo, buses: r ? r.buses : 0, path: r ? r.path : null,
@@ -1317,7 +1331,7 @@
       loadLevel = function() {
         hide();
         lastCover = null; lastCoverSig = null; lastLost = null; situation = null;
-        scoreSig = null; redoIntent = null; redoPending = null; busIntent = null;
+        scoreSig = null; redoIntent = null; redoPending = null; busIntent = null; redrawAsked = null;
         const out = load.apply(this, arguments);
         if (out && typeof out.then === "function") out.then(update, update); else update();
         return out;
