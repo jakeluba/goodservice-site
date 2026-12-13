@@ -8,7 +8,7 @@ document.write('<script src="maps/private-car-sheets.js?v=sheets-20261105a"><\/s
 document.write('<script src="maps/private-car-sprites.js?v=tier-20261201b"><\/script>');
 document.write('<script src="maps/private-car-art.js?v=lean-20261201a"><\/script>');
 
-document.write('<script src="maps/private-car-traffic.js?v=amber-20261210a"><\/script>');
+document.write('<script src="maps/private-car-traffic.js?v=softlock-20261213a"><\/script>');
 
 document.write('<script src="maps/passenger-arrival-process.js?v=starting-traffic-20261109a"><\/script>');
 document.write('<script src="maps/passenger-stop-layout.js?v=bus-20261209a"><\/script>');
