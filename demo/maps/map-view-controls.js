@@ -32,6 +32,9 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
     // 2026-11-20: Level 2 did not fit 1280x720). Set on the first detail view
     // after a load, once the panels exist to measure.
     let openingZoomPending = true;
+    // Once the player has zoomed, the next map keeps that zoom (owner,
+    // 2026-12-13); until then each map opens at its opening view.
+    let playerZoom = false;
     let zoomFrame = 0;
     let zoomSettle = 0;
     let zoomPreviewing = false;
@@ -558,6 +561,7 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
         y:anchor.y + (boxCenter(camera).y-anchor.y) * displayedZoom/next
       };
       realisticZoom = next;
+      playerZoom = true;
       queueZoomFrame();
     }
     function stepZoom(direction) {
@@ -816,12 +820,13 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
       };
     }
 
-    // A reset or a newly loaded level starts from the predictable whole-map view.
+    // A reset starts from the predictable whole-map view at 100%.
     if (typeof resetAll === "function") {
       const originalResetAllForView = resetAll;
       resetAll = function() {
         mode = "fit";
         realisticZoom = 1;
+        playerZoom = false;
         cancelZoomWork(); touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null;
         camera = null;
         detailCenter = null;
@@ -841,10 +846,14 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
       // reading stale geometry -- but awaiting the real completion here is
       // strictly more correct and keeps this wrapper's own returned promise
       // meaningful for any future caller that awaits loadLevel().
+      // A player's own zoom carries to the next map, centred on it within the
+      // usual edge limits; otherwise the map opens at its opening view.
       loadLevel = async function() {
         mode = "fit";
-        realisticZoom = 1;
-        openingZoomPending = true;
+        if (!playerZoom) {
+          realisticZoom = 1;
+          openingZoomPending = true;
+        }
         cancelZoomWork(); touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null;
         camera = null;
         detailCenter = null;
