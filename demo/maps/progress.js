@@ -131,6 +131,9 @@
         // A map skipped earlier stays open too, so its debt can be paid at
         // any time (second review of #430).
         DEMO_ORDER.forEach(function(id, i) { if (done(id) || out.skipped.indexOf(id) >= 0) out.unlocked = Math.max(out.unlocked, i); });
+        // A passed map at the frontier opens the next, as a pass would (an
+        // old tab saving after the new one: review of goodservice-site#3).
+        while (out.unlocked < DEMO_ORDER.length - 1 && done(DEMO_ORDER[out.unlocked])) out.unlocked++;
         DEMO_ORDER.slice(0, out.unlocked).forEach(function(id) {
           const was = order.indexOf(id);
           if ((was < 0 || was >= reached) && !done(id) && out.skipped.indexOf(id) < 0) out.skipped.push(id);
