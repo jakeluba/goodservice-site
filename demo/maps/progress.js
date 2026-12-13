@@ -122,6 +122,22 @@
         // block the next skip (second review of #422).
         out.skipped = (Array.isArray(data.skipped) ? data.skipped.map(String) : [])
           .filter(function(id) { return DEMO_ORDER.indexOf(id) >= 0; });
+        // A reordered lineup (2003 before 2001, owner 2026-12-13): a map
+        // already passed or skipped stays open, and a map the old lineup had not got
+        // past, now behind the furthest open one and never passed, counts as
+        // skipped, so the demo is not complete without it (review of #430).
+        const done = function(id) { const e = out.maps[id]; return !!(e && (e.tier || e.matched)); };
+        const reached = Math.min(int(data.unlocked), order.length);
+        // A map skipped earlier stays open too, so its debt can be paid at
+        // any time (second review of #430).
+        DEMO_ORDER.forEach(function(id, i) { if (done(id) || out.skipped.indexOf(id) >= 0) out.unlocked = Math.max(out.unlocked, i); });
+        // A passed map at the frontier opens the next, as a pass would (an
+        // old tab saving after the new one: review of goodservice-site#3).
+        while (out.unlocked < DEMO_ORDER.length - 1 && done(DEMO_ORDER[out.unlocked])) out.unlocked++;
+        DEMO_ORDER.slice(0, out.unlocked).forEach(function(id) {
+          const was = order.indexOf(id);
+          if ((was < 0 || was >= reached) && !done(id) && out.skipped.indexOf(id) < 0) out.skipped.push(id);
+        });
       }
     } else if (TIER_MODE && data.course === "course-1") {
       // Tier mode numbers its levels by bus tier: the course change moves none.

@@ -350,9 +350,6 @@
       <div id="settingsDisplay"></div>
       <div class="setting-row"><div class="setting-text"><span class="setting-name" id="perf-openBusRoofName">Open bus roofs</span><span class="setting-desc">Shows the passengers inside a bus.</span></div>
         <button class="setting-switch active" id="perf-openBusRoof" aria-labelledby="perf-openBusRoofName" aria-pressed="true" onclick="togglePerf('openBusRoof');">Open roof</button></div>
-      <!-- Temporary tuning field for the vehicle lean prototype; remove once the strength is chosen. -->
-      <div class="setting-row"><div class="setting-text"><label class="setting-name" for="busLeanInput">Vehicle lean (temporary)</label><span class="setting-desc">Strength in turns: 0 off, 15 default, up to 50.</span></div>
-        <input id="busLeanInput" type="number" min="0" max="50" step="0.5" value="15" inputmode="decimal" style="width:72px; flex:0 0 auto; min-height:var(--ui-control-size); padding:6px 8px; background:var(--surface); border:1px solid var(--border-soft); border-radius:0; color:var(--text);" oninput="const v=Number(this.value); if(this.value!==''&amp;&amp;isFinite(v)&amp;&amp;v>=0) PERF.busLean=v;"></div>
       <p class="settings-head">Progress</p>
       <div class="setting-row"><div class="setting-text"><span class="setting-name">Saved on this device</span><span class="setting-desc" id="settingsProgressSummary">Unlocked maps and best scores</span></div></div>
       <div class="row wrap setting-reset" style="gap:6px; margin-bottom:10px;">
@@ -392,9 +389,9 @@
 
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
-<script src="maps/demo.js?v=demo-20261212b"></script>
-<script src="maps/index.js?v=streaks-20261212-4004"></script>
-<script src="maps/progress.js?v=demo-20261213a"></script>
+<script src="maps/demo.js?v=order-20261213a"></script>
+<script src="maps/index.js?v=softlock-20261213a"></script>
+<script src="maps/progress.js?v=order-20261213g"></script>
 <script src="maps/goals.js?v=silver-20261208a"></script>
 <script>
 
@@ -2357,13 +2354,18 @@ function roadVehicleFootprint(path,dist) {
 function roadFootprintsOverlap(a,b,gap=0) {
   const dx=b.x-a.x,dy=b.y-a.y;
   if(Math.hypot(dx,dy)>Math.hypot(a.halfLength,a.halfWidth)+Math.hypot(b.halfLength,b.halfWidth)+gap) return false;
-  for(const axis of [[a.ux,a.uy],[-a.uy,a.ux],[b.ux,b.uy],[-b.uy,b.ux]]) {
-    const [x,y]=axis;
-    const ra=a.halfLength*Math.abs(x*a.ux+y*a.uy)+a.halfWidth*Math.abs(-x*a.uy+y*a.ux);
-    const rb=b.halfLength*Math.abs(x*b.ux+y*b.uy)+b.halfWidth*Math.abs(-x*b.uy+y*b.ux);
-    if(Math.abs(dx*x+dy*y)>=ra+rb+gap) return false;
-  }
-  return true;
+  return !(roadFootprintsSeparated(a,b,dx,dy,a.ux,a.uy,gap)||roadFootprintsSeparated(a,b,dx,dy,-a.uy,a.ux,gap)||
+    roadFootprintsSeparated(a,b,dx,dy,b.ux,b.uy,gap)||roadFootprintsSeparated(a,b,dx,dy,-b.uy,b.ux,gap));
+}
+// (After roadFootprintsOverlap: tests load that function as a slice up to
+// roadObstacleOverlaps.) One separating-axis test of roadFootprintsOverlap. The four axes used to be
+// a fresh array of arrays on every call, the hottest allocation of the car
+// simulation (min-spec profile, DECISIONS.md 2026-12-12); the arithmetic is
+// unchanged, so every answer is bit-identical.
+function roadFootprintsSeparated(a,b,dx,dy,x,y,gap) {
+  const ra=a.halfLength*Math.abs(x*a.ux+y*a.uy)+a.halfWidth*Math.abs(-x*a.uy+y*a.ux);
+  const rb=b.halfLength*Math.abs(x*b.ux+y*b.uy)+b.halfWidth*Math.abs(-x*b.uy+y*b.ux);
+  return Math.abs(dx*x+dy*y)>=ra+rb+gap;
 }
 
 
@@ -2451,7 +2453,11 @@ function junctionBodySweep(path,from,to) {
   // every few seconds each junction pair redid its full sweep comparison.
   if(cache.size>=256)cache.delete(cache.keys().next().value);
   bodies=[];const step=TILE*.025;
-  for(let d=from;d<to+step;d+=step)bodies.push({...roadVehicleFootprint(path,Math.min(d,to)),frontDist:Math.min(d,to)});
+  for(let d=from;d<to+step;d+=step){
+    // The same fields in the same order as {...footprint, frontDist}, without the spread.
+    const f=roadVehicleFootprint(path,Math.min(d,to));
+    bodies.push({x:f.x,y:f.y,ux:f.ux,uy:f.uy,halfLength:f.halfLength,halfWidth:f.halfWidth,frontDist:Math.min(d,to)});
+  }
   cache.set(key,bodies);
   return bodies;
 }
@@ -2496,6 +2502,10 @@ function junctionRemainingConflictEntry(path,dist,movement,obs,other) {
   const theirs=obs.reservation?obs.reservation.footprints:junctionBodySweep(obs.path,
     from,clear);
   const mine=junctionMovementSweep(path,movement);
+  // A grid cell's key: one number instead of an "i,j" string per lookup (the
+  // strings were most of the overlap test's allocations; DECISIONS.md
+  // 2026-12-12). Unique while |j| < 2^20, about 10^7 px at any cell size here.
+  const junctionGridKey=(i,j)=>i*2097152+j;
   // Every pair test starts by comparing centre distance with both radii plus
   // the gap, so only their poses in nearby grid cells can overlap one of
   // ours. Their sweep follows their position (new each frame while they
@@ -2506,7 +2516,7 @@ function junctionRemainingConflictEntry(path,dist,movement,obs,other) {
     grid={size:Math.max(1,2*radius+ROAD_VEHICLE_GAP),radius,cells:new Map(),
       minX:Infinity,minY:Infinity,maxX:-Infinity,maxY:-Infinity};
     for(const p of theirs){
-      const key=Math.floor(p.x/grid.size)+','+Math.floor(p.y/grid.size);
+      const key=junctionGridKey(Math.floor(p.x/grid.size),Math.floor(p.y/grid.size));
       let cell=grid.cells.get(key);if(!cell)grid.cells.set(key,cell=[]);cell.push(p);
       grid.minX=Math.min(grid.minX,p.x);grid.maxX=Math.max(grid.maxX,p.x);grid.minY=Math.min(grid.minY,p.y);grid.maxY=Math.max(grid.maxY,p.y);
     }
@@ -2517,7 +2527,7 @@ function junctionRemainingConflictEntry(path,dist,movement,obs,other) {
     if(body.x<grid.minX-reach||body.x>grid.maxX+reach||body.y<grid.minY-reach||body.y>grid.maxY+reach)return false;
     const span=Math.ceil(reach/grid.size),cx=Math.floor(body.x/grid.size),cy=Math.floor(body.y/grid.size);
     for(let i=cx-span;i<=cx+span;i++)for(let j=cy-span;j<=cy+span;j++){
-      const cell=grid.cells.get(i+','+j);
+      const cell=grid.cells.get(junctionGridKey(i,j));
       if(cell&&cell.some(p=>roadFootprintsOverlap(body,p,ROAD_VEHICLE_GAP)))return true;
     }
     return false;
@@ -5696,10 +5706,9 @@ let PERF = {
   roofTexture: true,    // real roof material patterns vs. a flat PLACE_COLORS-derived color
   trees: true,          // tree/bush sprites
   gpuLayer: false,      // will-change:transform hint on the rotating bus group
-  busLean: 15,          // body-roll view lead in turns, buses and cars: 0 off, 15 default (visual only; temporary Settings field)
+  busLean: 15,          // body-roll view lead in turns, buses and cars: 0 off, 15 default (visual only; ?busLean= overrides)
 };
 try { const q = Number(new URLSearchParams(location.search).get("busLean")); if (isFinite(q) && q >= 0 && location.search.includes("busLean=")) PERF.busLean = q; } catch (e) {}
-document.addEventListener("DOMContentLoaded", function() { const f = document.getElementById("busLeanInput"); if (f) f.value = String(PERF.busLean); });
 function togglePerf(key) {
   PERF[key] = !PERF[key];
   const btn = document.getElementById("perf-"+key);
@@ -5737,7 +5746,7 @@ function levelLabelText() {
   const lv = sessionLevelPicks[currentLevelIndex];
   const mapId = showDebugTimes && lv && lv.mapId;
   const e = courseEntry(currentLevelIndex);
-  return "Level " + (e.level + 1) + (e.maps > 1 ? " \u00b7 " + (e.map + 1) + " of " + e.maps : "") +
+  return "Level " + (e.level + 1) + (e.maps > 1 ? "." + (e.map + 1) : "") +
     (mapId ? " \u00b7 map " + mapId : "");
 }
 function refreshLevelLabel() {
@@ -14021,7 +14030,7 @@ function drawTrafficLightPhases() {
 const BUS_ROLL_DEG_PER_MS2 = 1.2;   // a city bus leans ~2-3 deg at 2 m/s^2
 const BUS_ROLL_FREQ_HZ = 1.1, BUS_ROLL_DAMPING = 0.45;
 const BUS_LEAN_VIEW_DEG_PER_ROLL = 2.5;  // view lead per degree of roll, per unit of PERF.busLean
-const BUS_LEAN_MAX_STRENGTH = 50;        // bound on PERF.busLean (Settings field and ?busLean=)
+const BUS_LEAN_MAX_STRENGTH = 50;        // bound on PERF.busLean (?busLean=)
 // Bound on the view lead. The camera looks almost straight down, so a view
 // differs mainly in the strip of bodywork showing along one edge. Up to
 // 90 deg that strip moves onto the inner side; past it, it sweeps on round
@@ -14701,7 +14710,7 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/tutorial.js?v=lessons-20261208a"></script>
 <script src="maps/action-feedback.js"></script>
 <script src="maps/lesson-card.js?v=lessons-20261208a"></script>
-<script src="maps/menu.js?v=demo-20261212b"></script>
+<script src="maps/menu.js?v=order-20261213j"></script>
 <script src="maps/audio.js?v=audio-20261212b"></script>
 </body>
 </html>

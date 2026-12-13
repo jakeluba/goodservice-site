@@ -1276,9 +1276,16 @@
       // until its blocker clears. Its current body and reservations still
       // count, but forecasting it through an occupied driveway deadlocks
       // the departure it is explicitly waiting for.
+      // A stopped one goes on only as far as the vehicle ahead of it lets it:
+      // forecasting it through that vehicle deadlocked a departure on 3005
+      // (2026-12-13; its leader was an arrival waiting for this very drive).
+      let committed=0;
       for(const m of gridlockIgnores(c,o.key)||stationaryPriorityBlocked(o,obstacles)?[]:o.path.junctionMovements||[])
         if(o.dist>movementEntryDistance(o.path,m)&&o.dist<=movementClearDistance(o.path,m))
-          braking=Math.max(braking,movementClearDistance(o.path,m)-o.dist);
+          committed=Math.max(committed,movementClearDistance(o.path,m)-o.dist);
+      if(committed>0&&o.speed<=.01)
+        committed=Math.min(committed,Math.max(0,blockingDistanceAhead(o.path,o.dist,obstacles,o.key,o.routeId,o.serviceStopNid)-o.dist));
+      braking=Math.max(braking,committed);
       if(Math.hypot(body.x-reservation.body.x,body.y-reservation.body.y)>
         Math.hypot(body.halfLength,body.halfWidth)+Math.hypot(reservation.body.halfLength,reservation.body.halfWidth)+braking+TILE)continue;
       if(roadFootprintsOverlap(reservation.body,body,ROAD_VEHICLE_GAP)&&
@@ -1491,6 +1498,12 @@
         ? canReserveMerge(c,turnSweep,mergeObstacles.filter(o=>!followsCar(c,o)))
         : canReserveDeparture(c,turnSweep,mergeObstacles));
       c.turnHold=!turnClear;
+      // Time held by standing traffic: held by moving traffic or a reservation
+      // alone, it starts again (review of #435).
+      if(!turnClear&&nextTurn.yieldToRoad&&c.destination.crossesRoad&&c.destination.nearAccess&&c.speed<=.01){
+        c.leftInStanding=heldByStanding(c,turnSweep,mergeObstacles.filter(o=>!followsCar(c,o)))?(c.leftInStanding||0)+dt:0;
+        if(c.leftInStanding>=LEFT_IN_PATIENCE_SECONDS&&turnInFromNearSide(c))return;
+      } else c.leftInStanding=0;
       if(!turnClear)target=Math.min(target,brake(Math.max(0,turnEntry-ROAD_VEHICLE_GAP-c.dist),0));
       const oldDist=c.dist;
       lightStandBack(gp);
@@ -1768,6 +1781,41 @@
     const a=roadVehicleFootprint(p,c.dist),b=roadVehicleFootprint(path,c.dist);
     if(Math.hypot(a.x-b.x,a.y-b.y)>1e-5||Math.hypot(a.ux-b.ux,a.uy-b.uy)>1e-5)return;
     applyGridlockRoute(c,path);c.origin=near;
+  }
+  // The same for a car waiting to turn left in: once a vehicle standing still
+  // has held it for LEFT_IN_PATIENCE_SECONDS (a queue across the drive's
+  // mouth), it drives on and comes back to the
+  // drive's own side. On 5002 such a queue, behind buses at S16, held a car
+  // and the bus behind it for over 5 minutes (2026-12-13).
+  const LEFT_IN_PATIENCE_SECONDS=20;
+  // Held by a vehicle standing still in its way (not a reservation): its body
+  // as it stands, not a forecast of where it goes (that needs the vehicles
+  // ahead of it, second review of #435). Moving traffic approaching at the
+  // same time does not reset the time: the standing one blocks the turn
+  // whatever it does (5002, review of #435).
+  function heldByStanding(c,sweep,obstacles) {
+    return obstacles.some(o=>o.key!=='car:'+c.id&&o.path&&!o.reservation&&o.speed<=.01&&
+      roadFootprintsOverlap(sweep.body,o.footprint||roadVehicleFootprint(o.path,o.dist),ROAD_VEHICLE_GAP)&&
+      sweep.footprints.some(p=>roadObstacleOverlaps(p,o,ROAD_VEHICLE_GAP)));
+  }
+  // The new route depends only on the path and the place on it: one that found
+  // none is not searched again until the car has moved or changed path.
+  function turnInFromNearSide(c) {
+    const near=canonicalAccess(c.destination.nearAccess),p=c.path;
+    if(!p.cells||!p.cells.length)return false;
+    if(c.leftInNoRoute&&c.leftInNoRoute.path===p&&c.leftInNoRoute.dist===c.dist)return false;
+    c.leftInNoRoute={path:p,dist:c.dist};
+    for(let i=Math.max(0,Math.floor((c.dist-p.roadStart)/TILE));i<p.cells.length;i++){
+      const rest=roadRoute(p.cells[i],near.road);if(!rest)continue;
+      const cells=p.cells.slice(0,i).concat(rest);
+      if(connectionStateForPrefix(cells)===null||cells.some((t,j)=>j>0&&j<cells.length-1&&!tileMovementAllowed(cells[j-1],t,cells[j+1])))continue;
+      const path=tripPath(c.origin,near,cells,{vehicleLength:p.vehicleLength,vehicleWidth:p.vehicleWidth,rearAxleOffset:p.rearAxleOffset});
+      if(!path.turningFeasible||path.totalLength<=c.dist)continue;
+      const a=roadVehicleFootprint(p,c.dist),b=roadVehicleFootprint(path,c.dist);
+      if(Math.hypot(a.x-b.x,a.y-b.y)>1e-5||Math.hypot(a.ux-b.ux,a.uy-b.uy)>1e-5)continue;
+      applyGridlockRoute(c,path);c.destination=near;c.leftInNoRoute=null;c.leftInStanding=0;return true;
+    }
+    return false;
   }
   function applyGridlockRoute(c,path) {
     const owner=accessOwners.get(accessLock(c.destination.gate));

@@ -67,6 +67,8 @@ figcaption{margin-top:8px;font-size:13px;color:var(--muted)}
 .cta p{margin:0 0 20px;color:var(--muted)}
 .foot{border-top:1px solid var(--border-soft);padding:24px 0 32px;font-size:13px;color:var(--muted)}
 .foot p{margin:0 0 6px}
+.foot .made{display:flex;align-items:center;gap:6px;margin-top:10px}
+.brand-logo{height:18px;width:auto;color:var(--text)}
 .draft{color:var(--accent)}
 
 @media (max-width:900px){
