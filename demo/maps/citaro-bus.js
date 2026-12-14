@@ -21,7 +21,7 @@
     const base=data.frames[index].heading-90;
     return (((Number(angle)-base+180)%360)+360)%360-180;
   }
-  function active(){return status.ready&&PERF.busSprite&&!(window.schematicModeEnabled&&window.schematicModeEnabled());}
+  function active(){return status.ready&&PERF.busSprite&&!(window.schematicModeEnabled&&window.schematicModeEnabled())&&!(window.zoomBlendT&&window.zoomBlendT()>=.5);}
   function el(name,attrs){const node=document.createElementNS(NS,name);Object.entries(attrs||{}).forEach(([k,v])=>node.setAttribute(k,String(v)));return node;}
   // Switching use.href can briefly rebuild its shadow tree, so a view is never
   // retargeted: views switch by visibility only. Only the views within

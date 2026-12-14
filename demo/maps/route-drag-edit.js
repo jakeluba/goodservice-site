@@ -415,6 +415,7 @@
     if (candidate.removedStop && stopSequence(built.tileSeq).indexOf(candidate.removedStop) >= 0) return false;
     chooseDisplayDwellPoint(built);
 
+    if (typeof window.flushSimulationStep === "function") window.flushSimulationStep();  // a whole step first (game: nextAnimationFrame)
     if (window.GoodServiceUndo) window.GoodServiceUndo.record("reshape", routeWrapper);  // maps/route-undo.js
     routeWrapper.route = built;
     routeWrapper.lastDeallocatedDists = [];

@@ -43,7 +43,19 @@
     if (!wrap || !layer || !overlay) return;
 
     let queued = false, lastKey = "";
-    function schematic() { return wrap.classList.contains("schematic-mode"); }
+    // The zoom-blend prototype (?zoomblend=1) moves the labels part way:
+    // each move is kept whole and drawn times the blend's t.
+    function schematic() { return wrap.classList.contains("schematic-mode") || wrap.classList.contains("zoom-blend"); }
+    function blendFactor() {
+      return wrap.classList.contains("zoom-blend") && typeof window.zoomBlendT === "function" ? Number(window.zoomBlendT()) || 0 : 1;
+    }
+    function drawMove(text) {
+      const k = blendFactor(), dx = Number(text.dataset.zbDx) * k, dy = Number(text.dataset.zbDy) * k;
+      text.setAttribute("transform", "translate(" + dx.toFixed(2) + "," + dy.toFixed(2) + ")");
+    }
+    window.schematicLabelBlend = function() {
+      layer.querySelectorAll("text[data-schematic-moved]").forEach(drawMove);
+    };
 
     function movable(text) {
       return text.classList.contains("place-centre-label") ||
@@ -230,7 +242,8 @@
       if (!dx && !dy) { text.removeAttribute("transform"); return; }
       if (!ctm) return;
       // Screen delta to the holder's own units (no rotation in the map).
-      text.setAttribute("transform", "translate(" + (dx / ctm.a).toFixed(2) + "," + (dy / ctm.d).toFixed(2) + ")");
+      text.dataset.zbDx = String(dx / ctm.a); text.dataset.zbDy = String(dy / ctm.d);
+      drawMove(text);
       text.setAttribute("data-schematic-moved", "");
     }
 

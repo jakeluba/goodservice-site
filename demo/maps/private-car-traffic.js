@@ -1597,17 +1597,35 @@
     stepCar(c,dt,carView(key,obstacles),own);
     if(own!==merge)merge.push(...own.slice(before));
   }
+  // One step of every car, in one go (update) or in slices across display
+  // frames (updateBegin, then updateSome until it returns true, then
+  // updateFinish; DECISIONS.md 2026-12-13 "Fixed 20 Hz step"). The slices run
+  // exactly the same statements in the same order, so a sliced step ends in
+  // the same state as update(); nothing may change the traffic in between
+  // (the game finishes a sliced step before any edit, flushSimulationStep).
   function update(dt,obstacles) {
-    const claims=busTurnClaims(obstacles);obstacles.push(...claims);
-    try{updateCars(dt,obstacles);}
-    finally{for(let i=obstacles.length-1;i>=0;i--)if(obstacles[i].busTurn)obstacles.splice(i,1);}
+    const job=updateBegin(dt,obstacles);
+    try{updateSome(job,Infinity);}
+    finally{updateFinish(job);}
   }
-  function updateCars(dt,obstacles) {
-    trafficTimeMs+=Math.max(0,dt)*1000;
-    reserveAccess();
-    updateGridlock(dt,obstacles);
-    const mergeObstacles=obstacles.slice();
-    for(const c of cars) {
+  function updateBegin(dt,obstacles) {
+    const claims=busTurnClaims(obstacles);obstacles.push(...claims);
+    const job={dt,obstacles,list:null,index:0,mergeObstacles:null,done:false};
+    try{
+      trafficTimeMs+=Math.max(0,dt)*1000;
+      reserveAccess();
+      updateGridlock(dt,obstacles);
+      job.mergeObstacles=obstacles.slice();
+      job.list=cars;
+    }catch(e){updateFinish(job,true);throw e;}
+    return job;
+  }
+  // Steps up to n more cars of the job; true once every car has stepped.
+  function updateSome(job,n) {
+    const dt=job.dt,obstacles=job.obstacles,mergeObstacles=job.mergeObstacles,list=job.list;
+    try{
+    for(;job.index<list.length&&n>0;n--) {
+      const c=list[job.index++];
       if(c.fade!==undefined){fadeStep(c,dt);continue;}
       if(c.released&&c.speed<=.01&&!(c.accelRate>0)&&c.driverRest>=.5&&c.nextStandingStep>trafficTimeMs&&!gridlockControl('car:'+c.id)){
         if(c.driverSeed!==undefined){c.driverRest=(c.driverRest||0)+dt;if(c.driverRest>=.5)c.driverReady=false;}
@@ -1623,8 +1641,27 @@
         c.nextStandingStep=trafficTimeMs+(counting?Math.min(STANDING_STEP_MS,c.driverWait*1000):STANDING_STEP_MS);
       } else c.nextStandingStep=0;
     }
-    standstillWatchdog(dt);
-    cars=cars.filter(c=>c.status!=="arrived");
+    }catch(e){updateFinish(job,true);throw e;}
+    return job.index>=list.length;
+  }
+  // aborted: an exception mid-step (update() used to drop the claims and
+  // skip the watchdog then too).
+  function updateFinish(job,aborted) {
+    if(job.done)return;job.done=true;
+    try{if(!aborted){standstillWatchdog(job.dt);cars=cars.filter(c=>c.status!=="arrived");}}
+    finally{const obstacles=job.obstacles;for(let i=obstacles.length-1;i>=0;i--)if(obstacles[i].busTurn)obstacles.splice(i,1);}
+  }
+  // How many cars a step will visit (a slicing estimate only).
+  function stepSize(){return cars.length;}
+  // Each finished step's positions, drawn between steps (the game's
+  // recordSimulationViews). Visual only: nothing in the traffic reads it.
+  function recordView() {
+    for(const c of cars){
+      if(!c.path)continue;
+      const v=c.viewTrack;
+      if(!v||v.path!==c.path)c.viewTrack={path:c.path,d0:c.dist,d1:c.dist};
+      else {v.d0=v.d1;v.d1=c.dist;}
+    }
   }
   // Watchdog, the backstop behind gridlock recovery: whatever holds it, a car
   // that has not moved for STANDSTILL_SECONDS fades out (one every
@@ -2114,7 +2151,10 @@
         else {const body=svgNS("rect");body.setAttribute("x",-length/2);body.setAttribute("y",-width/2);body.setAttribute("width",length);body.setAttribute("height",width);body.setAttribute("fill","#c6c1ae");body.setAttribute("stroke","#333b40");body.setAttribute("stroke-width",1);g.appendChild(body);}
         c.element=g;
       }
-      const ref=c.dist-c.path.vehicleLength/2,body=roadVehicleFootprint(c.path,c.dist);
+      // Between the last two finished steps (the game's simulationViewDist).
+      const view=c.viewTrack,path=view?view.path:c.path;
+      const dist=view&&window.simulationViewDist?window.simulationViewDist(view,path,c.dist):c.dist;
+      const ref=dist-path.vehicleLength/2,body=roadVehicleFootprint(path,dist);
       const p={x:body.x,y:body.y},angle=headingAngleDeg({x:body.ux,y:body.uy});
       if(!window.updatePrivateCarBody || !window.updatePrivateCarBody(c.element,c,{ref,x:p.x,y:p.y,angle})) c.element.setAttribute("transform","translate("+p.x+","+p.y+") rotate("+angle+")");
       // A drive starts and ends half a tile inside its plot. A car appears
@@ -2123,12 +2163,12 @@
       const plot=TILE*.5,own=a=>a&&a.kind!=='parking'&&typeof a.gate==='string'&&a.gate.startsWith('building:');
       let opacity=c.fade!==undefined?Math.max(0,1-c.fade/FADE_SECONDS):1;
       if(own(c.origin))opacity=Math.min(opacity,Math.max(0,ref/plot));
-      if(own(c.destination))opacity=Math.min(opacity,Math.max(0,(c.path.totalLength-c.dist)/plot));
+      if(own(c.destination))opacity=Math.min(opacity,Math.max(0,(path.totalLength-dist)/plot));
       if(c.shownOpacity!==opacity){c.shownOpacity=opacity;c.element.setAttribute("opacity",opacity);}
       if(c.element.parentNode!==layer) layer.appendChild(c.element);
     }
   }
-  window.privateCarTraffic={drivingProfile,carMotion,busTurns,busLeftTurns:busTurns,carCorneringCap,buildTurns:buildCarTurns,chooseCar,reset,syncPopulation:sync,captureStartingTraffic,startingTrafficSignature,appendObstacles,update,draw,transitShare,
+  window.privateCarTraffic={drivingProfile,carMotion,busTurns,busLeftTurns:busTurns,carCorneringCap,buildTurns:buildCarTurns,chooseCar,reset,syncPopulation:sync,captureStartingTraffic,startingTrafficSignature,appendObstacles,update,updateBegin,updateSome,updateFinish,stepSize,recordView,draw,transitShare,
     modeChoice:Object.freeze({slope:MODE_SLOPE,midpoint:MODE_MIDPOINT,parRatio:PAR_RATIO,shareAtRatio}),spawnBlocked,gridlockControl,driverReady,
     demandMultiplier,setDebugDoubleTraffic:enabled=>{debugDoubleTraffic=!!enabled;},get debugDoubleTraffic(){return debugDoubleTraffic;},
     // Read-only diagnostics for routing/access audits and the artwork thread.

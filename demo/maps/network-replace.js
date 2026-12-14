@@ -26,6 +26,7 @@
   // takes the first free one, as a drawn route does.
   let pendingAllocation = null;
   function replaceNetwork(specs, undoKind, tag, options) {
+    if (typeof window.flushSimulationStep === "function") window.flushSimulationStep();  // a whole step first (game: nextAnimationFrame)
     const built = specs.map(function (s) { return buildRoute(s.tiles); });
     if (!built.length || built.some(function (r) { return !r; })) return false;
     const undo = window.GoodServiceUndo;
