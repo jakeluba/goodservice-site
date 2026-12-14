@@ -113,9 +113,15 @@
     // reach as well (Tab, then Enter or Space); otherwise a plain paragraph,
     // with no extra Tab stop (second review of #333).
     let shownStatus = status.textContent;
+    // The line is cut to two lines only up to 1040 px wide (layout-shell.css,
+    // @media (max-width:1040px)); wider, or empty (display:none), it cannot
+    // be clipped, and reading scrollHeight there only forced a layout of the
+    // whole page after every edit and score update (edit-cost study,
+    // 2026-12-14). innerWidth is rounded, hence the extra pixel.
     const syncStatusDisclosure = function () {
       const expanded = status.classList.contains("status-expanded");
-      const clipped = expanded || status.scrollHeight > status.clientHeight + 1;
+      const clipped = expanded || (window.innerWidth <= 1041 && status.textContent !== "" &&
+        status.scrollHeight > status.clientHeight + 1);
       if (clipped) {
         status.tabIndex = 0;
         status.setAttribute("role", "button");

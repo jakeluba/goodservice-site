@@ -835,7 +835,15 @@
       const after=n<indices.length-1?path.cellDist[indices[n+1]]-d:closed?path.totalLength-d+path.cellDist[indices[0]]:path.totalLength-d;
       const available=Math.min(before,after)*.49,corner=path.points[index];
       let cache=busLaneCache.get(ROAD_CELLS);if(!cache){cache=new Map();busLaneCache.set(ROAD_CELLS,cache);}
-      const cacheKey=[corner.x,corner.y,a.x,a.y,b.x,b.y,right?before:available,right?after:available,right&&conflictTurn(path,index)].join(',');
+      // The fit uses the free length only through these, so equal turns share
+      // an entry (edit-cost study, 2026-12-14; a reshape's transition paths
+      // missed 370-780 ms of fits at 4x CPU on 4004): a left turn through its
+      // longest tangent, min(available, maxTangent below); a right turn
+      // through which shapes busRightTurnShape lets start (its before/after
+      // check, with before*.49 and after*.49 as passed).
+      const cacheKey=[corner.x,corner.y,a.x,a.y,b.x,b.y,
+        right?BUS_RIGHT_TURN_SHAPES.map(shape=>before*.49+1e-6< -shape[0][0]*TILE||after*.49+1e-6<shape.at(-1)[1]*TILE?0:1).join(''):Math.min(available,TILE*4.5),
+        right&&conflictTurn(path,index)].join(',');
       if(!cache.has(cacheKey)) {
         const fitted=right?busRightTurn(path,index,before*.49,after*.49):laneTurn(bus,index,available,false,{margin:0,minRadius:busMinimumRearRadius(),maxTangent:TILE*4.5,minTangent:TILE*1.2,tangentStep:TILE*.02,
           firstHandles:[.2,.28,.4,.52],secondHandles:[.88,1]});
