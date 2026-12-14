@@ -5029,15 +5029,19 @@ function yieldToEventLoop() {
 // map 4004 (48k timetables after one edit) that was over 3 minutes of waiting
 // at any CPU speed (DECISIONS.md 2026-12-12, "Faster final scores"). Without
 // MessageChannel (the Node harnesses), setTimeout as before.
-const SEARCH_YIELD_CHANNEL = typeof MessageChannel === "function" ? new MessageChannel() : null;
-const SEARCH_YIELD_WAITERS = [];
-if (SEARCH_YIELD_CHANNEL) SEARCH_YIELD_CHANNEL.port1.onmessage = function() {
-  const resolve = SEARCH_YIELD_WAITERS.shift();
-  if (resolve) resolve();
-};
+// (A function, so the search worker makes its own: maps/search-worker.js.)
+function makeSearchYield() {
+  const channel = typeof MessageChannel === "function" ? new MessageChannel() : null, waiters = [];
+  if (channel) channel.port1.onmessage = function() {
+    const resolve = waiters.shift();
+    if (resolve) resolve();
+  };
+  return {channel: channel, waiters: waiters};
+}
+const SEARCH_YIELD = makeSearchYield();
 function yieldSearchChunk() {
-  if (!SEARCH_YIELD_CHANNEL) return yieldToEventLoop();
-  return new Promise(function(resolve){ SEARCH_YIELD_WAITERS.push(resolve); SEARCH_YIELD_CHANNEL.port2.postMessage(0); });
+  if (!SEARCH_YIELD.channel) return yieldToEventLoop();
+  return new Promise(function(resolve){ SEARCH_YIELD.waiters.push(resolve); SEARCH_YIELD.channel.port2.postMessage(0); });
 }
 async function maybeYield(respectRouteDrawPriority) {
   // The initial PAR replay and route drawing are both cooperative CPU-heavy
@@ -14758,6 +14762,7 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/playtest-log.js?v=lessons-20261208a"></script>
 <script src="maps/developer-mode.js?v=playtest-20261206a"></script>
 <script src="maps/network-replace.js?v=restore-20261130b"></script>
+<script src="maps/search-worker.js?v=worker-20261213a"></script>
 <script src="maps/network-search.js?v=restore-20261130a"></script>
 <script src="maps/timetable-overlay.js?v=rows-20261130a"></script>
 <script>
@@ -14781,7 +14786,7 @@ requestAnimationFrame(nextAnimationFrame);
     window.visualViewport.addEventListener('resize', syncVisibleViewportHeight);
 })();
 </script>
-<script src="maps/layout-shell.js?v=gui-scale-20261129a"></script>
+<script src="maps/layout-shell.js?v=statusline-20261214a"></script>
 <script src="maps/callout-place.js?v=refusal-20261130a"></script>
 <script src="maps/tutorial.js?v=redraw-20261213a"></script>
 <script src="maps/action-feedback.js"></script>
