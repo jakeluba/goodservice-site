@@ -77,9 +77,8 @@
   // the whole-map fit into t, 0 (realistic) to 1 (schematic), and calls
   // window.schematicBlend.set(t). At t = 1 this is the schematic view itself;
   // in between, the realistic map stays drawn underneath and:
-  //  - a picture of the schematic scenery (drawn once per level) fades in
-  //    over it (#mapZoomBlendBase): the textures, cars and traffic lights
-  //    cannot be interpolated, so they are crossfaded;
+  //  - a dark veil fades in over the map's own (baked) scenery
+  //    (#mapZoomBlendBase); the cars and traffic lights fade out;
   //  - the route lines, arrows, stops, buses, passengers and labels are
   //    drawn once, with their widths, colours, sizes and positions part way.
   // The flag is resolved (and remembered) by maps/map-view-controls.js, which runs first.
@@ -98,12 +97,12 @@
 
     let enabled = false;
     const NS = "http://www.w3.org/2000/svg";
-    let blendT = 0, blendLaneT = null, forceSchematic = false, inBlendSet = false;
+    let blendT = 0, blendLaneT = null, inBlendSet = false;
     // A gesture is moving the blend: work that only needs doing once it
     // rests (the label layout) is deferred.
     let blendMoving = false, labelLayoutPending = false;
     // In the blend prototype t = 1 stays on the blend path (the realistic map
-    // underneath, fully covered), so zooming in again needs no redraw.
+    // underneath, under the veil), so zooming in again needs no redraw.
     function blending() { return ZOOM_BLEND && blendT > 0; }
     // The overlay and the restyled vehicles/passengers are drawn.
     function shown() { return enabled || blending(); }
@@ -157,7 +156,6 @@
       /* Zoom-blend prototype: the in-between state. */
       #mapZoomBlendBase{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;z-index:1}
       #mapWrap.zoom-blend #mapZoomBlendBase{display:block;will-change:opacity}
-      #mapZoomBlendBase .zb-ground{filter:grayscale(.78) saturate(.16) brightness(.60) contrast(.90);opacity:.76}
       #mapWrap.zoom-blend #mapSchematicTransit{display:block}
       #mapZoomBlendGesture{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;z-index:1;shape-rendering:geometricPrecision}
       #mapSchematicTransit.zb-scale *,#mapZoomBlendGesture.zb-scale *{vector-effect:none!important}
@@ -832,7 +830,6 @@
       const oldRenderMap = renderMap;
       renderMap = function() {
         const result = oldRenderMap.apply(this,arguments);
-        if (forceSchematic) return result;
         if (shown()) { rebuildOverlay(); apply(); } else syncOverlayViewBox();
         return result;
       };
@@ -848,90 +845,42 @@
     // own .route-line/.route-arrow elements are kept in sync in place.
     // A no-op (and false) while schematic mode isn't the active view, so a
     // realistic-mode drag never touches this layer at all.
-    window.schematicModeEnabled = function() { return enabled || forceSchematic; };
+    window.schematicModeEnabled = function() { return enabled; };
     window.zoomBlendT = function() { return blending() ? blendT : 0; };
     // The screen scale a blend gesture froze its drawing at, or null.
     window.zoomBlendFrozenScale = function() { return gesture ? gesture.scale : null; };
 
     // ---- Zoom-blend prototype ---------------------------------------------
-    // The schematic scenery as one picture: the map drawn once as the
-    // schematic view draws it, its static layers (no route lines, arrows,
-    // stops, text or textures) serialized to an SVG image, then the realistic
-    // map drawn back. One image is a single cheap layer to fade; the live
-    // copy would be thousands of extra elements. Once per level.
-    // baseUrl: the picture's SVG source; baseRasterUrl: its bitmap (in the
-    // image's href). Both are released when the picture is replaced (review
-    // of #447: the bitmap, up to 4096 px, was kept for every level visited).
-    let baseKey = null, baseUrl = null, baseRasterUrl = null;
+    // The schematic ground is the map's own baked scenery, darkened (owner,
+    // 2026-12-14: the city the player zoomed out of, not a different one): a
+    // translucent dark veil over the realistic map, which stays drawn
+    // underneath. No picture and no filter, so it is there at once; where no
+    // bake applies it darkens the live map the same way. The owner picked it
+    // over a greyed bitmap of the bake (DECISIONS.md 2026-12-14). It fades in
+    // with the blend (sceneryFade).
+    const BASE_VEIL_OPACITY = 0.72;   // the veil at t = 1
+    let baseKey = null;
     function levelKey() {
       try { return currentLevelIndex + "|" + [VIEW_BOX.x, VIEW_BOX.y, VIEW_BOX.w, VIEW_BOX.h].join(","); } catch (_) { return null; }
     }
+    function stageRect(vb, fill, opacity) {
+      // The view's background, past the map's edges too (stage padding).
+      const r = document.createElementNS(NS, "rect");
+      r.setAttribute("x", String(vb.x - vb.w)); r.setAttribute("y", String(vb.y - vb.h));
+      r.setAttribute("width", String(vb.w * 3)); r.setAttribute("height", String(vb.h * 3));
+      r.setAttribute("fill", fill);
+      if (opacity !== undefined) r.setAttribute("fill-opacity", String(opacity));
+      return r;
+    }
     function buildBase() {
       const key = levelKey();
-      if (!baseLayer || !key || key === baseKey || typeof renderMap !== "function") return;
+      if (!baseLayer || !key || key === baseKey) return;
       const startedAt = performance.now();
-      forceSchematic = true;
-      try { renderMap(); } finally { forceSchematic = false; }
-      const vb = VIEW_BOX;
-      const pic = document.createElementNS(NS, "svg");
-      pic.setAttribute("xmlns", NS);
-      pic.setAttribute("viewBox", [vb.x, vb.y, vb.w, vb.h].join(" "));
-      pic.setAttribute("width", String(Math.round(vb.w))); pic.setAttribute("height", String(Math.round(vb.h)));
-      Array.from(map.childNodes).forEach(function(n) { pic.appendChild(n.cloneNode(true)); });
-      pic.querySelectorAll(".route-line,.route-arrow,.stop-marker,image,text,pattern,mask,[fill^='url('],[stroke^='url(']").forEach(function(el) { el.remove(); });
-      const text = new XMLSerializer().serializeToString(pic);
-      if (baseUrl) URL.revokeObjectURL(baseUrl);
-      if (baseRasterUrl) { URL.revokeObjectURL(baseRasterUrl); baseRasterUrl = null; }
-      baseUrl = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
       baseKey = key;
       baseLayer.innerHTML = "";
-      const bg = document.createElementNS(NS, "rect");
-      // The view's background, past the map's edges too (stage padding).
-      bg.setAttribute("x", String(vb.x - vb.w)); bg.setAttribute("y", String(vb.y - vb.h));
-      bg.setAttribute("width", String(vb.w * 3)); bg.setAttribute("height", String(vb.h * 3));
-      bg.setAttribute("fill", "#111310");
-      const img = document.createElementNS(NS, "image");
-      img.setAttribute("class", "zb-ground");
-      img.setAttribute("href", baseUrl);
-      img.setAttribute("x", String(vb.x)); img.setAttribute("y", String(vb.y));
-      img.setAttribute("width", String(vb.w)); img.setAttribute("height", String(vb.h));
-      img.setAttribute("preserveAspectRatio", "none");
-      baseLayer.appendChild(bg); baseLayer.appendChild(img);
-      window.__zoomBlendBaseMs = performance.now() - startedAt;
-      window.__zoomBlendBaseBytes = text.length;
-      rasterizeBase(baseUrl, img, vb, key);
-    }
-    // The picture as a bitmap, filter and opacity baked in: a vector image
-    // (and a CSS filter) is drawn again at every scale of the zoom preview,
-    // a bitmap is only resampled. Up to twice the window's device size.
-    function rasterizeBase(svgUrl, img, vb, key) {
-      const source = new Image();
-      source.onload = function() {
-        if (baseKey !== key) return;
-        const startedAt = performance.now();
-        const dpr = window.devicePixelRatio || 1;
-        const long = Math.min(4096, 2 * dpr * Math.max(window.innerWidth || 0, window.innerHeight || 0) || 2048);
-        const k = long / Math.max(vb.w, vb.h);
-        const c = document.createElement("canvas");
-        c.width = Math.round(vb.w * k); c.height = Math.round(vb.h * k);
-        const ctx = c.getContext("2d");
-        if (!ctx) return;
-        ctx.fillStyle = "#111310"; ctx.fillRect(0, 0, c.width, c.height);
-        ctx.filter = "grayscale(.78) saturate(.16) brightness(.60) contrast(.90)";
-        ctx.globalAlpha = .76;
-        ctx.drawImage(source, 0, 0, c.width, c.height);
-        c.toBlob(function(blob) {
-          if (!blob || baseKey !== key) return;
-          const url = URL.createObjectURL(blob);
-          if (baseRasterUrl) URL.revokeObjectURL(baseRasterUrl);
-          baseRasterUrl = url;
-          img.setAttribute("href", url);
-          img.removeAttribute("class");
-          window.__zoomBlendRasterMs = performance.now() - startedAt;
-          window.__zoomBlendRasterPx = c.width + "x" + c.height;
-        }, "image/png");
-      };
-      source.src = svgUrl;
+      baseLayer.appendChild(stageRect(VIEW_BOX, "#111310", BASE_VEIL_OPACITY));
+      window.__zoomBlendBaseKind = "veil";
+      window.__zoomBlendBaseMs = window.__zoomBlendBaseShownMs = performance.now() - startedAt;
     }
     function updateBlendClasses() {
       wrap.classList.toggle("zoom-blend", blending());
@@ -975,13 +924,12 @@
           updateButton();
           const canBlend = !window.mapZoomBlend || window.mapZoomBlend.hasBlend();
           if (!nowBlend && canBlend && baseKey !== levelKey() && !baseQueued) {
-            // The schematic picture, drawn while idle so a gesture never waits for it.
+            // The schematic ground, made while idle so a gesture never waits for it.
             baseQueued = true;
             setTimeout(function() {
               baseQueued = false;
               if (gesture || blending() || baseKey === levelKey()) return;
               buildBase();
-              if (typeof renderMap === "function") renderMap();
             }, 400);
           }
           if (nowBlend !== wasBlend) {
@@ -1087,7 +1035,7 @@
     function startGesture() {
       gesture = { t0: viewT(), scale: screenScale() };
       window.__zoomBlendGestures = (window.__zoomBlendGestures || 0) + 1;
-      if (baseKey !== levelKey()) { buildBase(); if (typeof renderMap === "function") renderMap(); }
+      if (baseKey !== levelKey()) buildBase();
       const bm = bitmaps && bitmaps.version === overlayVersion && bitmaps.box === overlay.getAttribute("viewBox") &&
         bitmaps.s && (bitmaps.r || !blending()) ? bitmaps : null;
       if (bm) {
@@ -1136,13 +1084,10 @@
       const w = t > t0 && t0 < 1 ? (t - t0) / (1 - t0) : 0;
       const r = t >= t0 ? 1 - w : (t0 > 0 ? t / t0 : 0);
       const fade = sceneryFade(t);
-      // A layer at no opacity is taken off screen, and so is the realistic
-      // map once the scenery picture covers it: every full-size layer left
+      // A layer at no opacity is taken off screen: every full-size layer left
       // on screen is composited each frame of the camera's zoom preview.
       showLayer(baseLayer, fade); showLayer(veil, fade);
       showLayer(overlay, r); showLayer(gestureLayer, w);
-      const covered = fade > .995 ? "hidden" : "";
-      if (map.style.visibility !== covered) map.style.visibility = covered;
       const o = 1 - smooth(0, .55, t);
       [window.__trafficLightGroup, dyn.querySelector(".private-cars")].forEach(function(el) { showLayer(el, o, ""); });
     }
@@ -1156,7 +1101,6 @@
       if (!gesture) return;
       gesture = null;
       [baseLayer, overlay, gestureLayer, veil].forEach(function(el) { el.style.removeProperty("display"); el.style.removeProperty("will-change"); });
-      map.style.removeProperty("visibility");
       overlay.classList.remove("zb-scale"); gestureLayer.classList.remove("zb-scale");
       overlay.classList.remove("zb-bitmap-on");
       overlay.querySelectorAll(".zb-bitmap").forEach(function(el) { el.remove(); });

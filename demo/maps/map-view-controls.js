@@ -1,4 +1,4 @@
-document.write('<script src="maps/schematic-mode.js?v=zoomblend-20261214a"><\/script>');
+document.write('<script src="maps/schematic-mode.js?v=bakeground-20261214c"><\/script>');
 document.write('<script src="maps/route-drag-pathfinder-gate.js?v=pan-20261020a"><\/script>');
 document.write('<script src="maps/route-drag-edit.js?v=fixedstep-20261213a"><\/script>');
 /* Two-level map camera: whole-map fit plus fixed-tile detail view.
