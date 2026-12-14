@@ -1,6 +1,6 @@
-document.write('<script src="maps/schematic-mode.js?v=arrow-20261210a"><\/script>');
+document.write('<script src="maps/schematic-mode.js?v=zoomblend-20261214a"><\/script>');
 document.write('<script src="maps/route-drag-pathfinder-gate.js?v=pan-20261020a"><\/script>');
-document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/script>');
+document.write('<script src="maps/route-drag-edit.js?v=fixedstep-20261213a"><\/script>');
 /* Two-level map camera: whole-map fit plus fixed-tile detail view.
    View-only: no route, timetable, simulation, passenger, or solver state changes. */
 (function() {
@@ -8,6 +8,21 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
 
   const DETAIL_TILE_PX = 28;
   const ZOOM_SETTLE_MS = 200;
+  // Zoom-blend prototype flag: ?zoomblend=1 turns it on and remembers it
+  // (the web demo reloads without the query), ?zoomblend=0 turns it off.
+  // Read by maps/schematic-mode.js too (window.zoomBlendEnabled).
+  const ZOOM_BLEND_KEY = "lineDispatchZoomBlend";
+  window.zoomBlendEnabled = (function() {
+    const search = typeof location !== "undefined" ? location.search || "" : "";
+    const m = /[?&]zoomblend=([01])(&|$)/.exec(search);
+    try {
+      if (m) {
+        if (m[1] === "1") localStorage.setItem(ZOOM_BLEND_KEY, "on"); else localStorage.removeItem(ZOOM_BLEND_KEY);
+        return m[1] === "1";
+      }
+      return localStorage.getItem(ZOOM_BLEND_KEY) === "on";
+    } catch (err) { return !!m && m[1] === "1"; }
+  })();
   const PAN_THRESHOLD_PX = 4;
 
   window.addEventListener("load", function() {
@@ -27,6 +42,65 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
     const RASTER_ZOOM_BUDGET = 2; // Reuse existing textures above 200%; avoid quadratic memory growth.
     const REALISTIC_ZOOMS = [0.5, 0.6666666667, 0.8, 1, 1.25, 1.5, 2, 2.5, 3, 4];
     let realisticZoom = 1;
+    // Zoom-blend prototype (?zoomblend=1, off by default; docs/measurements/
+    // zoom-blend/NOTES.md). The zoom here is absolute: 28 * zoom / TILE CSS px
+    // per map unit on every window, so a bus (VEHICLE_LENGTH) is
+    // BUS_PX_PER_ZOOM * zoom CSS px long. The blend follows how big things
+    // look (owner, 2026-12-14): fully realistic while a bus is at least
+    // REALISTIC_BUS_PX (its size at 50%), fully schematic after zooming out
+    // a further BLEND_LOG_SPAN (log), down to SCHEMATIC_BUS_PX (its size at a
+    // 390 px phone's whole-map fit of the largest map, 5002).
+    //  - The camera follows the zoom down to holdZoom(), the whole-map fit
+    //    (or the level's opening zoom if that is further out).
+    //  - Where that is still above the schematic size (a small map, a large
+    //    window), the camera stops there and zooming further out, a
+    //    "virtual" zoom below it, finishes the blend in place, the map full
+    //    window; zooming in undoes t before the camera moves. The blend then
+    //    starts at the hold zoom if that is above 50%, so it always spans
+    //    BLEND_LOG_SPAN of zooming.
+    //  - Released part way, t eases to the nearer end (snap).
+    // realisticZoom is the zoom the input drives; cameraZoom() is where the
+    // camera is. maps/schematic-mode.js draws the blend.
+    const ZOOM_BLEND = window.zoomBlendEnabled === true;
+    const BUS_PX_PER_ZOOM = 2 * DETAIL_TILE_PX;          // VEHICLE_LENGTH (2 tiles) at zoom 1
+    const REALISTIC_BUS_PX = BUS_PX_PER_ZOOM * 0.5;      // 28.0 px: 50%
+    const SCHEMATIC_BUS_PX = BUS_PX_PER_ZOOM * 34 / (28 * (72 * 34 + 24) / 390);  // 10.7 px: 5002's fit at 390 px
+    const BLEND_LOG_SPAN = Math.log(REALISTIC_BUS_PX / SCHEMATIC_BUS_PX);        // ln 2.61
+    const SNAP_MS = 200;
+    function fitZoom() {
+      const fit = fitBox(), w = wrapWidth(), h = wrapHeight();
+      let tileUnits; try { tileUnits = Number(TILE); } catch (err) { tileUnits = NaN; }
+      if (!fit || !(w > 0) || !(h > 0) || !(tileUnits > 0)) return REALISTIC_ZOOMS[0];
+      return tileUnits / (DETAIL_TILE_PX * Math.max(fit.w / w, fit.h / h));
+    }
+    // The level's computed opening zoom (a large window can open further out
+    // than the fit; it must still open realistic).
+    let openedAt = null;
+    function holdZoom() { const fz = fitZoom(); return openedAt !== null ? Math.min(fz, openedAt) : fz; }
+    function blendStart() { return Math.max(REALISTIC_BUS_PX / BUS_PX_PER_ZOOM, holdZoom()); }
+    function blendEnd() { return blendStart() / Math.exp(BLEND_LOG_SPAN); }
+    // True where the camera stops before things reach the schematic size.
+    function inPlace() { return holdZoom() > blendEnd() * 1.001; }
+    // The input's floor: the blend's end (or the hold zoom, were it further out).
+    function floorZoom() { return Math.min(blendEnd(), holdZoom()); }
+    function hasBlend() { return ZOOM_BLEND; }
+    function minZoom() { return ZOOM_BLEND ? floorZoom() : REALISTIC_ZOOMS[0]; }
+    function cameraZoom(z) {
+      if (z === undefined) z = realisticZoom;
+      return ZOOM_BLEND ? Math.max(z, holdZoom()) : z;
+    }
+    function blendT(z) {
+      if (!ZOOM_BLEND || mode !== "detail") return 0;
+      if (z === undefined) z = realisticZoom;
+      return clamp(Math.log(blendStart() / Math.max(z, floorZoom())) / BLEND_LOG_SPAN, 0, 1);
+    }
+    function zoomAtT(t) { return blendStart() * Math.exp(-clamp(t, 0, 1) * BLEND_LOG_SPAN); }
+    function zoomSteps() {
+      if (!ZOOM_BLEND) return REALISTIC_ZOOMS;
+      // One step across the blend (a part-way step would only snap back),
+      // then the usual steps above it.
+      return [zoomAtT(1), zoomAtT(0)].concat(REALISTIC_ZOOMS.filter(function(z) { return z > blendStart() * 1.04; }));
+    }
     // Each level opens at the largest zoom step (up to 100%) that shows the
     // whole map in the area the panels leave free (cold tutorial review,
     // 2026-11-20: Level 2 did not fit 1280x720). Set on the first detail view
@@ -188,7 +262,7 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
     // shown as its cheap scaled preview it stays a preview: the settled zoom
     // redraws the stage once, not this.
     const panelObserver = typeof ResizeObserver !== "undefined" ?
-      new ResizeObserver(function() { panelInsets = null; wrapSize = null; applyView(zoomPreviewing || !!zoomFrame); }) : null;
+      new ResizeObserver(function() { panelInsets = null; wrapSize = null; keepBlendEnd(); applyView(zoomPreviewing || !!zoomFrame); }) : null;
     if (panelObserver) panelObserver.observe(mapWrap);
     window.addEventListener("resize", function() { panelInsets = null; wrapSize = null; });
     // #mapWrap's size, cached: reading it right after a pan's transform write
@@ -244,7 +318,7 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
       try { tileUnits = Number(TILE); } catch (err) { tileUnits = NaN; }
       if (!(widthPx > 0) || !(heightPx > 0) || !(tileUnits > 0)) return fitBox();
 
-      const unitsPerPx = tileUnits / (DETAIL_TILE_PX * realisticZoom);
+      const unitsPerPx = tileUnits / (DETAIL_TILE_PX * cameraZoom());
       const w = widthPx * unitsPerPx;
       const h = heightPx * unitsPerPx;
       const fixedCenter = clampCenter(center, w, h);
@@ -382,7 +456,7 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
         control.title = "Zoom " + direction + " (" + percent + "%)";
         control.setAttribute("aria-label", "Zoom " + direction + ". Realistic map zoom: " + percent + "%.");
         control.hidden = false;
-        control.disabled = !detail || (i === 0 ? realisticZoom >= 4 : realisticZoom <= 0.5);
+        control.disabled = !detail || (i === 0 ? realisticZoom >= 4 : realisticZoom <= minZoom() * 1.0001);
         control.setAttribute("aria-disabled", String(control.disabled));
       });
 
@@ -401,13 +475,14 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
         camera = {x:center.x-fit.w/2,y:center.y-fit.h/2,w:fit.w,h:fit.h};
         applyBox(camera);
         updateButton();
+        notifyBlend(preview);
         return;
       }
 
       if (openingZoomPending && PANEL_SELECTORS.every(function(selector) { return document.querySelector(selector); })) {
         openingZoomPending = false;
         const opening = openingView();
-        if (opening) { realisticZoom = opening.zoom; detailCenter = opening.center; }
+        if (opening) { realisticZoom = opening.zoom; detailCenter = opening.center; openedAt = opening.zoom; }
       }
       let center = detailCenter;
       if (!center) {
@@ -421,6 +496,40 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
       detailCenter = boxCenter(box);
       applyBox(box, preview);
       updateButton();
+      notifyBlend(preview);
+    }
+    function notifyBlend(preview) {
+      if (!ZOOM_BLEND) return;
+      if (!preview) { const t = blendT(); if (t <= 0) restedEnd = 0; else if (t >= 1) restedEnd = 1; }
+      if (window.schematicBlend) window.schematicBlend.set(blendT(), !!preview);
+    }
+    // The end of the blend (0 or 1) the view last rested at. A resize or a
+    // phone turning changes the fit and so the blend's bounds: the zoom is
+    // moved to the same end of the new bounds, so a settled view stays
+    // realistic or schematic (review of #447). Mid-gesture, the settle snap
+    // takes care of it.
+    let restedEnd = null;
+    function keepBlendEnd() {
+      if (!ZOOM_BLEND || mode !== "detail") return;
+      if (pinching || pan || heldPointers.size || zoomFrame || zoomSettle || snapFrame) { snapArmed = true; return; }
+      const t = blendT();
+      if (t > 0 && t < 1 && restedEnd !== null) realisticZoom = zoomAtT(restedEnd);
+    }
+    if (ZOOM_BLEND) {
+      // For the prototype's tools and the schematic button.
+      window.mapZoomBlend = {
+        fitZoom: fitZoom, blendStart: blendStart, blendEnd: blendEnd, floorZoom: floorZoom, holdZoom: holdZoom, inPlace: inPlace,
+        busPx: function() { return BUS_PX_PER_ZOOM * cameraZoom(); }, realisticBusPx: REALISTIC_BUS_PX, schematicBusPx: SCHEMATIC_BUS_PX,
+        zoomAtT: zoomAtT, hasBlend: hasBlend, t: function() { return blendT(); },
+        zoom: function() { return realisticZoom; },
+        // Settled at once (no preview), as a button step would end.
+        // The tools' settled states: no snap.
+        setZoom: function(z) { zoomTo(z); snapArmed = false; flushZoom(); },
+        setT: function(t) { zoomTo(zoomAtT(t)); snapArmed = false; flushZoom(); },
+        // Live zoom as a gesture would drive it: preview frames, settled later.
+        gestureZoom: function(z) { zoomTo(z); snapArmed = true; },
+        snapping: function() { return !!snapFrame; },
+      };
     }
 
     function setMode(next) {
@@ -513,6 +622,7 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
       return point.matrixTransform(ctm.inverse());
     }
     function cancelZoomWork() {
+      cancelSnap();
       if (zoomFrame) cancelAnimationFrame(zoomFrame);
       if (zoomSettle) clearTimeout(zoomSettle);
       zoomFrame = 0; zoomSettle = 0;
@@ -538,13 +648,40 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
       zoomFrame = 0;
       applyView(true);
     }
+    // Snap: a zoom that rests part way through the blend eases to the nearer
+    // end (t < .5 to 0, else 1) over SNAP_MS, as preview frames, then
+    // settles once. Only after the player's own zoom (wheel, pinch, buttons,
+    // keys); any new input cancels it.
+    let snapArmed = false, snapFrame = 0;
+    // A snap cut short by new input snaps again once that rests.
+    function cancelSnap() { if (snapFrame) { cancelAnimationFrame(snapFrame); snapArmed = true; } snapFrame = 0; }
+    function startSnap() {
+      const t = blendT();
+      if (!(t > 0 && t < 1)) return false;
+      // The end is chosen once; its zoom is worked out again every frame
+      // against the current bounds, which a resize mid-snap changes (review
+      // of #447: the snap finished at the old end's zoom, part way through
+      // the new bounds).
+      const end = t < .5 ? 0 : 1, from = Math.log(Math.max(realisticZoom, floorZoom())), began = performance.now();
+      const step = function(now) {
+        const u = Math.min(1, (now - began) / SNAP_MS), e = u * u * (3 - 2 * u), to = Math.log(zoomAtT(end));
+        realisticZoom = u < 1 ? Math.exp(from + (to - from) * e) : zoomAtT(end);
+        if (u < 1) { applyView(true); snapFrame = requestAnimationFrame(step); return; }
+        snapFrame = 0;
+        restedEnd = end;
+        flushZoom();
+      };
+      snapFrame = requestAnimationFrame(step);
+      return true;
+    }
     function settleZoom() {
       if (pinching || pan || heldPointers.size || zoomSettle) return;
+      if (ZOOM_BLEND && snapArmed) { snapArmed = false; if (startSnap()) return; }
       if (zoomFrame || zoomPreviewing) flushZoom();
     }
     function zoomTo(value, clientX, clientY) {
       if (mode !== "detail" || !camera) return;
-      const next = clamp(value, REALISTIC_ZOOMS[0], REALISTIC_ZOOMS[REALISTIC_ZOOMS.length-1]);
+      const next = clamp(value, minZoom(), REALISTIC_ZOOMS[REALISTIC_ZOOMS.length-1]);
       if (!Number.isFinite(next) || next === realisticZoom) return;
       // Several events may arrive before a frame: anchor against the displayed box.
       // Buttons and keys zoom about the window's centre, where the panning
@@ -557,17 +694,19 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
       const anchor = mapPoint(clientX, clientY);
       const displayedZoom = TILE * wrapWidth() / (DETAIL_TILE_PX * camera.w);
       if (anchor) detailCenter = {
-        x:anchor.x + (boxCenter(camera).x-anchor.x) * displayedZoom/next,
-        y:anchor.y + (boxCenter(camera).y-anchor.y) * displayedZoom/next
+        x:anchor.x + (boxCenter(camera).x-anchor.x) * displayedZoom/cameraZoom(next),
+        y:anchor.y + (boxCenter(camera).y-anchor.y) * displayedZoom/cameraZoom(next)
       };
+      cancelSnap();
       realisticZoom = next;
       playerZoom = true;
       queueZoomFrame();
     }
     function stepZoom(direction) {
       if (heldPointers.size || pan || pinching || editingRoute()) return;
-      const levels = direction > 0 ? REALISTIC_ZOOMS : REALISTIC_ZOOMS.slice().reverse();
-      const next = levels.find(function(value) { return direction * (value-realisticZoom) > 0.0001; });
+      const steps = zoomSteps();
+      const levels = direction > 0 ? steps : steps.slice().reverse();
+      const next = levels.find(function(value) { return direction * (value-realisticZoom) > 0.0001 * value; });
       if (next !== undefined) zoomTo(next);
     }
     [zoomStepsBtn, zoomOutBtn].forEach(function(control, i) {
@@ -589,6 +728,7 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
       event.preventDefault();
       if (heldPointers.size || pan || pinching || editingRoute() || !event.deltaY) return;
       const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? mapWrap.clientHeight : 1);
+      snapArmed = true;
       zoomTo(realisticZoom * Math.exp(-clamp(pixels, -240, 240) * 0.002), event.clientX, event.clientY);
     }, {passive:false});
     document.addEventListener("keydown", function(event) {
@@ -607,7 +747,7 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
     mapWrap.addEventListener("gesturechange", function(event) {
       if (mode !== "detail" || overControls(event.target)) return;
       event.preventDefault();
-      if (gestureZoom !== null && !pinching) zoomTo(gestureZoom * event.scale, event.clientX, event.clientY);
+      if (gestureZoom !== null && !pinching) { snapArmed = true; zoomTo(gestureZoom * event.scale, event.clientX, event.clientY); }
     }, {passive:false});
     mapWrap.addEventListener("gestureend", function() { gestureZoom = null; });
 
@@ -629,6 +769,7 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
     }
     mapWrap.addEventListener("pointerdown", function(event) {
       if (!overControls(event.target)) {
+        cancelSnap();
         if (!pinching) showPendingZoom();
         heldPointers.add(event.pointerId);
         if (!pinching) suppressClick = false;
@@ -648,10 +789,11 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
       if (touches.size < 2 || !pinch || !pinch.anchor || mode !== "detail") return;
       const pair = touchPair();
       const value = pinch.zoom * Math.hypot(pair[1].x-pair[0].x, pair[1].y-pair[0].y)/pinch.distance;
+      snapArmed = true;
       zoomTo(value);
       // A moving pinch midpoint pans around the same world-space anchor.
       const at = mapPoint((pair[0].x+pair[1].x)/2, (pair[0].y+pair[1].y)/2);
-      const ratio = TILE * wrapWidth() / (DETAIL_TILE_PX * camera.w) / realisticZoom;
+      const ratio = TILE * wrapWidth() / (DETAIL_TILE_PX * camera.w) / cameraZoom();
       const center = boxCenter(camera);
       detailCenter = {x:pinch.anchor.x+(center.x-at.x)*ratio, y:pinch.anchor.y+(center.y-at.y)*ratio};
       queueZoomFrame();
@@ -827,6 +969,7 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
         mode = "fit";
         realisticZoom = 1;
         playerZoom = false;
+        openedAt = null;
         cancelZoomWork(); touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null;
         camera = null;
         detailCenter = null;
@@ -854,6 +997,7 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
           realisticZoom = 1;
           openingZoomPending = true;
         }
+        openedAt = null;
         cancelZoomWork(); touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null;
         camera = null;
         detailCenter = null;
@@ -861,15 +1005,19 @@ document.write('<script src="maps/route-drag-edit.js?v=playtest-20261201a"><\/sc
         pan = null;
         const result = await originalLoadLevelForView.apply(this, arguments);
         applyView();
+        // A zoom kept from the last map never leaves this one part way
+        // through the blend (its fit differs): to the nearer end.
+        const t = blendT();
+        if (t > 0 && t < 1) { realisticZoom = zoomAtT(t < .5 ? 0 : 1); applyView(); }
         return result;
       };
     }
 
     if (typeof ResizeObserver !== "undefined") {
-      const observer = new ResizeObserver(function() { wrapSize = null; panelInsets = null; applyView(); });
+      const observer = new ResizeObserver(function() { wrapSize = null; panelInsets = null; keepBlendEnd(); applyView(); });
       observer.observe(mapWrap);
     } else {
-      window.addEventListener("resize", function() { wrapSize = null; panelInsets = null; applyView(); });
+      window.addEventListener("resize", function() { wrapSize = null; panelInsets = null; keepBlendEnd(); applyView(); });
     }
 
     resetCamera();

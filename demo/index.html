@@ -390,7 +390,7 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=triednets-20261213a"></script>
+<script src="maps/index.js?v=fixedblend-20261214a"></script>
 <script src="maps/progress.js?v=order-20261213g"></script>
 <script src="maps/goals.js?v=silver-20261208a"></script>
 <script>
@@ -1547,6 +1547,7 @@ function travelerTargetEventIsValid(traveler, stopNid) {
   return !!ev && ev.stop === stopNid && Number.isFinite(policy.values[traveler.targetEventId]);
 }
 function replanWaitingTravelersForCurrentTimetable() {
+  if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   if (!lastFeasibleResult) return;
   const now = simClockMinutes();
   const nowMs = gameClockMs();
@@ -6040,6 +6041,7 @@ async function verifyParWitness(lv) {
 }
 
 async function loadLevel(idx) {
+  if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   const lv = pickLevelForTier(idx);
   currentLevelIndex = idx;
   levelComplete = false;
@@ -7139,6 +7141,7 @@ function tapClosesLoopNearStart(col, row, d) {
 // One undo step takes back the route and its bus. Restore and Explore
 // Networks build their routes elsewhere (maps/network-replace.js).
 function commitDrawnRoute(built) {
+  if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   chooseDisplayDwellPoint(built);
   if (window.GoodServiceUndo) GoodServiceUndo.record("draw");  // maps/route-undo.js
   const entry = { id: nextRouteUiId++, color: draftRouteColor(), route: built, buses: 0, visible: true };
@@ -7572,6 +7575,7 @@ function flashInvalid(svgEl) { svgEl.classList.add("shake"); setTimeout(function
 function cancelDrawing() { routeDrawSearchToken++; drawing = null; renderDraft(); }
 function resetAll() {
   routeDrawSearchToken++;
+  if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   // Like removeRoute: every bus finishes at its next stop in grey and lets its
   // riders off, so Reset never deletes passengers (DECISIONS.md "Persistent
   // passengers").
@@ -7746,6 +7750,7 @@ function transitionSearch(prefix, place, target, currentDist, serveMargin) {
   return fallback ? fallback.plan : null;
 }
 function beginBusRouteTransition(r, oldRoute) {
+  if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   (r.busStates||[]).forEach(function(bs){
     const prior=bs.transition, physical=prior?prior.route:oldRoute, gp=physical.gridPath;
     const pending=bs.dwelling && bs.boardTravelers && bs.boardTravelers.length>(bs.boardRevealedCount||0);
@@ -8030,6 +8035,7 @@ function reassignReturningBus(routeId) {
   return true;
 }
 function changeBuses(routeId, delta) {
+  if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   if (parCheckInProgress) return;
   const r = routes.find(function(r){ return r.id===routeId; });
   if (!r) return;
@@ -8056,6 +8062,7 @@ function changeBuses(routeId, delta) {
   renderEdit();
 }
 function removeRoute(routeId) {
+  if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   const removed = routes.find(function(r){ return r.id === routeId; });
   if (removed && window.GoodServiceUndo) GoodServiceUndo.record("remove", removed);  // maps/route-undo.js
   // Its buses finish at their next stop in grey (retireBus), not vanish.
@@ -8225,6 +8232,7 @@ function matchesCertifiedNetwork(active, witness) {
   return certifiedNetworkSignatureFromActive(active) === certifiedNetworkSignatureFromWitness(witness);
 }
 function resetVisualSimulationForNetworkChange() {
+  if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   // Any timetable/network edit invalidates schedule-control history, but
   // never the physical position of an existing bus. Both anchor history and
   // each bus's delay/trip identity are cleared together: the first bus ready
@@ -8685,6 +8693,7 @@ async function prepareFreePhaseAlignment(active, contexts, baseline, token) {
 // timetable, so a later activation of the same timetable (the final one equal
 // to the preview) moves nothing.
 function activateLiveTimetable(active, contexts) {
+  if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   const latch=latchLiveTimetable(active,contexts);
   const shift=latch.shift, alignment=latch.alignment;
   const live=contexts.map(function(rc){
@@ -8709,6 +8718,7 @@ function shiftedLiveEventPolicies(policies, shift) {
 }
 
 function applyVerifiedParSchedule(level, contexts) {
+  if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   const saved=level&&level._verifiedParSchedule;
   if(!Array.isArray(saved)||saved.length!==contexts.length)return false;
   const used=new Set(),prepared=[];
@@ -8784,6 +8794,7 @@ function provisionalTimetableContext(route,buses) {
 // left out instead of failing the whole network: it runs unscheduled (see
 // routeTimetableIsCurrent) while every other route keeps its schedule.
 function installProvisionalTimetable(active, contexts, networkSig, token) {
+  if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   const provisional=[], scheduled=[];
   for(let i=0;i<active.length;i++){
     const rc=provisionalTimetableContext(active[i].route,active[i].buses);
@@ -8830,6 +8841,7 @@ function installUnscoredLiveTimetable(active, networkSig, token, networkChanged)
 // it is still provisional (networkScoringIsCurrent stays false) and the search
 // goes on from its own state. `contexts` are the search's, mid-search: copied.
 async function installPreviewTimetable(active, contexts, evaluation, networkSig, token) {
+  if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   if (token !== computeScoreToken) return;
   if (!PROVISIONAL_TIMETABLE || PROVISIONAL_TIMETABLE.token !== token || PROVISIONAL_TIMETABLE.preview) return;
   const copy = contexts.map(function(rc){
@@ -8849,6 +8861,7 @@ function endTimetableEntryWait(token) {
   if (TIMETABLE_ENTRY_PENDING && TIMETABLE_ENTRY_PENDING.token === token) TIMETABLE_ENTRY_PENDING = null;
 }
 function clearProvisionalTimetable(token) {
+  if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   if(PROVISIONAL_TIMETABLE && (token===undefined || PROVISIONAL_TIMETABLE.token===token))
     PROVISIONAL_TIMETABLE=null;
 }
@@ -8962,6 +8975,7 @@ async function runTimetableSearchLadder(active, contexts, starts, progress, scor
 }
 
 async function computeScore() {
+  if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   // The timetable search this calls into (optimizeOffsets) now runs in
   // chunks and yields to the browser between them (see maybeYield), so more
   // than one computeScore() call can be in flight at once if the player
@@ -10153,6 +10167,12 @@ function drawTrafficLightCrosswalks(svg) {
 const ROUTE_LANE_OFFSET_PX = 4.5;
 const SCHEMATIC_ROUTE_LANE_OFFSET_PX = 9;
 function routeLaneOffsetPx() {
+  // Zoom-blend prototype (?zoomblend=1): part way to schematic, part way apart.
+  const blend = typeof window.zoomBlendT === "function" ? Number(window.zoomBlendT()) : 0;
+  if (blend > 0 && typeof window.schematicRouteLaneOffset === "function") {
+    const sized = Number(window.schematicRouteLaneOffset());
+    if (sized > 0 && Number.isFinite(sized)) return ROUTE_LANE_OFFSET_PX + (sized - ROUTE_LANE_OFFSET_PX) * blend;
+  }
   if (!(typeof window.schematicModeEnabled === "function" && window.schematicModeEnabled())) return ROUTE_LANE_OFFSET_PX;
   // Schematic lines follow the map's size factor (maps/schematic-mode.js).
   const sized = typeof window.schematicRouteLaneOffset === "function" ? Number(window.schematicRouteLaneOffset()) : NaN;
@@ -10171,6 +10191,11 @@ function routeArrowSpacing() {
   const schematicLine = typeof window !== "undefined" &&
     typeof window.schematicModeEnabled === "function" && window.schematicModeEnabled() &&
     typeof window.schematicRouteLineWidth === "function" ? Number(window.schematicRouteLineWidth()) : NaN;
+  const blend = typeof window !== "undefined" && typeof window.zoomBlendT === "function" ? Number(window.zoomBlendT()) : 0;
+  if (blend > 0 && typeof window.schematicRouteLineWidth === "function") {
+    const w = Number(window.schematicRouteLineWidth());
+    if (w > 0 && Number.isFinite(w)) return realistic * (1 + (w / 2.5 - 1) * blend);
+  }
   return schematicLine > 0 && Number.isFinite(schematicLine) ? realistic * schematicLine / 2.5 : realistic;
 }
 
@@ -13416,6 +13441,17 @@ function busStandstillObstacles(bs, gp, key, routeId, obstacles) {
 }
 
 function updateBusPhysics(dt) {
+  // The frame driver's sliced step ends its buses here, so anything wrapping
+  // updateBusPhysics (tests, tools/measure-minspec.cjs) still sees each
+  // step's bus movement whole (simulationStepFinish).
+  if (simBusFinishJob) { const ending = simBusFinishJob; simBusFinishJob = null; updateBusPhysicsFinish(ending); return; }
+  const job = updateBusPhysicsBegin(dt);
+  if (window.privateCarTraffic) window.privateCarTraffic.update(dt,job.obstacles);
+  updateBusPhysicsFinish(job);
+}
+// updateBusPhysics in two halves around the cars' update, so the frame
+// driver can spread the cars over display frames (simulationStepBegin).
+function updateBusPhysicsBegin(dt) {
   // Pass 1: record every bus's current body (as real points, see
   // busBodyPoints) from where it ended up last frame, before anyone moves
   // this frame -- otherwise two buses updated in sequence could
@@ -13442,7 +13478,10 @@ function updateBusPhysics(dt) {
     });
   }
   if (window.privateCarTraffic) window.privateCarTraffic.appendObstacles(obstacles);
-  if (window.privateCarTraffic) window.privateCarTraffic.update(dt,obstacles);
+  return { dt: dt, obstacles: obstacles, simRoutes: simRoutes };
+}
+function updateBusPhysicsFinish(job) {
+  const dt = job.dt, obstacles = job.obstacles, simRoutes = job.simRoutes;
   // Pass 2: advance each bus's physics using that shared snapshot.
   for (const r of simRoutes) {
     if (r.buses <= 0) continue;
@@ -14184,6 +14223,12 @@ function animate() {
   }
   lastFrameTime = now;
   let gameNow = gameClockMs();
+  if (simSlicedFrame) {
+    // The browser's frame driver (nextAnimationFrame): fixed 0.05 s steps,
+    // each spread over the display frames it spans; vehicles are drawn
+    // between the last two finished steps at visual time gameNow.
+    gameNow = slicedSimulationFrame(rawElapsed);
+  } else {
   for (let step = 0; step < steps; step++) {
     advanceSimulationClock(dt);
     gameNow = gameClockMs();
@@ -14195,6 +14240,10 @@ function animate() {
     updateWalkingDots(gameNow);
     updateBusPhysics(dt);
     spawnTravelers(dt);
+  }
+  // Called directly (the harnesses): draw exactly the state just reached.
+  recordSimulationViews();
+  simViewAlpha = 1;
   }
   drawTrafficLightPhases();
 
@@ -14221,7 +14270,9 @@ function animate() {
     // their cached groups from scratch.
     const busLayerChildren = [];
     simulatedRoutes().forEach(function(r, routeIdx){  // retiring buses drawn in grey
-      if (r.buses <= 0) return;
+      // A route added since the step in flight began has no buses yet
+      // (ensureBusStates runs as the next step begins).
+      if (r.buses <= 0 || !r.busStates) return;
       const gp = r.route.gridPath;
       r.busStates.forEach(function(bs){
         // bs.dist tracks the FRONT bumper (needed for stop/collision
@@ -14238,8 +14289,12 @@ function animate() {
         // different points and is what made a turn look wrong (the
         // body's rotation didn't match the curve its own drawn position
         // was on).
-        const refPos = pointAtDistance(gp, bs.dist - ROTATION_OFFSET);
-        const angleRad = bs.angle * Math.PI/180;
+        // Drawn between the last two finished steps (visual only, never read
+        // back: simulationViewDist); at the latest step, exactly as stepped.
+        const viewDist = simulationViewDist(bs.viewTrack, gp, bs.dist);
+        const viewAngle = viewDist === bs.dist ? bs.angle : headingAngleDeg(headingVectorAtDistance(gp, viewDist - ROTATION_OFFSET));
+        const refPos = pointAtDistance(gp, viewDist - ROTATION_OFFSET);
+        const angleRad = viewAngle * Math.PI/180;
         const centerOffset = ROTATION_OFFSET - VEHICLE_LENGTH/2;
         const pos = { x: refPos.x + Math.cos(angleRad)*centerOffset, y: refPos.y + Math.sin(angleRad)*centerOffset };
 
@@ -14288,7 +14343,7 @@ function animate() {
         const seatStateForSig = bs.seatShown;
         const seatTravelerForSig = bs.seatDisplayTraveler || bs.seatTraveler || [];
         const nativeBus = window.cityBusSprites && window.cityBusSprites.active();
-        const nativeFrame = nativeBus ? window.cityBusSprites.frameIndex(vehicleLeanViewAngle(bs, bs.angle, bs.speed, gameNow)) : -1;
+        const nativeFrame = nativeBus ? window.cityBusSprites.frameIndex(vehicleLeanViewAngle(bs, viewAngle, bs.speed, gameNow)) : -1;
         let contentSig = r.color + "|art=" + nativeFrame + "|dots=" + Number(PERF.passengerDots) + "|roof=" + Number(PERF.openBusRoof);
         for (let i = 0; i < NUM_DOTS; i++) {
           if (!seatStateForSig[i]) continue;
@@ -14324,7 +14379,7 @@ function animate() {
         bus.toggleAttribute("data-city-citaro", !!nativeBus);
         // Each native view carries its own projected rear-axle offset.
         const artAnchor = nativeBus ? refPos : pos;
-        const artAngle = nativeBus ? window.cityBusSprites.residualAngle(bs.angle, nativeFrame) : bs.angle;
+        const artAngle = nativeBus ? window.cityBusSprites.residualAngle(viewAngle, nativeFrame) : viewAngle;
         bus.setAttribute("transform", "translate("+artAnchor.x.toFixed(1)+","+artAnchor.y.toFixed(1)+") rotate("+artAngle.toFixed(nativeBus ? 3 : 1)+")");
 
         // Computed unconditionally (not inside the needsRebuild branch
@@ -14518,7 +14573,7 @@ function animate() {
             // everything in between for a diagonal heading), so the clock
             // clears the actual sprite instead of sitting over its roof
             // whenever the bus is heading north/south.
-            const busAngleRad = bs.angle * Math.PI / 180;
+            const busAngleRad = viewAngle * Math.PI / 180;
             const busScreenHalfHeight = Math.abs(halfL * Math.sin(busAngleRad)) + Math.abs(halfW * Math.cos(busAngleRad));
             const ccx = pos.x, ccy = pos.y - busScreenHalfHeight - clockGap - clockR;
 
@@ -14664,26 +14719,201 @@ function animate() {
     }
   }
   if (window.privateCarTraffic) window.privateCarTraffic.draw();
-  drawWaitingTravelers(gameNow);
+  // Queues redraw only when the simulation marks them dirty, at its own
+  // time, so they are drawn at that time; walking dots move smoothly at the
+  // visual time between steps.
+  drawWaitingTravelers(simSlicedFrame ? gameClockMs() : gameNow);
   drawWalkingTravelers(gameNow);
   requestAnimationFrame(nextAnimationFrame);
 }
-// Budget devices (maps/graphics-quality.js) simulate and draw at a fixed
-// 20 Hz: one 0.05 s step per drawn frame -- the largest step the game already
-// allowed and the one the traffic regressions use -- and display frames in
-// between are skipped before any per-frame work (animate's wrappers too).
-// Other devices step once per display frame (several when a frame is late).
-const FIXED_STEP_MS = window.lineDispatchGraphics && window.lineDispatchGraphics.budgetDevice ? 50 : 0;
+// Every device simulates in fixed 0.05 s steps (20 Hz), the step the soak
+// sweep, tools/bench-simulation.cjs and the traffic regressions run, and
+// draws at the display's rate (DECISIONS.md 2026-12-13 "Fixed 20 Hz step").
+// The browser's frame driver spreads each step over the frames it spans:
+// the step begins in one frame (clock, walks, the obstacle snapshot), its
+// cars run in slices sized to finish when the step is due, and it ends in
+// the frame it is due (buses, spawning). The slices run the same statements
+// in the same order as one call, so the finished step is the same
+// (simulation hashes, DECISIONS). Between slices the page may run other
+// code: anything that changes the network, timetable, passengers or level
+// first finishes the step in flight (flushSimulationStep), and nothing
+// draws from a half-finished step: vehicles are drawn between the last two
+// finished steps (recordSimulationViews), at a visual time one step behind.
+// The city keeps real time with a bounded lag where the device can: a frame
+// does a budgeted share of simulation, the city may trail real time by up to
+// SIM_LAG_WINDOW_MS and catches up in frames with time to spare; time owed
+// beyond that window is let go, so a device that cannot keep up runs the city
+// slower with bounded frames (slicedSimulationFrame).
+// Called directly (the harnesses), animate() still runs whole steps.
+const FIXED_STEP_MS = window.lineDispatchGraphics && window.lineDispatchGraphics.budgetDevice ? 50 : 0;  // animate() called directly
 const FIXED_STEP_SLACK_MS = 4;  // rAF timestamps jitter around the 50 ms mark
-const PAUSE_GAP_MS = 1000;      // a longer gap is a paused tab (animate)
-let fixedStepCarry = 0;
-function nextAnimationFrame(t) {
-  if (FIXED_STEP_MS && fixedStepCarry + (t - lastFrameTime) < FIXED_STEP_MS - FIXED_STEP_SLACK_MS) {
-    requestAnimationFrame(nextAnimationFrame);
-    return;
-  }
-  animate();
+const PAUSE_GAP_MS = 1000;      // a longer gap is a paused tab (animate() called directly)
+// Set while the page is hidden, frozen or left (the frame driver then skips
+// the gap instead of catching it up); cleared by the first frame after.
+var simPageSuspended = false;
+if (typeof document !== "undefined" && document && typeof document.addEventListener === "function") {
+  document.addEventListener("visibilitychange", function(){ if (document.hidden) simPageSuspended = true; });
+  document.addEventListener("freeze", function(){ simPageSuspended = true; });
 }
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("pagehide", function(){ simPageSuspended = true; });
+}
+const SIM_STEP_MS = 50;         // the frame driver's fixed step
+const SIM_LAG_WINDOW_MS = 1000;  // the city may trail real time by this much (20 steps); beyond it, it runs slower
+const SIM_SLICE_BUDGET_MS = 8;   // simulation work in one frame on time,
+const SIM_SLICE_BUDGET_MAX_MS = 16;  // growing with the lag to this at the window (24 measured worse: DECISIONS 2026-12-13)
+const SIM_SLICE_CHUNK = 4;      // cars between clock checks
+let fixedStepCarry = 0;
+var simBusFinishJob = null, simSlicedFrame = false, simJob = null, simDueMs = 0, simViewAlpha = 1, simShownClockMs = 0, simJobRunning = false;
+// Counters for checks (tools, browser tests): steps finished by frames and
+// by flushes, slices run, time skipped by a hidden or frozen tab, slices that found the
+// network changed under a step in flight without a flush (should stay 0),
+// how far the city trails real time (after this frame's work; at most, as a
+// frame began), the wall time of frames that reached the window and the
+// simulation time let go there (slowedMs), and the most simulation one frame did.
+const SIM_SLICE_STATS = { steps: 0, flushes: 0, slices: 0, droppedMs: 0, unflushedChanges: 0, lagMs: 0, maxLagMs: 0, beyondWindowMs: 0, slowedMs: 0, maxFrameSimMs: 0 };
+window.simSliceStats = SIM_SLICE_STATS;
+function nextAnimationFrame(t) {
+  simSlicedFrame = true;
+  try { animate(); } finally { simSlicedFrame = false; }
+}
+// What a step in flight must not see change underneath it.
+function simulationEpoch() {
+  return [routes, routes.length, routes.map(function(r){ return r.buses + ":" + (r.route && r.route.gridPath ? 1 : 0); }).join(","),
+    PROVISIONAL_TIMETABLE, LIVE_TIMETABLE_ACTIVATION, WAITING_TRAVELERS, currentLevelIndex];
+}
+function sameEpoch(a, b) { return a.length === b.length && a.every(function(x, i){ return x === b[i]; }); }
+function simulationStepBegin(dt) {
+  simJobRunning = true;
+  try {
+    advanceSimulationClock(dt);
+    const now = gameClockMs();
+    // The same order as animate()'s whole step.
+    updateWalkingTravelers(now);
+    updateWalkingDots(now);
+    const bus = updateBusPhysicsBegin(dt);
+    const cars = window.privateCarTraffic ? window.privateCarTraffic.updateBegin(dt, bus.obstacles) : null;
+    return { dt: dt, bus: bus, cars: cars, carsDone: !cars, epoch: simulationEpoch() };
+  } finally { simJobRunning = false; }
+}
+function simulationStepSome(job, n) {
+  if (job.carsDone) return true;
+  simJobRunning = true;
+  try {
+    if (!sameEpoch(job.epoch, simulationEpoch())) { SIM_SLICE_STATS.unflushedChanges++; job.epoch = simulationEpoch(); }
+    SIM_SLICE_STATS.slices++;
+    job.carsDone = window.privateCarTraffic.updateSome(job.cars, n);
+    return job.carsDone;
+  } finally { simJobRunning = false; }
+}
+function simulationStepFinish(job) {
+  simJobRunning = true;
+  try {
+    if (!sameEpoch(job.epoch, simulationEpoch())) { SIM_SLICE_STATS.unflushedChanges++; job.epoch = simulationEpoch(); }
+    simulationStepSome(job, Infinity);
+    if (job.cars) window.privateCarTraffic.updateFinish(job.cars);
+    simBusFinishJob = job.bus;
+    try { updateBusPhysics(job.dt); }
+    finally { if (simBusFinishJob) { const missed = simBusFinishJob; simBusFinishJob = null; updateBusPhysicsFinish(missed); } }
+    spawnTravelers(job.dt);
+    recordSimulationViews();
+  } finally { simJobRunning = false; }
+}
+// Finishes the step in flight at once (before an edit, a timetable change,
+// a level load or any discrete input), so what follows sees whole steps only.
+function flushSimulationStep() {
+  if (!simJob || simJobRunning) return;
+  const job = simJob;
+  simJob = null;
+  simulationStepFinish(job);
+  simDueMs -= SIM_STEP_MS;
+  SIM_SLICE_STATS.flushes++;
+}
+window.flushSimulationStep = flushSimulationStep;
+// One display frame's share of the simulation; returns the visual time.
+function slicedSimulationFrame(elapsed) {
+  // Real time where the device keeps up, bounded frames where it cannot
+  // (owner, DECISIONS.md 2026-12-13). A frame does at most a budget of
+  // simulation: SIM_SLICE_BUDGET_MS on time, growing with the lag to
+  // SIM_SLICE_BUDGET_MAX_MS at SIM_LAG_WINDOW_MS, so the city catches up
+  // gradually rather than in a burst. It may trail real time by up to the
+  // window; simulation time owed beyond it is not caught up but let go
+  // (simSliceStats.slowedMs): a device that cannot keep up runs the city
+  // slower, with bounded frames. A hidden or frozen tab skips its gap.
+  // A tab that was hidden, frozen or left resumes with one step: its gap is
+  // not play. A long gap while the page stayed visible (a stalled frame) is
+  // play, and goes through the lag window like any other frame (review of
+  // #446: a 1.2 s visible stall used to count as a pause).
+  if (simPageSuspended) {
+    simPageSuspended = false;
+    if (elapsed > SIM_STEP_MS) { SIM_SLICE_STATS.droppedMs += elapsed - SIM_STEP_MS; elapsed = SIM_STEP_MS; }
+  }
+  simDueMs += elapsed;
+  const cap = SIM_LAG_WINDOW_MS + SIM_STEP_MS;
+  if (simDueMs > cap) { SIM_SLICE_STATS.slowedMs += simDueMs - cap; SIM_SLICE_STATS.beyondWindowMs += elapsed; simDueMs = cap; }
+  SIM_SLICE_STATS.maxLagMs = Math.max(SIM_SLICE_STATS.maxLagMs, simDueMs - SIM_STEP_MS);
+  const lag = Math.max(0, simDueMs - SIM_STEP_MS);
+  const started = performance.now();
+  const deadline = started + SIM_SLICE_BUDGET_MS + (SIM_SLICE_BUDGET_MAX_MS - SIM_SLICE_BUDGET_MS) * Math.min(1, lag / SIM_LAG_WINDOW_MS);
+  for (;;) {
+    if (!simJob) { if (simDueMs <= 0) break; simJob = simulationStepBegin(SIM_STEP_MS / 1000); }
+    if (!simJob.carsDone) {
+      // On time: the share of the cars that ends the step when it is due.
+      // Behind: as many as the budget allows.
+      const left = simJob.cars ? simJob.cars.list.length - simJob.cars.index : 0;
+      const remainingMs = SIM_STEP_MS - simDueMs;
+      const share = remainingMs > 0 && elapsed > 0 ? elapsed / (elapsed + remainingMs) : 1;
+      let n = Math.max(1, Math.ceil(left * share));
+      while (n > 0 && !simJob.carsDone) {
+        simulationStepSome(simJob, Math.min(n, SIM_SLICE_CHUNK));
+        n -= SIM_SLICE_CHUNK;
+        if (performance.now() >= deadline) break;
+      }
+    }
+    if (!simJob.carsDone || simDueMs < SIM_STEP_MS) break;
+    const job = simJob;
+    simJob = null;
+    simulationStepFinish(job);
+    simDueMs -= SIM_STEP_MS;
+    SIM_SLICE_STATS.steps++;
+    // Another step owed: while the budget lasts.
+    if (simDueMs < SIM_STEP_MS || performance.now() >= deadline) break;
+  }
+  SIM_SLICE_STATS.lagMs = Math.max(0, simDueMs - SIM_STEP_MS);
+  SIM_SLICE_STATS.maxFrameSimMs = Math.max(SIM_SLICE_STATS.maxFrameSimMs, performance.now() - started);
+  simViewAlpha = Math.max(0, Math.min(1, simDueMs / SIM_STEP_MS));
+  return simShownClockMs - (1 - simViewAlpha) * SIM_STEP_MS;
+}
+// Each finished step's vehicle positions, for drawing between steps. Visual
+// state only: the simulation, boarding and scoring never read viewTrack.
+function recordSimulationViews() {
+  for (const r of simulatedRoutes()) {
+    if (!r.busStates || !r.route) continue;
+    const gp = r.route.gridPath;
+    for (const bs of r.busStates) {
+      const v = bs.viewTrack;
+      if (!v || v.path !== gp) bs.viewTrack = { path: gp, d0: bs.dist, d1: bs.dist };
+      else { v.d0 = v.d1; v.d1 = bs.dist; }
+    }
+  }
+  if (window.privateCarTraffic && window.privateCarTraffic.recordView) window.privateCarTraffic.recordView();
+  simShownClockMs = gameClockMs();
+}
+// Where to draw a vehicle: between its last two finished steps, by the
+// frame driver's alpha; at the latest one when alpha is 1. A jump (a
+// respawn, a new path) is drawn where it landed.
+function simulationViewDist(v, path, dist) {
+  if (!v || v.path !== path) return dist;
+  if (simViewAlpha >= 1) return v.d1;
+  let delta = v.d1 - v.d0;
+  if (!path.open && path.totalLength > 0) {
+    const L = path.totalLength;
+    if (delta < -L / 2) delta += L; else if (delta > L / 2) delta -= L;
+  }
+  if (!(Math.abs(delta) <= TILE)) return v.d1;
+  return v.d0 + delta * simViewAlpha;
+}
+window.simulationViewDist = simulationViewDist;
 function drawWaitingTravelers(now) {
   if (!travelersDirty) return;  // nothing changed since the last draw -- skip the full clear-and-rebuild rather than redoing it every single animation frame regardless
   travelersDirty = false;
@@ -14761,7 +14991,7 @@ requestAnimationFrame(nextAnimationFrame);
 </script>
 <script src="maps/playtest-log.js?v=lessons-20261208a"></script>
 <script src="maps/developer-mode.js?v=playtest-20261206a"></script>
-<script src="maps/network-replace.js?v=restore-20261130b"></script>
+<script src="maps/network-replace.js?v=fixedstep-20261213a"></script>
 <script src="maps/search-worker.js?v=worker-20261213a"></script>
 <script src="maps/network-search.js?v=restore-20261130a"></script>
 <script src="maps/timetable-overlay.js?v=rows-20261130a"></script>

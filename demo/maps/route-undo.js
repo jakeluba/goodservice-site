@@ -67,6 +67,7 @@
   function undo() {
     if (!available()) return false;
     const s = snap;
+    if (typeof window.flushSimulationStep === "function") window.flushSimulationStep();  // a whole step first (game: nextAnimationFrame)
     snap = null;
     replaying = true;
     let short = 0;

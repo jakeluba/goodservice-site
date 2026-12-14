@@ -65,6 +65,28 @@
   function busFactor(scale) { return Math.max(SIZE_MIN_BUS, sizeFactor(scale)); }
   function busUnit(scale) { return busFactor(scale) / Math.max(.01, scale); }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  // The scenery picture's opacity: ease-out, because the dark schematic
+  // picture reads as little more than a darker realistic map until well past
+  // half opacity (measured: linear in pixel value).
+  function sceneryFade(t) { const u = 1 - clamp(t, 0, 1); return 1 - u * u; }
+  function smooth(e0, e1, x) { const u = clamp((x - e0) / (e1 - e0), 0, 1); return u * u * (3 - 2 * u); }
+
+  // Zoom-blend prototype (?zoomblend=1, off by default; docs/measurements/
+  // zoom-blend/NOTES.md). maps/map-view-controls.js turns zooming out past
+  // the whole-map fit into t, 0 (realistic) to 1 (schematic), and calls
+  // window.schematicBlend.set(t). At t = 1 this is the schematic view itself;
+  // in between, the realistic map stays drawn underneath and:
+  //  - a picture of the schematic scenery (drawn once per level) fades in
+  //    over it (#mapZoomBlendBase): the textures, cars and traffic lights
+  //    cannot be interpolated, so they are crossfaded;
+  //  - the route lines, arrows, stops, buses, passengers and labels are
+  //    drawn once, with their widths, colours, sizes and positions part way.
+  // The flag is resolved (and remembered) by maps/map-view-controls.js, which runs first.
+  const ZOOM_BLEND = typeof window !== "undefined" && window.zoomBlendEnabled === true;
+  // One switch for what cannot blend in-between: the bus art, the label
+  // typeface and the waiting-passenger queues change together here.
+  const BLEND_SWITCH_T = 0.5;
 
   window.addEventListener("load", function() { setTimeout(initSchematicMode, 0); });
 
@@ -76,6 +98,20 @@
 
     let enabled = false;
     const NS = "http://www.w3.org/2000/svg";
+    let blendT = 0, blendLaneT = null, forceSchematic = false, inBlendSet = false;
+    // A gesture is moving the blend: work that only needs doing once it
+    // rests (the label layout) is deferred.
+    let blendMoving = false, labelLayoutPending = false;
+    // In the blend prototype t = 1 stays on the blend path (the realistic map
+    // underneath, fully covered), so zooming in again needs no redraw.
+    function blending() { return ZOOM_BLEND && blendT > 0; }
+    // The overlay and the restyled vehicles/passengers are drawn.
+    function shown() { return enabled || blending(); }
+    // drawOverride: the t a layer is being drawn for (the gesture layer).
+    let drawOverride = null;
+    function viewT() { return drawOverride !== null ? drawOverride : enabled ? 1 : blending() ? blendT : 0; }
+    // A blend gesture under way: {t0}, the t drawn at rest when it began.
+    let gesture = null;
 
     const style = document.createElement("style");
     style.textContent = `
@@ -118,6 +154,24 @@
       /* No private cars in schematic view (owner, 2026-11-24): the view is a
          diagram of the network, and traffic shows in how the buses move. */
       #mapWrap.schematic-mode #mapDynamic .private-cars{display:none!important}
+      /* Zoom-blend prototype: the in-between state. */
+      #mapZoomBlendBase{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;z-index:1}
+      #mapWrap.zoom-blend #mapZoomBlendBase{display:block;will-change:opacity}
+      #mapZoomBlendBase .zb-ground{filter:grayscale(.78) saturate(.16) brightness(.60) contrast(.90);opacity:.76}
+      #mapWrap.zoom-blend #mapSchematicTransit{display:block}
+      #mapZoomBlendGesture{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;z-index:1;shape-rendering:geometricPrecision}
+      #mapSchematicTransit.zb-scale *,#mapZoomBlendGesture.zb-scale *{vector-effect:none!important}
+      #mapSchematicTransit.zb-bitmap-on > :not(.zb-bitmap){display:none!important}
+      #mapZoomBlendVeil{position:absolute;inset:0;background:var(--bg,#111310);opacity:0;pointer-events:none;will-change:opacity}
+      #mapWrap.zoom-blend #mapDynamic{z-index:2}
+      #mapWrap.zoom-blend .schematic-bus-body,#mapWrap.zoom-blend .schematic-bus-frame{stroke:none!important;shape-rendering:geometricPrecision}
+      #mapWrap.zoom-blend #mapDynamic .schematic-bus-passenger-dot{stroke:var(--bg,#111310)!important;stroke-width:var(--schematic-bus-dot-outline-w,${BUS_DOT_OUTLINE_PX}px)!important;vector-effect:non-scaling-stroke}
+      .zb-real-stop{pointer-events:none}
+      /* Past half way the labels take the schematic type (map-labels.js). */
+      #mapWrap.zb-late svg#mapLabels :is(.node-label,.node-sublabel){font-family:var(--sans)!important;paint-order:stroke;stroke:var(--bg,#111310)!important;stroke-width:2.2px!important;stroke-linejoin:miter;opacity:1!important}
+      #mapWrap.zb-late svg#mapLabels .node-label{fill:var(--muted,#a1a69c)!important;font-weight:600!important}
+      #mapWrap.zb-late svg#mapLabels .node-sublabel{font-weight:520!important}
+      #mapWrap.zb-late svg#mapLabels .node-sublabel:not(.place-centre-label){fill:var(--muted,#a1a69c)!important}
     `;
     document.head.appendChild(style);
 
@@ -125,6 +179,29 @@
     overlay.id = "mapSchematicTransit";
     overlay.setAttribute("aria-hidden", "true");
     wrap.insertBefore(overlay, dyn);
+    // The blend's schematic scenery, between the realistic map and the overlay.
+    const baseLayer = ZOOM_BLEND ? document.createElementNS(NS, "svg") : null;
+    if (baseLayer) {
+      baseLayer.id = "mapZoomBlendBase";
+      baseLayer.setAttribute("aria-hidden", "true");
+      wrap.insertBefore(baseLayer, overlay);
+    }
+    // During a blend gesture: the transit drawn as at t = 1, faded in over
+    // the overlay as drawn at rest (only opacities change per frame).
+    const gestureLayer = ZOOM_BLEND ? document.createElementNS(NS, "svg") : null;
+    if (gestureLayer) {
+      gestureLayer.id = "mapZoomBlendGesture";
+      gestureLayer.setAttribute("aria-hidden", "true");
+      wrap.insertBefore(gestureLayer, dyn);
+    }
+    // The doodle backdrop around the map fades under a veil of the
+    // background colour (the schematic view has none): opacity only.
+    const veil = ZOOM_BLEND ? document.createElement("div") : null;
+    if (veil) {
+      veil.id = "mapZoomBlendVeil";
+      veil.setAttribute("aria-hidden", "true");
+      wrap.insertBefore(veil, wrap.firstChild);
+    }
 
     const button = document.createElement("button");
     button.id = "schematicModeBtn";
@@ -134,18 +211,27 @@
     wrap.appendChild(button);
 
     function updateButton() {
-      button.classList.toggle("active", enabled);
-      button.setAttribute("aria-pressed", enabled ? "true" : "false");
+      const on = enabled || (ZOOM_BLEND && blendT >= 1);
+      // Blend prototype: zooming out always reaches the schematic, so the
+      // button is not needed (owner, 2026-12-14).
+      // (important: the rail's layout-shell.css shows its buttons with !important)
+      if (ZOOM_BLEND && button.style.getPropertyPriority("display") !== "important") button.style.setProperty("display", "none", "important");
+      const none = false;
+      button.classList.toggle("active", on);
+      button.setAttribute("aria-pressed", on ? "true" : "false");
       button.setAttribute("aria-label", enabled ? "Use physical map view" : "Use schematic map view");
-      button.title = enabled ? "Physical view" : "Schematic view";
+      button.title = none ? "The whole map already fits: no schematic view" : enabled ? "Physical view" : "Schematic view";
       wrap.classList.toggle("schematic-mode", enabled);
     }
 
     function syncOverlayViewBox() {
       const vb = map.getAttribute("viewBox");
-      if (vb) overlay.setAttribute("viewBox", vb);
       const pa = map.getAttribute("preserveAspectRatio");
-      if (pa) overlay.setAttribute("preserveAspectRatio", pa);
+      [overlay, baseLayer, gestureLayer].forEach(function(layer) {
+        if (!layer) return;
+        if (vb && layer.getAttribute("viewBox") !== vb) layer.setAttribute("viewBox", vb);
+        if (pa) layer.setAttribute("preserveAspectRatio", pa);
+      });
     }
 
     function stripIds(root) {
@@ -163,6 +249,7 @@
       return active;
     }
 
+    let stopGeometry = { key: null, map: new Map() };
     function appendSchematicStops(fragment) {
       let stopIds;
       try { stopIds = Object.keys(GRID_NODES || {}).filter(function(id) { return isStop(id); }); }
@@ -174,15 +261,38 @@
       const drawnShort = VEHICLE_WIDTH + markerMargin;
       // The width is bounded first; the length follows it at the design ratio,
       // so a stop keeps one shape on every map (owner, 2026-12-07).
-      const markShort = clamp(SCHEMATIC_STOP_SHORT_PX * u, drawnShort, Math.max(drawnShort, SCHEMATIC_STOP_MAX_SHORT));
-      const markLong = Math.max(drawnLong * markShort / drawnShort, markShort * SCHEMATIC_STOP_LONG_PX / SCHEMATIC_STOP_SHORT_PX);
-      const corner = Math.min(SCHEMATIC_STOP_CORNER_PX * u, markShort / 2);
+      const t = viewT();
+      // Blend: from the realistic marker's size (drawStopNode) to the schematic one.
+      const markShort = lerp(drawnShort, clamp(SCHEMATIC_STOP_SHORT_PX * u, drawnShort, Math.max(drawnShort, SCHEMATIC_STOP_MAX_SHORT)), t);
+      const markLong = lerp(drawnLong, Math.max(drawnLong * markShort / drawnShort, markShort * SCHEMATIC_STOP_LONG_PX / SCHEMATIC_STOP_SHORT_PX), t);
+      const corner = lerp(4, Math.min(SCHEMATIC_STOP_CORNER_PX * u, markShort / 2), t);
+      if (t < 1) {
+        // The realistic markers stay on top of the lines while they fade.
+        const real = document.createElementNS(NS, "g");
+        real.setAttribute("opacity", (1 - smooth(0, .7, t)).toFixed(3));
+        map.querySelectorAll(".stop-marker").forEach(function(g) {
+          const copy = g.cloneNode(true);
+          stripIds(copy);
+          copy.querySelectorAll("text,.node-hit").forEach(function(el) { el.remove(); });
+          copy.setAttribute("class", "zb-real-stop");
+          real.appendChild(copy);
+        });
+        fragment.appendChild(real);
+        const g = document.createElementNS(NS, "g");
+        g.setAttribute("opacity", smooth(.15, 1, t).toFixed(3));
+        fragment.appendChild(g);
+        fragment = g;
+      }
 
+      const lk = levelKey();
+      if (stopGeometry.key !== lk) stopGeometry = { key: lk, map: new Map() };
       stopIds.forEach(function(nodeId) {
         let fp, orient, place;
         try {
-          fp = stopFootprintRect(nodeId);
-          orient = stopOrientation(nodeId);
+          // Fixed for a level: cached, since the blend redraws every frame.
+          let g = stopGeometry.map.get(nodeId);
+          if (!g) { g = { fp: stopFootprintRect(nodeId), orient: stopOrientation(nodeId) }; stopGeometry.map.set(nodeId, g); }
+          fp = g.fp; orient = g.orient;
           place = STOP_TO_PLACE[nodeId];
         } catch (_) { return; }
         if (!fp) return;
@@ -213,7 +323,12 @@
     // not across the back (owner, 2026-12-08): the fill has no stroke, and an
     // open polyline through the same three points draws the edge.
     function appendArrows(fragment, scale) {
-      const f = Math.max(sizeFactor(scale), SIZE_MIN_LINE) / Math.max(.01, scale);
+      // Blend: the arrows' spacing is laid out with the route geometry, which
+      // is redrawn only once a zoom rests (schematicBlend.set): until then
+      // they grow no further than that spacing allows, or they bunch up.
+      const ta = ZOOM_BLEND ? Math.min(viewT(), blending() && blendLaneT !== null ? blendLaneT : 0) : viewT();
+      const f = lerp(1, Math.max(sizeFactor(scale), SIZE_MIN_LINE) / Math.max(.01, scale), ta);
+      const realEdge = viewT() < .5;
       map.querySelectorAll(".route-arrow").forEach(function(arrow) {
         const transform = (arrow.getAttribute("transform") || "") + " scale(" + f.toFixed(4) + ")";
         const copy = arrow.cloneNode(true);
@@ -233,24 +348,45 @@
         });
         // The realistic edge is the asphalt's colour (2026-12-10); here it
         // stays dark against the darker schematic road.
-        edge.setAttribute("stroke", SCHEMATIC_ARROW_EDGE);
+        if (!realEdge) edge.setAttribute("stroke", SCHEMATIC_ARROW_EDGE);
         edge.setAttribute("stroke-linecap", "butt");
         edge.setAttribute("pointer-events", "none");
         fragment.appendChild(edge);
       });
     }
 
+    // Blend: a route line's colour part way from the realistic muted colour.
+    function blendLineColour(line, t) {
+      try {
+        const id = line.getAttribute("data-route-id");
+        const r = id !== null && routes.find(function(route) { return String(route.id) === id; });
+        if (!r || !/^#[0-9a-f]{6}$/i.test(String(r.color))) return null;
+        if (!ROUTE_DISPLAY.mutedColour || r.id === emphasisedRouteId) return r.color;
+        return mixHexColours(r.color, ROAD_BASE_COLOR, ROUTE_MUTE_MIX * (1 - t));
+      } catch (_) { return null; }
+    }
+
+    let overlayVersion = 0;
     function rebuildOverlay() {
+      overlayVersion++;
       overlay.innerHTML = "";
       syncOverlayViewBox();
-      if (!enabled) return;
+      if (!shown()) return;
       applySizes(screenScale());
+      overlay.appendChild(overlayFragment());
+    }
+    function overlayFragment() {
+      const t = viewT();
       const f = document.createDocumentFragment();
       map.querySelectorAll(".route-line").forEach(function(line) {
         const casing = line.cloneNode(true);
-        stripIds(casing); casing.setAttribute("class", "schematic-route-casing"); casing.removeAttribute("opacity"); casing.setAttribute("pointer-events", "none"); f.appendChild(casing);
+        stripIds(casing); casing.setAttribute("class", "schematic-route-casing"); casing.removeAttribute("opacity"); casing.setAttribute("pointer-events", "none");
+        if (t < 1) casing.setAttribute("stroke-opacity", smooth(0, .6, t).toFixed(3));
+        f.appendChild(casing);
         const copy = line.cloneNode(true);
-        stripIds(copy); copy.setAttribute("class", "schematic-route-line"); copy.removeAttribute("opacity"); copy.setAttribute("pointer-events", "none"); f.appendChild(copy);
+        stripIds(copy); copy.setAttribute("class", "schematic-route-line"); copy.removeAttribute("opacity"); copy.setAttribute("pointer-events", "none");
+        if (ZOOM_BLEND) { const c = blendLineColour(line, t); if (c) copy.setAttribute("stroke", c); }
+        f.appendChild(copy);
       });
       // Stops come AFTER route lines, so their road-coloured fill masks the
       // routes beneath them. Labels live above both, and above the buses, in
@@ -258,10 +394,14 @@
       // between the lines and the stops.
       appendArrows(f, screenScale());
       appendSchematicStops(f);
-      overlay.appendChild(f);
+      return f;
     }
 
     function screenScale() {
+      // The camera's own scale needs no layout read (map-view-controls.js);
+      // reading the CTM after the blend's writes forced a layout per frame.
+      const known = typeof window.mapScreenScale === "function" ? Number(window.mapScreenScale()) : NaN;
+      if (blending() && known > 0 && Number.isFinite(known)) return known;
       try {
         const ctm = (typeof cachedScreenCTM === "function" ? cachedScreenCTM(dyn) : dyn.getScreenCTM());
         if (!ctm) return 1;
@@ -292,7 +432,7 @@
     function dotRadius(dot, scale) {
       rememberDot(dot, false);
       const base = Number(dot.dataset.schematicBaseR || dot.getAttribute("r"));
-      return base > 0 ? Math.max(base * 1.15, MIN_PASSENGER_R_PX * passengerUnit(scale)) : 0;
+      return base > 0 ? lerp(base, Math.max(base * 1.15, MIN_PASSENGER_R_PX * passengerUnit(scale)), viewT()) : 0;
     }
 
     function busDotRadius(scale) {
@@ -338,7 +478,15 @@
     function setBusDot(dot, scale, x, y) {
       rememberDot(dot, true);
       dot.classList.add("schematic-bus-passenger-dot");
-      dot.setAttribute("r", busDotRadius(scale).toFixed(2));
+      const t = ZOOM_BLEND ? 1 : viewT();
+      if (t < 1) {
+        // Blend: from the realistic seat to the schematic one.
+        const bx = Number(dot.dataset.schematicBaseCx), by = Number(dot.dataset.schematicBaseCy), br = Number(dot.dataset.schematicBaseR);
+        if (Number.isFinite(bx) && Number.isFinite(by)) { x = lerp(bx, x, t); y = lerp(by, y, t); }
+        dot.setAttribute("r", (br > 0 ? lerp(br, busDotRadius(scale), t) : busDotRadius(scale)).toFixed(2));
+      } else {
+        dot.setAttribute("r", busDotRadius(scale).toFixed(2));
+      }
       dot.setAttribute("cx", Number(x).toFixed(2));
       dot.setAttribute("cy", Number(y).toFixed(2));
     }
@@ -408,10 +556,11 @@
       return pts;
     }
 
-    function layoutBusDots(bus, bs, gridCx, gridCy, horizontal, scale) {
+    function layoutBusDots(bus, bs, gridCx, gridCy, horizontal, scale, sAl, sAc) {
       const dots = busDots(bus);
       if (!dots.length) return;
       const spacing = busDotPitch(scale);
+      sAl = sAl || 1; sAc = sAc || 1;
       const seatState = (bs && (bs.seatShown || bs.seatDisplay || bs.seatOccupied)) || [];
       const visibleSeats = [];
       for (let seat = 0; seat < BUS_GRID_COLS * BUS_GRID_ROWS; seat++) {
@@ -422,8 +571,8 @@
         const seat = visibleSeats[i];
         if (seat === undefined) return;
         const col = Math.floor(seat / BUS_GRID_ROWS), row = seat % BUS_GRID_ROWS;
-        const along = (col - (BUS_GRID_COLS - 1) / 2) * spacing;
-        const across = (row - (BUS_GRID_ROWS - 1) / 2) * spacing;
+        const along = (col - (BUS_GRID_COLS - 1) / 2) * spacing * sAl;
+        const across = (row - (BUS_GRID_ROWS - 1) / 2) * spacing * sAc;
         setBusDot(dot, scale,
           horizontal ? gridCx + along : gridCx + across,
           horizontal ? gridCy + across : gridCy + along);
@@ -439,34 +588,50 @@
       }
       if (!base) return;
 
-      if (!enabled) {
+      if (!shown() || (ZOOM_BLEND && viewT() < BLEND_SWITCH_T)) {
         busDots(bus).forEach(function(dot) { restoreDot(dot, true); });
         if (base.__schematicOldDisplay !== undefined) { base.style.display = base.__schematicOldDisplay; delete base.__schematicOldDisplay; }
+        if (base.__zbOpacity !== undefined) { base.removeAttribute("opacity"); delete base.__zbOpacity; }
         clearBusParts(bus); return;
       }
 
       const x = Number(base.getAttribute("x")), y = Number(base.getAttribute("y")), w = Number(base.getAttribute("width")), h = Number(base.getAttribute("height"));
       if (![x,y,w,h].every(Number.isFinite) || !(w > 0) || !(h > 0)) return;
+      // Past the switch the bus is the schematic one outright.
+      const t = ZOOM_BLEND ? 1 : viewT();
       if (base.__schematicOldDisplay === undefined) base.__schematicOldDisplay = base.style.display || "";
-      base.style.display = "none";
+      // Blend: the realistic body fades out under the schematic one.
+      base.style.display = t >= 1 ? "none" : base.__schematicOldDisplay;
+      const baseOpacity = t >= 1 ? "" : (1 - smooth(.1, .8, t)).toFixed(3);
+      if (base.__zbOpacity !== baseOpacity) {
+        base.__zbOpacity = baseOpacity;
+        if (baseOpacity) base.setAttribute("opacity", baseOpacity); else base.removeAttribute("opacity");
+      }
 
       const dots = busDots(bus), sample = dots[0];
       if (sample) rememberDot(sample, true);
       const horizontal = w >= h;
       const cx = x + w / 2, cy = y + h / 2, color = route.color || "#ddb44f";
-      const sig = [x,y,w,h,scale.toFixed(4),color].join("|");
+      const sig = [x,y,w,h,scale.toFixed(4),color,t.toFixed(3)].join("|");
+      const g0 = busGeometry(scale), half0 = g0.hs + g0.side;
+      // Blend: the schematic body starts at the realistic body's size.
+      const sAl = lerp((horizontal ? w : h) / (2 * g0.hl + g0.rear + g0.front + half0 * BUS_FRONT_BULGE), 1, t);
+      const sAc = lerp((horizontal ? h : w) / (2 * half0), 1, t);
 
       if (bus.__schematicGeometrySig !== sig) {
         bus.__schematicGeometrySig = sig;
-        const p = busParts(bus), g = busGeometry(scale);
+        const p = busParts(bus), g = g0;
         // Local +X is the bus front (+Y for a vertical body), as for the
         // physical bus this replaces.
         const toPath = function(pts) {
           return "M" + pts.map(function(pt) {
-            const px = horizontal ? cx + pt[0] : cx + pt[1], py = horizontal ? cy + pt[1] : cy + pt[0];
+            const al = pt[0] * sAl, ac = pt[1] * sAc;
+            const px = horizontal ? cx + al : cx + ac, py = horizontal ? cy + ac : cy + al;
             return px.toFixed(2) + "," + py.toFixed(2);
           }).join("L") + "Z";
         };
+        const partOpacity = t >= 1 ? null : smooth(0, .6, t).toFixed(3);
+        [p.body, p.frame].forEach(function(el) { if (partOpacity) el.setAttribute("opacity", partOpacity); else el.removeAttribute("opacity"); });
         const half = g.hs + g.side;
         const inner = toPath(busOutline(-g.hl, g.hl, g.hs, g.hs * BUS_FRONT_INNER_BULGE));
         const outer = toPath(busOutline(-g.hl - g.rear, g.hl + g.front, half, half * BUS_FRONT_BULGE));
@@ -476,7 +641,7 @@
         p.frame.setAttribute("fill", color);
       }
 
-      layoutBusDots(bus, bs, cx, cy, horizontal, scale);
+      layoutBusDots(bus, bs, cx, cy, horizontal, scale, sAl, sAc);
       // The frame stays on top of the riders, including ones added since.
       const frame = bus.querySelector(".schematic-bus-frame");
       if (frame && bus.lastElementChild !== frame) bus.appendChild(frame);
@@ -487,7 +652,7 @@
       if (!g) return;
       g.querySelectorAll("circle.waiting-passenger-dot").forEach(function(dot) {
         rememberDot(dot, false);
-        if (enabled) {
+        if (shown()) {
           const r = dotRadius(dot, scale);
           if (r > 0) dot.setAttribute("r", r.toFixed(2));
         } else {
@@ -501,7 +666,7 @@
       if (!g) return;
       g.querySelectorAll("circle").forEach(function(dot) {
         rememberDot(dot,false);
-        if (enabled) { const r = dotRadius(dot,scale); if (r>0) dot.setAttribute("r",r.toFixed(2)); }
+        if (shown()) { const r = dotRadius(dot,scale); if (r>0) dot.setAttribute("r",r.toFixed(2)); }
         else restoreDot(dot,false);
       });
     }
@@ -509,6 +674,12 @@
     function updateTraffic() {
       const g = window.__trafficLightGroup;
       if (g) g.classList.toggle("schematic-traffic-context", enabled);
+      if (!ZOOM_BLEND || gesture) return;
+      // Blend: the traffic lights and the cars fade out early.
+      const o = blending() ? (1 - smooth(0, .55, blendT)).toFixed(3) : "";
+      [g, dyn.querySelector(".private-cars")].forEach(function(el) {
+        if (el && el.style.opacity !== o) el.style.opacity = o;
+      });
     }
 
     // Stroke widths are screen px (non-scaling strokes), so they follow the
@@ -519,19 +690,29 @@
     // even where the size factor is clamped and stays the same.
     let appliedSize = null, laneScale = null, laneRedrawQueued = false;
     function applySizes(scale) {
-      const k = sizeFactor(scale), key = k.toFixed(3);
+      const k = sizeFactor(scale), t = viewT(), key = k.toFixed(3) + "|" + t.toFixed(3) + "|" + (t < 1 ? scale.toFixed(4) : "");
       if (key === appliedSize) return;
       appliedSize = key;
       const style = wrap.style;
       if (!style || typeof style.setProperty !== "function") return;
-      const set = function(name, px) { style.setProperty(name, px.toFixed(2) + "px"); };
+      // Blend: on the two layers that use them, not #mapWrap: an inherited
+      // property changed there each frame restyled every map element.
+      const names = ["--schematic-line-w", "--schematic-casing-w", "--schematic-stop-active-w", "--schematic-stop-inactive-w", "--schematic-bus-dot-outline-w"];
+      if (!blending()) [overlay, dyn].forEach(function(el) { names.forEach(function(n) { el.style.removeProperty(n); }); });
+      const set = function(name, px) {
+        const target = !blending() ? style : name === "--schematic-bus-dot-outline-w" ? dyn.style : overlay.style;
+        target.setProperty(name, px.toFixed(2) + "px");
+      };
       // Route lines keep a little more weight than the rest on the smallest
       // maps: they are the diagram, and thinner ones read as hairlines.
       const kLine = Math.max(k, SIZE_MIN_LINE);
-      set("--schematic-line-w", SCHEMATIC_ROUTE_LINE_PX * kLine);
-      set("--schematic-casing-w", SCHEMATIC_ROUTE_CASING_PX * kLine);
-      set("--schematic-stop-active-w", Math.max(1.2, SCHEMATIC_STOP_ACTIVE_STROKE_PX * k));
-      set("--schematic-stop-inactive-w", Math.max(.8, SCHEMATIC_STOP_INACTIVE_STROKE_PX * k));
+      // Blend: from the realistic line (2.5 map units, .route-line) and the
+      // realistic stop's 2.1-unit border, in screen px.
+      const realLine = 2.5 * scale, realStop = 2.1 * scale;
+      set("--schematic-line-w", lerp(realLine, SCHEMATIC_ROUTE_LINE_PX * kLine, t));
+      set("--schematic-casing-w", lerp(realLine, SCHEMATIC_ROUTE_CASING_PX * kLine, t));
+      set("--schematic-stop-active-w", lerp(realStop, Math.max(1.2, SCHEMATIC_STOP_ACTIVE_STROKE_PX * k), t));
+      set("--schematic-stop-inactive-w", lerp(realStop, Math.max(.8, SCHEMATIC_STOP_INACTIVE_STROKE_PX * k), t));
       const kp = Math.max(k, SIZE_MIN_PASSENGER);
       set("--schematic-bus-dot-outline-w", BUS_DOT_OUTLINE_PX * kp);
     }
@@ -560,25 +741,47 @@
         parseFloat(layer.style.getPropertyValue("--map-text-user-size")) : NaN;
       if (!(base > 0)) return;
       const f = Math.max(LABEL_MIN, Math.sqrt(sizeFactor(scale)));
-      const key = base.toFixed(4) + "|" + f.toFixed(3);
+      const t = viewT();
+      const key = base.toFixed(4) + "|" + f.toFixed(3) + "|" + t.toFixed(3);
       if (key === labelKey) return;
       labelKey = key;
+      if (blending()) {
+        // Blend: one stylesheet reading custom properties on the label layer,
+        // set per frame there (a stylesheet rewrite per frame restyled the
+        // whole document).
+        const css = "#mapWrap.zoom-blend svg#mapLabels text.place-centre-label{font-size:var(--zb-place-size)!important}" +
+          "#mapWrap.zoom-blend svg#mapLabels text.node-label{font-size:var(--zb-code-size)!important}" +
+          "#mapWrap.zb-late svg#mapLabels text.node-label{fill:var(--muted,#a1a69c)!important;font-weight:600!important}";
+        if (labelStyle.textContent !== css) labelStyle.textContent = css;
+        layer.style.setProperty("--zb-place-size", (base * lerp(1, f * LABEL_PLACE, t)).toFixed(3) + "px");
+        layer.style.setProperty("--zb-code-size", (base * lerp(1, f * LABEL_CODE, t)).toFixed(3) + "px");
+      } else {
       const sel = "#mapWrap.schematic-mode svg#mapLabels text";
       labelStyle.textContent =
         sel + ".place-centre-label{font-size:" + (base * f * LABEL_PLACE).toFixed(4) + "px!important}" +
         sel + ".node-label{font-size:" + (base * f * LABEL_CODE).toFixed(4) + "px!important;fill:var(--muted,#a1a69c)!important;font-weight:600!important}";
-      // The label layout measures the text: lay it out again at the new size.
+      }
+      // The label layout measures the text: lay it out again at the new size,
+      // once a blend gesture rests (it costs most of a gesture frame).
+      labelLayoutPending = true;
+      flushLabelLayout();
+    }
+    function flushLabelLayout() {
+      if (!labelLayoutPending || (blending() && blendMoving)) return;
+      labelLayoutPending = false;
       if (typeof window.schematicLabelLayout === "function") window.schematicLabelLayout();
     }
 
     const LANE_SCALE_TOLERANCE = 0.01;
     function apply() {
-      const scale = screenScale();
-      applySizes(scale);
-      applyLabelSizes(scale);
+      // During a blend gesture everything stays as drawn at its start (the
+      // zoom preview scales it): the live scale would rewrite the widths,
+      // label sizes and every bus each frame.
+      const scale = gesture ? gesture.scale : screenScale();
+      if (!gesture) { applySizes(scale); applyLabelSizes(scale); }
       // The route geometry was laid out for another size (a level load or a
       // resize changed the fitted scale after it was drawn): redraw it once.
-      if (laneScale !== null && Math.abs(scale / laneScale - 1) > LANE_SCALE_TOLERANCE && !laneRedrawQueued && typeof renderMap === "function") {
+      if (enabled && laneScale !== null && Math.abs(scale / laneScale - 1) > LANE_SCALE_TOLERANCE && !laneRedrawQueued && typeof renderMap === "function") {
         laneRedrawQueued = true;
         // Recorded here as well: with no route drawn, nothing else would,
         // and a redraw would be queued on every frame.
@@ -589,8 +792,18 @@
       scaleWaiting(scale); scaleWalking(scale); updateTraffic();
     }
 
+    let zoomBeforeSchematic = null;
     button.addEventListener("click", function(e) {
       e.preventDefault(); e.stopPropagation();
+      // Blend prototype: the button zooms all the way out, or back to where
+      // the player was.
+      const zb = ZOOM_BLEND && window.mapZoomBlend;
+      if (zb && !zb.hasBlend()) return;  // the whole map fits at 50%: no schematic
+      if (zb) {
+        if (zb.t() < 1) { zoomBeforeSchematic = zb.zoom(); zb.setT(1); }
+        else zb.setZoom(zoomBeforeSchematic || zb.fitZoom());
+        return;
+      }
       enabled = !enabled; updateButton();
       // A full renderMap(), not just rebuildOverlay()+apply(), because
       // route lines are drawn with a schematic-aware lane-separation
@@ -608,16 +821,21 @@
     });
 
     new MutationObserver(function(mutations) {
-      if (mutations.some(function(m) { return m.attributeName === "viewBox" || m.attributeName === "preserveAspectRatio"; })) { syncOverlayViewBox(); if (enabled) apply(); }
+      if (mutations.some(function(m) { return m.attributeName === "viewBox" || m.attributeName === "preserveAspectRatio"; })) { syncOverlayViewBox(); if (shown()) apply(); }
     }).observe(map,{attributes:true,attributeFilter:["viewBox","preserveAspectRatio"]});
 
     if (typeof animate === "function") {
       const oldAnimate = animate;
-      animate = function() { const result = oldAnimate.apply(this,arguments); if (enabled) apply(); return result; };
+      animate = function() { const result = oldAnimate.apply(this,arguments); if (shown()) apply(); return result; };
     }
     if (typeof renderMap === "function") {
       const oldRenderMap = renderMap;
-      renderMap = function() { const result = oldRenderMap.apply(this,arguments); if (enabled) { rebuildOverlay(); apply(); } else syncOverlayViewBox(); return result; };
+      renderMap = function() {
+        const result = oldRenderMap.apply(this,arguments);
+        if (forceSchematic) return result;
+        if (shown()) { rebuildOverlay(); apply(); } else syncOverlayViewBox();
+        return result;
+      };
     }
 
     // Exposed so the route-drag overlay (maps/route-drag-edit.js, a
@@ -630,7 +848,327 @@
     // own .route-line/.route-arrow elements are kept in sync in place.
     // A no-op (and false) while schematic mode isn't the active view, so a
     // realistic-mode drag never touches this layer at all.
-    window.schematicModeEnabled = function() { return enabled; };
+    window.schematicModeEnabled = function() { return enabled || forceSchematic; };
+    window.zoomBlendT = function() { return blending() ? blendT : 0; };
+    // The screen scale a blend gesture froze its drawing at, or null.
+    window.zoomBlendFrozenScale = function() { return gesture ? gesture.scale : null; };
+
+    // ---- Zoom-blend prototype ---------------------------------------------
+    // The schematic scenery as one picture: the map drawn once as the
+    // schematic view draws it, its static layers (no route lines, arrows,
+    // stops, text or textures) serialized to an SVG image, then the realistic
+    // map drawn back. One image is a single cheap layer to fade; the live
+    // copy would be thousands of extra elements. Once per level.
+    // baseUrl: the picture's SVG source; baseRasterUrl: its bitmap (in the
+    // image's href). Both are released when the picture is replaced (review
+    // of #447: the bitmap, up to 4096 px, was kept for every level visited).
+    let baseKey = null, baseUrl = null, baseRasterUrl = null;
+    function levelKey() {
+      try { return currentLevelIndex + "|" + [VIEW_BOX.x, VIEW_BOX.y, VIEW_BOX.w, VIEW_BOX.h].join(","); } catch (_) { return null; }
+    }
+    function buildBase() {
+      const key = levelKey();
+      if (!baseLayer || !key || key === baseKey || typeof renderMap !== "function") return;
+      const startedAt = performance.now();
+      forceSchematic = true;
+      try { renderMap(); } finally { forceSchematic = false; }
+      const vb = VIEW_BOX;
+      const pic = document.createElementNS(NS, "svg");
+      pic.setAttribute("xmlns", NS);
+      pic.setAttribute("viewBox", [vb.x, vb.y, vb.w, vb.h].join(" "));
+      pic.setAttribute("width", String(Math.round(vb.w))); pic.setAttribute("height", String(Math.round(vb.h)));
+      Array.from(map.childNodes).forEach(function(n) { pic.appendChild(n.cloneNode(true)); });
+      pic.querySelectorAll(".route-line,.route-arrow,.stop-marker,image,text,pattern,mask,[fill^='url('],[stroke^='url(']").forEach(function(el) { el.remove(); });
+      const text = new XMLSerializer().serializeToString(pic);
+      if (baseUrl) URL.revokeObjectURL(baseUrl);
+      if (baseRasterUrl) { URL.revokeObjectURL(baseRasterUrl); baseRasterUrl = null; }
+      baseUrl = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
+      baseKey = key;
+      baseLayer.innerHTML = "";
+      const bg = document.createElementNS(NS, "rect");
+      // The view's background, past the map's edges too (stage padding).
+      bg.setAttribute("x", String(vb.x - vb.w)); bg.setAttribute("y", String(vb.y - vb.h));
+      bg.setAttribute("width", String(vb.w * 3)); bg.setAttribute("height", String(vb.h * 3));
+      bg.setAttribute("fill", "#111310");
+      const img = document.createElementNS(NS, "image");
+      img.setAttribute("class", "zb-ground");
+      img.setAttribute("href", baseUrl);
+      img.setAttribute("x", String(vb.x)); img.setAttribute("y", String(vb.y));
+      img.setAttribute("width", String(vb.w)); img.setAttribute("height", String(vb.h));
+      img.setAttribute("preserveAspectRatio", "none");
+      baseLayer.appendChild(bg); baseLayer.appendChild(img);
+      window.__zoomBlendBaseMs = performance.now() - startedAt;
+      window.__zoomBlendBaseBytes = text.length;
+      rasterizeBase(baseUrl, img, vb, key);
+    }
+    // The picture as a bitmap, filter and opacity baked in: a vector image
+    // (and a CSS filter) is drawn again at every scale of the zoom preview,
+    // a bitmap is only resampled. Up to twice the window's device size.
+    function rasterizeBase(svgUrl, img, vb, key) {
+      const source = new Image();
+      source.onload = function() {
+        if (baseKey !== key) return;
+        const startedAt = performance.now();
+        const dpr = window.devicePixelRatio || 1;
+        const long = Math.min(4096, 2 * dpr * Math.max(window.innerWidth || 0, window.innerHeight || 0) || 2048);
+        const k = long / Math.max(vb.w, vb.h);
+        const c = document.createElement("canvas");
+        c.width = Math.round(vb.w * k); c.height = Math.round(vb.h * k);
+        const ctx = c.getContext("2d");
+        if (!ctx) return;
+        ctx.fillStyle = "#111310"; ctx.fillRect(0, 0, c.width, c.height);
+        ctx.filter = "grayscale(.78) saturate(.16) brightness(.60) contrast(.90)";
+        ctx.globalAlpha = .76;
+        ctx.drawImage(source, 0, 0, c.width, c.height);
+        c.toBlob(function(blob) {
+          if (!blob || baseKey !== key) return;
+          const url = URL.createObjectURL(blob);
+          if (baseRasterUrl) URL.revokeObjectURL(baseRasterUrl);
+          baseRasterUrl = url;
+          img.setAttribute("href", url);
+          img.removeAttribute("class");
+          window.__zoomBlendRasterMs = performance.now() - startedAt;
+          window.__zoomBlendRasterPx = c.width + "x" + c.height;
+        }, "image/png");
+      };
+      source.src = svgUrl;
+    }
+    function updateBlendClasses() {
+      wrap.classList.toggle("zoom-blend", blending());
+      wrap.classList.toggle("zb-late", blending() && blendT >= BLEND_SWITCH_T);
+    }
+    // The cheap per-frame part: opacities, widths, sizes, label offsets.
+    function setOpacity(el, v) {
+      if (!el) return;
+      const o = v === null || v === undefined ? "" : clamp(v, 0, 1).toFixed(3);
+      if (el.style.opacity !== o) el.style.opacity = o;
+    }
+    function applyBlend() {
+      const fade = blending() ? sceneryFade(blendT) : 0;
+      if (baseLayer) {
+        const o = blending() ? fade.toFixed(3) : "";
+        if (baseLayer.style.opacity !== o) baseLayer.style.opacity = o;
+      }
+      setOpacity(veil, blending() ? fade : null);
+      updateBlendClasses();
+      rebuildOverlay();
+      apply();
+      if (typeof window.schematicLabelBlend === "function") window.schematicLabelBlend();
+    }
+    window.schematicBlend = {
+      // moving: a gesture is still under way (preview frames): skip the
+      // route-geometry redraw until it rests.
+      set: function(t, moving) {
+        if (!ZOOM_BLEND) return;
+        t = clamp(Number(t) || 0, 0, 1);
+        if (t < .002) t = 0; else if (t > .998) t = 1;
+        if (inBlendSet) { blendT = t; return; }
+        // A gesture: only opacities change until it rests.
+        if (moving) { gestureFrame(t); return; }
+        inBlendSet = true;
+        blendMoving = false;
+        try {
+          endGesture();
+          const wasBlend = blending();
+          blendT = t;
+          const nowBlend = blending();
+          updateButton();
+          const canBlend = !window.mapZoomBlend || window.mapZoomBlend.hasBlend();
+          if (!nowBlend && canBlend && baseKey !== levelKey() && !baseQueued) {
+            // The schematic picture, drawn while idle so a gesture never waits for it.
+            baseQueued = true;
+            setTimeout(function() {
+              baseQueued = false;
+              if (gesture || blending() || baseKey === levelKey()) return;
+              buildBase();
+              if (typeof renderMap === "function") renderMap();
+            }, 400);
+          }
+          if (nowBlend !== wasBlend) {
+            if (nowBlend) buildBase();
+            updateBlendClasses();
+            blendLaneT = t;
+            if (typeof renderMap === "function") renderMap();
+            applyBlend();
+            return;
+          }
+          if (!nowBlend) return;
+          if (!moving && Math.abs(t - blendLaneT) > .02 && typeof renderMap === "function") {
+            // The lane offsets and arrow spacing are part way too: redraw the
+            // route layers (the static map is kept) once the zoom rests.
+            blendLaneT = t;
+            renderMap();
+          }
+          applyBlend();
+          flushLabelLayout();
+        } finally { inBlendSet = false; scheduleBitmaps(); }
+      },
+      t: function() { return viewT(); },
+    };
+    let baseQueued = false;
+
+    // The transit as bitmaps for the next gesture: the overlay as drawn at
+    // rest and as at t = 1, rendered while idle. A gesture shows these
+    // instead of the vector layers, which were rasterized again at every
+    // scale of the zoom preview (most of a gesture frame on map 5002).
+    let bitmaps = null, bitmapTimer = 0, bitmapJob = 0;
+    function scheduleBitmaps() {
+      if (!ZOOM_BLEND || !window.mapZoomBlend || !window.mapZoomBlend.hasBlend()) return;
+      clearTimeout(bitmapTimer);
+      bitmapTimer = setTimeout(makeBitmaps, 300);
+    }
+    function widthsCss(w) {
+      const n = function(v) { return v.toFixed(3); };
+      return ".schematic-route-casing,.schematic-route-line{fill:none;stroke-linecap:butt;stroke-linejoin:miter}" +
+        ".schematic-route-casing{stroke:#111310;stroke-width:" + n(w.casing) + "}" +
+        ".schematic-route-line{stroke-width:" + n(w.line) + "}" +
+        ".schematic-route-arrow-edge{fill:none}" +
+        ".schematic-stop{fill:" + SCHEMATIC_STOP_ROAD_FILL + ";fill-opacity:1;stroke-dasharray:none}" +
+        ".schematic-stop-active{stroke-width:" + n(w.active) + "}" +
+        ".schematic-stop-inactive{stroke-opacity:.62;stroke-width:" + n(w.inactive) + "}";
+    }
+    // Screen-px widths in map units at this scale; t = 1's, or the overlay's own.
+    function widthsAt(scale, fromOverlay) {
+      const k = sizeFactor(scale), kLine = Math.max(k, SIZE_MIN_LINE);
+      const px = fromOverlay ? function(name, def) { const v = parseFloat(overlay.style.getPropertyValue(name)); return v > 0 ? v : def; } : function(_, def) { return def; };
+      return { line: px("--schematic-line-w", SCHEMATIC_ROUTE_LINE_PX * kLine) / scale,
+        casing: px("--schematic-casing-w", SCHEMATIC_ROUTE_CASING_PX * kLine) / scale,
+        active: px("--schematic-stop-active-w", Math.max(1.2, SCHEMATIC_STOP_ACTIVE_STROKE_PX * k)) / scale,
+        inactive: px("--schematic-stop-inactive-w", Math.max(.8, SCHEMATIC_STOP_INACTIVE_STROKE_PX * k)) / scale };
+    }
+    function rasterize(markup, css, box, scale, done) {
+      const dpr = window.devicePixelRatio || 1;
+      const k = Math.min(scale * dpr, 4096 / Math.max(box[2], box[3]));
+      const text = '<svg xmlns="' + NS + '" viewBox="' + box.join(" ") + '" width="' + Math.round(box[2] * k) + '" height="' + Math.round(box[3] * k) + '"><style>' + css + "</style>" + markup + "</svg>";
+      const img = new Image();
+      img.onload = function() {
+        const c = document.createElement("canvas");
+        c.width = Math.round(box[2] * k); c.height = Math.round(box[3] * k);
+        const ctx = c.getContext("2d");
+        if (!ctx) return done(null);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(img.src);
+        c.toBlob(function(blob) { done(blob ? URL.createObjectURL(blob) : null); }, "image/png");
+      };
+      img.onerror = function() { URL.revokeObjectURL(img.src); done(null); };
+      img.src = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
+    }
+    function makeBitmaps() {
+      if (gesture) return;
+      const box = (overlay.getAttribute("viewBox") || "").split(/\s+/).map(Number);
+      if (box.length !== 4 || !box.every(Number.isFinite)) return;
+      const job = ++bitmapJob, version = overlayVersion, scale = screenScale(), startedAt = performance.now();
+      const rest = blending() ? overlay.innerHTML : "";
+      drawOverride = 1;
+      let holder;
+      try { holder = document.createElementNS(NS, "g"); holder.appendChild(overlayFragment()); } finally { drawOverride = null; }
+      const next = { version: version, box: overlay.getAttribute("viewBox"), r: null, s: null };
+      let pending = rest ? 2 : 1;
+      const finish = function() {
+        if (--pending) return;
+        // A newer render has started: this one's bitmaps are not used.
+        if (job !== bitmapJob) { [next.r, next.s].forEach(function(u) { if (u) URL.revokeObjectURL(u); }); return; }
+        if (bitmaps) [bitmaps.r, bitmaps.s].forEach(function(u) { if (u) URL.revokeObjectURL(u); });
+        bitmaps = next;
+        window.__zoomBlendBitmapMs = performance.now() - startedAt;
+      };
+      rasterize(holder.innerHTML, widthsCss(widthsAt(scale, false)), box, scale, function(url) { next.s = url; finish(); });
+      if (rest) rasterize(rest, widthsCss(widthsAt(scale, true)), box, scale, function(url) { next.r = url; finish(); });
+    }
+    function bitmapImage(url, box) {
+      const b = box.split(" ").map(Number), img = document.createElementNS(NS, "image");
+      img.setAttribute("class", "zb-bitmap");
+      img.setAttribute("href", url);
+      img.setAttribute("x", b[0]); img.setAttribute("y", b[1]); img.setAttribute("width", b[2]); img.setAttribute("height", b[3]);
+      img.setAttribute("preserveAspectRatio", "none");
+      return img;
+    }
+
+    function startGesture() {
+      gesture = { t0: viewT(), scale: screenScale() };
+      window.__zoomBlendGestures = (window.__zoomBlendGestures || 0) + 1;
+      if (baseKey !== levelKey()) { buildBase(); if (typeof renderMap === "function") renderMap(); }
+      const bm = bitmaps && bitmaps.version === overlayVersion && bitmaps.box === overlay.getAttribute("viewBox") &&
+        bitmaps.s && (bitmaps.r || !blending()) ? bitmaps : null;
+      if (bm) {
+        // The prepared bitmaps stand in for both vector layers.
+        gestureLayer.innerHTML = "";
+        gestureLayer.appendChild(bitmapImage(bm.s, bm.box));
+        if (bm.r) { overlay.classList.add("zb-bitmap-on"); overlay.appendChild(bitmapImage(bm.r, bm.box)); }
+        gesture.bitmaps = true;
+        window.__zoomBlendGestureBitmaps = (window.__zoomBlendGestureBitmaps || 0) + 1;
+        syncOverlayViewBox();
+        [baseLayer, overlay, gestureLayer].forEach(function(el) { el.style.display = "block"; el.style.willChange = "opacity, transform"; });
+        dyn.style.zIndex = "2";
+        return;
+      }
+      // The transit as at t = 1, with its line widths, once per gesture.
+      const scale = screenScale(), k = sizeFactor(scale), kLine = Math.max(k, SIZE_MIN_LINE);
+      drawOverride = 1;
+      let f;
+      try { f = overlayFragment(); } finally { drawOverride = null; }
+      gestureLayer.innerHTML = "";
+      gestureLayer.appendChild(f);
+      // Strokes that scale with the camera during the gesture (vector-effect
+      // none, widths in map units at this scale): a non-scaling stroke under
+      // the zoom preview's transform is drawn again every frame.
+      const st = gestureLayer.style, u = function(px) { return (px / scale).toFixed(3) + "px"; };
+      st.setProperty("--schematic-line-w", u(SCHEMATIC_ROUTE_LINE_PX * kLine));
+      st.setProperty("--schematic-casing-w", u(SCHEMATIC_ROUTE_CASING_PX * kLine));
+      st.setProperty("--schematic-stop-active-w", u(Math.max(1.2, SCHEMATIC_STOP_ACTIVE_STROKE_PX * k)));
+      st.setProperty("--schematic-stop-inactive-w", u(Math.max(.8, SCHEMATIC_STOP_INACTIVE_STROKE_PX * k)));
+      ["--schematic-line-w", "--schematic-casing-w", "--schematic-stop-active-w", "--schematic-stop-inactive-w"].forEach(function(name) {
+        const px = parseFloat(overlay.style.getPropertyValue(name));
+        if (px > 0) overlay.style.setProperty(name, u(px));
+      });
+      overlay.classList.add("zb-scale"); gestureLayer.classList.add("zb-scale");
+      syncOverlayViewBox();
+      // Shown directly, not by a class on #mapWrap (which restyles the map).
+      [baseLayer, overlay, gestureLayer].forEach(function(el) { el.style.display = "block"; el.style.willChange = "opacity, transform"; });
+      dyn.style.zIndex = "2";
+    }
+    function gestureFrame(t) {
+      if (!gesture) startGesture();
+      const t0 = gesture.t0;
+      // Zooming out past the rest state: the rest overlay gives way to the
+      // t = 1 one. Zooming in: the rest overlay fades to show the realistic
+      // map's own lines under the fading scenery picture.
+      const w = t > t0 && t0 < 1 ? (t - t0) / (1 - t0) : 0;
+      const r = t >= t0 ? 1 - w : (t0 > 0 ? t / t0 : 0);
+      const fade = sceneryFade(t);
+      // A layer at no opacity is taken off screen, and so is the realistic
+      // map once the scenery picture covers it: every full-size layer left
+      // on screen is composited each frame of the camera's zoom preview.
+      showLayer(baseLayer, fade); showLayer(veil, fade);
+      showLayer(overlay, r); showLayer(gestureLayer, w);
+      const covered = fade > .995 ? "hidden" : "";
+      if (map.style.visibility !== covered) map.style.visibility = covered;
+      const o = 1 - smooth(0, .55, t);
+      [window.__trafficLightGroup, dyn.querySelector(".private-cars")].forEach(function(el) { showLayer(el, o, ""); });
+    }
+    function showLayer(el, v, shown) {
+      if (!el) return;
+      const d = v < .005 ? "none" : shown === undefined ? "block" : shown;
+      if (el.style.display !== d) el.style.display = d;
+      setOpacity(el, v);
+    }
+    function endGesture() {
+      if (!gesture) return;
+      gesture = null;
+      [baseLayer, overlay, gestureLayer, veil].forEach(function(el) { el.style.removeProperty("display"); el.style.removeProperty("will-change"); });
+      map.style.removeProperty("visibility");
+      overlay.classList.remove("zb-scale"); gestureLayer.classList.remove("zb-scale");
+      overlay.classList.remove("zb-bitmap-on");
+      overlay.querySelectorAll(".zb-bitmap").forEach(function(el) { el.remove(); });
+      appliedSize = null;  // the overlay's widths go back to screen px
+      [window.__trafficLightGroup, dyn.querySelector(".private-cars")].forEach(function(el) { if (el) el.style.removeProperty("display"); });
+      setOpacity(overlay, null); setOpacity(gestureLayer, null);
+      // The rest state sets its own (applyBlend) if it is blending.
+      setOpacity(baseLayer, null); setOpacity(veil, null);
+      [window.__trafficLightGroup, dyn.querySelector(".private-cars")].forEach(function(el) { setOpacity(el, null); });
+      gestureLayer.innerHTML = "";
+      dyn.style.removeProperty("z-index");
+    }
     window.schematicBusShortSide = busShortSide;
     window.schematicSizeFactor = sizeFactor;
     window.schematicPassengerSizeFactor = passengerFactor;

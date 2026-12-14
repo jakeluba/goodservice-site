@@ -70,9 +70,9 @@ function tierModeRequested() {
   if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return false;
   try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
 }
-document.write('<script src="maps/bus-visual-experiments.js?v=keepzoom-20261213a"><\/script>');
+document.write('<script src="maps/bus-visual-experiments.js?v=fixedblend-20261214a"><\/script>');
 document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
-document.write('<script src="maps/route-undo.js?v=restore-20261130a"><\/script>');
+document.write('<script src="maps/route-undo.js?v=fixedstep-20261213a"><\/script>');
 document.write('<script src="maps/lesson-traps.js?v=scoring18-20261211a"><\/script>');
 document.write('<script src="maps/lesson-debrief.js?v=lessons-20261208a"><\/script>');
 document.write('<script src="maps/hint-ladder.js?v=lessons-20261208a"><\/script>');
@@ -83,7 +83,7 @@ document.write('<script src="maps/citaro-bus-data.js?v=arms-20261022a"><\/script
 document.write('<script src="maps/map-bake-data.js?v=bake-20261201a"><\/script>');
 document.write('<script src="maps/map-bake.js?v=bake-20261201a"><\/script>');
 document.write('<script src="maps/citaro-bus-tints.js?v=tints-20261108a"><\/script>');
-document.write('<script src="maps/citaro-bus.js?v=load-20261123a"><\/script>');
+document.write('<script src="maps/citaro-bus.js?v=zoomblend-20261214a"><\/script>');
 document.write('<script src="maps/city-native-assets.js?v=flat-20261130a"><\/script>');
 document.write('<script src="maps/city-entrance-assets.js?v=props-20261022b"><\/script>');
 document.write('<script src="maps/city-whole-building-assets.js?v=roofs-20261201a"><\/script>');

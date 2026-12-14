@@ -30,7 +30,9 @@
     function schematic() { return wrap.classList.contains("schematic-mode"); }
 
     function syncCamera() {
-      const wantedDetail = !schematic();
+      // The zoom-blend prototype (?zoomblend=1) reaches schematic by zooming
+      // out in the detail camera, and zooms back in from there.
+      const wantedDetail = !schematic() || !!window.mapZoomBlend;
       if ((zoomBtn.getAttribute("aria-pressed") === "true") !== wantedDetail) zoomBtn.click();
     }
 

@@ -44,6 +44,10 @@
     if (!dyn || !wrap || typeof drawWaitingTravelers !== "function") return;
 
     function screenScale() {
+      // During a zoom-blend gesture the queues stay as drawn at its start
+      // (maps/schematic-mode.js), as the rest of the map does.
+      const frozen = typeof window.zoomBlendFrozenScale === "function" ? window.zoomBlendFrozenScale() : null;
+      if (frozen) return frozen;
       try {
         const ctm = (typeof cachedScreenCTM === "function" ? cachedScreenCTM(dyn) : dyn.getScreenCTM());
         if (!ctm) return 1;
@@ -55,7 +59,8 @@
     }
 
     function schematicMode() {
-      return wrap.classList.contains("schematic-mode");
+      // zb-late: the zoom-blend prototype past its switch (maps/schematic-mode.js).
+      return wrap.classList.contains("schematic-mode") || wrap.classList.contains("zb-late");
     }
 
     function baseRadius() {
