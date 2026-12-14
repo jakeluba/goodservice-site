@@ -95,6 +95,11 @@ document.write('<script src="maps/route-drag-edit.js?v=fixedstep-20261213a"><\/s
       return clamp(Math.log(blendStart() / Math.max(z, floorZoom())) / BLEND_LOG_SPAN, 0, 1);
     }
     function zoomAtT(t) { return blendStart() * Math.exp(-clamp(t, 0, 1) * BLEND_LOG_SPAN); }
+    // From the blend's switch on (the bus art, typeface and queues turn
+    // schematic: BLEND_SWITCH_T in maps/schematic-mode.js) the view is
+    // schematic: centred and fixed.
+    const SCHEMATIC_LOCK_T = 0.5;
+    function schematicLocked() { return ZOOM_BLEND && mode === "detail" && blendT() >= SCHEMATIC_LOCK_T; }
     function zoomSteps() {
       if (!ZOOM_BLEND) return REALISTIC_ZOOMS;
       // One step across the blend (a part-way step would only snap back),
@@ -450,7 +455,9 @@ document.write('<script src="maps/route-drag-edit.js?v=fixedstep-20261213a"><\/s
       button.setAttribute("aria-label", detail ? "Fit whole map" : "Open detail view");
       button.title = detail ? "Fit whole map" : "Detail view";
       button.textContent = detail ? "−" : "+";
-      const percent = Math.round(100 * realisticZoom);
+      // The zoom shown is the camera's: past the fit the input's zoom goes on
+      // down (it drives the blend) while the map stays the same size.
+      const percent = Math.round(100 * cameraZoom());
       [zoomStepsBtn, zoomOutBtn].forEach(function(control, i) {
         const direction = i === 0 ? "in" : "out";
         control.title = "Zoom " + direction + " (" + percent + "%)";
@@ -462,7 +469,9 @@ document.write('<script src="maps/route-drag-edit.js?v=fixedstep-20261213a"><\/s
 
       let drawingNow = false;
       try { drawingNow = !!drawing; } catch (err) {}
-      svg.classList.toggle("map-view-pan-ready", mode === "detail" && (!drawingNow || canPanHere) && !pan);
+      // No grab cursor while schematic is locked (review of #450). Every zoom
+      // runs applyView, which calls this, so it follows t across the switch.
+      svg.classList.toggle("map-view-pan-ready", mode === "detail" && !schematicLocked() && (!drawingNow || canPanHere) && !pan);
       svg.classList.toggle("map-view-panning", !!pan);
     }
 
@@ -490,6 +499,9 @@ document.write('<script src="maps/route-drag-edit.js?v=fixedstep-20261213a"><\/s
         if (!shown) return;
         center = boxCenter(shown);
       }
+      // Schematic (past the blend's switch) is centred on the map and cannot
+      // be panned (owner, 2026-12-14).
+      if (schematicLocked()) { const fit = fitBox(); if (fit) center = boxCenter(fit); }
       const box = detailBox(center);
       if (!box) return;
       camera = box;
@@ -500,6 +512,7 @@ document.write('<script src="maps/route-drag-edit.js?v=fixedstep-20261213a"><\/s
     }
     function notifyBlend(preview) {
       if (!ZOOM_BLEND) return;
+      blendPreviewed = !!preview;
       if (!preview) { const t = blendT(); if (t <= 0) restedEnd = 0; else if (t >= 1) restedEnd = 1; }
       if (window.schematicBlend) window.schematicBlend.set(blendT(), !!preview);
     }
@@ -508,7 +521,7 @@ document.write('<script src="maps/route-drag-edit.js?v=fixedstep-20261213a"><\/s
     // moved to the same end of the new bounds, so a settled view stays
     // realistic or schematic (review of #447). Mid-gesture, the settle snap
     // takes care of it.
-    let restedEnd = null;
+    let restedEnd = null, blendPreviewed = false;
     function keepBlendEnd() {
       if (!ZOOM_BLEND || mode !== "detail") return;
       if (pinching || pan || heldPointers.size || zoomFrame || zoomSettle || snapFrame) { snapArmed = true; return; }
@@ -677,7 +690,11 @@ document.write('<script src="maps/route-drag-edit.js?v=fixedstep-20261213a"><\/s
     function settleZoom() {
       if (pinching || pan || heldPointers.size || zoomSettle) return;
       if (ZOOM_BLEND && snapArmed) { snapArmed = false; if (startSnap()) return; }
-      if (zoomFrame || zoomPreviewing) flushZoom();
+      // blendPreviewed: a zoom past the fit changes only the blend (the camera
+      // holds), so the stage is never previewed; it must still be settled,
+      // or the map stays frozen as the gesture began (owner, 2026-12-14:
+      // the - button at the fit left buses, passengers and arrows realistic).
+      if (zoomFrame || zoomPreviewing || blendPreviewed) flushZoom();
     }
     function zoomTo(value, clientX, clientY) {
       if (mode !== "detail" || !camera) return;
@@ -855,7 +872,7 @@ document.write('<script src="maps/route-drag-edit.js?v=fixedstep-20261213a"><\/s
       suppressClick = false;
       let drawingNow = false;
       try { drawingNow = !!drawing; } catch (err) {}
-      if (mode !== "detail" || pinching || pan || !event.isPrimary || event.button !== 0 || !camera) return;
+      if (mode !== "detail" || pinching || pan || !event.isPrimary || event.button !== 0 || !camera || schematicLocked()) return;
       // A stop click must reach its own handler: its marker spans two road
       // tiles and only that handler knows the canonical starting stop tile.
       // Capturing here retargets the synthetic click to #map instead.
@@ -890,7 +907,7 @@ document.write('<script src="maps/route-drag-edit.js?v=fixedstep-20261213a"><\/s
       if (!pan) {
         let drawingNow = false;
         try { drawingNow = !!drawing; } catch (_) {}
-        canPanHere = mode === "detail" && (!drawingNow || !!(window.routeDragNearestRoadTile &&
+        canPanHere = mode === "detail" && !schematicLocked() && (!drawingNow || !!(window.routeDragNearestRoadTile &&
           !window.routeDragNearestRoadTile(svg,event.clientX,event.clientY,2)));
         updateButton();
       }
