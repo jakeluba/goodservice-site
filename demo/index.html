@@ -3488,13 +3488,22 @@ function rerootRouteForAnchor(route, anchor) {
     const diff=Math.round(Math.abs(mod(t-anchorTime,built.baseCycleTime)-built.baseCycleTime/2)*1e9)/1e9;
     if(diff<bestDiff||(diff===bestDiff&&stop<anchor2)){bestDiff=diff;anchor2=stop;}
   }
+  // gridPath (drawing and bus geometry) is built on first read: the timetable
+  // search re-roots every route at every stop and reads none of it.
   const rooted={id:route.id,tileSeq:seq,edges:built.edges,stopPositions:built.stopPositions,
                 cumAtNode:built.cumAtNode,baseCycleTime:built.baseCycleTime,
-                gridPath:buildRoutePath(seq),anchor1:anchor,anchor2:anchor2};
+                get gridPath(){return lazyRouteField(this,"gridPath",buildRoutePath(seq));},
+                set gridPath(v){lazyRouteField(this,"gridPath",v);},
+                anchor1:anchor,anchor2:anchor2};
   chooseDisplayDwellPoint(rooted);
   return rooted;
 }
 
+// Replaces a lazy accessor with a plain data property, in the same key position.
+function lazyRouteField(obj, key, value) {
+  Object.defineProperty(obj, key, {value: value, writable: true, enumerable: true, configurable: true});
+  return value;
+}
 function chooseDisplayDwellPoint(route) {
   // The live simulation must use the SAME layover seam as analytical scoring.
   // Older code moved the visual dwell to a different stop when another route
@@ -5052,6 +5061,8 @@ async function maybeYield(respectRouteDrawPriority) {
 // newly scored timetable state increments .states.
 let TIMETABLE_SEARCH_PROGRESS = null;
 let PLAYER_TIMETABLE_SEARCH_PROGRESS = null;
+// Thrown at a yield of a search whose options.cancelled() turned true.
+const SEARCH_CANCELLED = {cancelled: true};
 
 async function optimizeOffsetsFromSeed(allStops, contexts, demand, places, options) {
   options=options||{};
@@ -5062,6 +5073,14 @@ async function optimizeOffsetsFromSeed(allStops, contexts, demand, places, optio
   // onScore(result): called for every timetable the search scores or looks
   // up, with contexts in that state (search G keeps the best of them).
   const startShare=options.startShare==null?0.5:options.startShare,onScore=options.onScore||null;
+  // cancelled(): true once a newer edit supersedes this search; it then stops
+  // at its next yield instead of running to its end beside the new one
+  // (optimizeOffsets turns the stop into a failed result).
+  const cancelled=options.cancelled||null;
+  async function yieldOrStop(){
+    await maybeYield(true);
+    if(cancelled&&cancelled())throw SEARCH_CANCELLED;
+  }
   let progressiveRefinementUsed=false;
   const ROOT_SEED_BEAM_WIDTH=2,ROOT_SEED_MIN_ROUTES=3;
   const PROGRESSIVE_ANCHOR_BEAM_WIDTH=3,PROGRESSIVE_FRACTION_BEAM_WIDTH=4;
@@ -5211,7 +5230,7 @@ async function optimizeOffsetsFromSeed(allStops, contexts, demand, places, optio
       for(const cand of coarseCandidates){
         rc.offset=cand;
         const result=score();
-        await maybeYield(true);
+        await yieldOrStop();
         if(better(result,localBest)){
           localBest=result;localOffset=cand;
         }
@@ -5220,7 +5239,7 @@ async function optimizeOffsetsFromSeed(allStops, contexts, demand, places, optio
         for(const cand of fineOffsetWindow(localOffset,period)){
           rc.offset=cand;
           const result=score();
-          await maybeYield(true);
+          await yieldOrStop();
           if(better(result,localBest)){
             localBest=result;localOffset=cand;
           }
@@ -5344,7 +5363,7 @@ async function optimizeOffsetsFromSeed(allStops, contexts, demand, places, optio
               for(const candOffset of offsets){
                 rc.offset=candOffset;
                 const result=score();
-                await maybeYield(true);
+                await yieldOrStop();
                 const key=[anchor,Math.abs(candFraction-0.5),candFraction,candOffset];
                 consider(result,entry,candFraction,candOffset,key);
               }
@@ -5363,7 +5382,7 @@ async function optimizeOffsetsFromSeed(allStops, contexts, demand, places, optio
             for(const candOffset of offsets){
               rc.route=entry.route;rc.layoverFraction=candFraction;rc.offset=candOffset;
               const result=score();
-              await maybeYield(true);
+              await yieldOrStop();
               const key=[anchor,Math.abs(candFraction-0.5),candFraction,candOffset];
               const rec={anchor:anchor,entry:entry,fraction:candFraction,offset:candOffset,result:result,key:key};
               if(!anchorBest||recordCompare(rec,anchorBest)<0)anchorBest=rec;
@@ -5383,7 +5402,7 @@ async function optimizeOffsetsFromSeed(allStops, contexts, demand, places, optio
               const candOffset=anchorRec.offset;
               rc.route=entry.route;rc.layoverFraction=candFraction;rc.offset=candOffset;
               const result=score();
-              await maybeYield(true);
+              await yieldOrStop();
               const key=[anchor,Math.abs(candFraction-0.5),candFraction,candOffset];
               const rec={anchor:anchor,entry:entry,fraction:candFraction,offset:candOffset,result:result,key:key};
               fractionCandidates.push(rec);
@@ -5405,7 +5424,7 @@ async function optimizeOffsetsFromSeed(allStops, contexts, demand, places, optio
             for(const candOffset of offsets){
               rc.offset=candOffset;
               const result=score();
-              await maybeYield(true);
+              await yieldOrStop();
               const key=[anchor,Math.abs(candFraction-0.5),candFraction,candOffset];
               consider(result,entry,candFraction,candOffset,key);
             }
@@ -5472,7 +5491,13 @@ async function optimizeOffsets(allStops, contexts, demand, places, options) {
     return {route:rc.route,offset:rc.offset,layoverFraction:rc.layoverFraction};
   });}
   const snapshot=timetableSnapshot();
-  const result=await optimizeOffsetsFromSeed(allStops,contexts,demand,places,options);
+  let result;
+  try{
+    result=await optimizeOffsetsFromSeed(allStops,contexts,demand,places,options);
+  }catch(err){
+    if(err!==SEARCH_CANCELLED)throw err;
+    result={ok:false,reason:"cancelled"};
+  }
   if(!(result&&result.ok))contexts.forEach(function(rc,i){
     rc.route=snapshot[i].route;rc.offset=snapshot[i].offset;rc.layoverFraction=snapshot[i].layoverFraction;
   });
@@ -8024,7 +8049,7 @@ function changeBuses(routeId, delta) {
   // moving any surviving bus. render()->computeScore() installs the simple
   // provisional timetable synchronously before the expensive optimizer yields.
   resetLayoverScheduleForRoute(r.route.id);
-  render();
+  renderEdit();
 }
 function removeRoute(routeId) {
   const removed = routes.find(function(r){ return r.id === routeId; });
@@ -8037,7 +8062,7 @@ function removeRoute(routeId) {
     r.busStates = [];
   });
   routes = routes.filter(function(r){ return r.id!==routeId; });
-  render();
+  renderEdit();
 }
 // Grey buses awaiting a replacement on a route that no longer has them in
 // its allocation become ordinary returning buses.
@@ -8879,6 +8904,8 @@ async function runTimetableSearchLadder(active, contexts, starts, progress, scor
       keep();
     };
     opts.progress = progress; opts.scoreCache = scoreCache;
+    // A superseded search stops at its next yield (its result is discarded anyway).
+    if (myToken !== null) opts.cancelled = stale;
     const res = await optimizeOffsets(ALL_STOPS, list, DEMAND, GRAPH.places, opts);
     if (res && res.ok) keep();  // the search's own final timetable
     return res;
@@ -11769,6 +11796,18 @@ let DEFER_FIRST_MAP_DRAW = false;
 function renderDraft() {
   DEFER_FIRST_MAP_DRAW = true;
   try { return render(); } finally { DEFER_FIRST_MAP_DRAW = false; }
+}
+// The same for a bus or route edit (changeBuses, removeRoute): when it leaves
+// the network unscored (a bus taken off, an empty route deleted, a step of an
+// undo) the controls are ready in the same task and the first draw was never
+// painted, 40-200 ms of JS at 4x CPU (edit-cost study, 2026-12-14). A scored
+// edit's search takes longer: the next frame draws the map, and the controls
+// draw it again once the score is in, as before. Other render() callers keep
+// the immediate draw (loadLevel's callers read the map once it resolves).
+function renderEdit() {
+  const outer = DEFER_FIRST_MAP_DRAW;
+  DEFER_FIRST_MAP_DRAW = true;
+  try { return render(); } finally { DEFER_FIRST_MAP_DRAW = outer; }
 }
 async function render() {
   // renderControls() computes the current optimized timetable and may change
