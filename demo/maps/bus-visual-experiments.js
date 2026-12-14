@@ -14,7 +14,7 @@ document.write('<script src="maps/passenger-arrival-process.js?v=starting-traffi
 document.write('<script src="maps/passenger-stop-layout.js?v=zoomblend-20261214a"><\/script>');
 document.write('<script src="maps/passenger-patience.js?v=patience-20261212c"><\/script>');
 document.write('<script src="maps/view-mode-policy.js?v=zoomblend-20261214a"><\/script>');
-document.write('<script src="maps/map-view-controls.js?v=fixedblend-20261214a"><\/script>');
+document.write('<script src="maps/map-view-controls.js?v=blendfix-20261214c"><\/script>');
 document.write('<script src="maps/map-labels.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/schematic-label-layout.js?v=zoomblend-20261214a"><\/script>');
 document.write('<script src="maps/route-draw-feedback.js?v=tap-latency-20261213b"><\/script>');
