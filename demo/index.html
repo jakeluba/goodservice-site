@@ -12414,6 +12414,18 @@ function d1FrontBerthBusDwelling(stopNid, excludeBs) {
     });
   });
 }
+// A rear-berth bus at this stop still letting passengers off (its staggered
+// alighting has not released everyone yet).  The front bus waits for it:
+// DECISIONS.md "D1 front berth: the front bus waits for the rear bus's
+// alighting" (2026-12).
+function d1RearBerthAlighting(stopNid, excludeBs) {
+  return simulatedRoutes().some(function(r){
+    return (r.busStates || []).some(function(bs){
+      return bs!==excludeBs && bs.dwelling && bs.berthFollower && bs.dwellStopNid===stopNid &&
+        !!bs.vacateSeats && (bs.alightReleasedCount||0) < bs.vacateSeats.length;
+    });
+  });
+}
 function d1BusApproachingStop(stopNid, excludeBs) {
   for (const r of simulatedRoutes()) {
     if (!r.busStates || r.buses<=0) continue;
@@ -13619,9 +13631,12 @@ function updateBusPhysicsFinish(job) {
         // target may hold a
         // bus after normal passenger service. Transfers and berth occupancy
         // can still hold it longer; actual departure defines its delay.
+        // The front-berth bus does not pull away while the rear bus is still
+        // letting passengers off; it leaves once they are all off.
+        const holdForRearAlighting = bs.frontBerth && d1RearBerthAlighting(bs.dwellStopNid,bs);
         if (r.transition) {
           bs.dwellDepartureAtMs=null;
-          if(gameClockMs()>=bs.dwellUntil && !bs.seatAnimating &&
+          if(gameClockMs()>=bs.dwellUntil && !bs.seatAnimating && !holdForRearAlighting &&
              !(bs.berthFollower && d1FrontBerthBusDwelling(bs.dwellStopNid,bs))) {
             const tr=bs.transition;
             commitDwellPassengerService(bs);
@@ -13643,7 +13658,7 @@ function updateBusPhysicsFinish(job) {
           // Out of service: once everyone is off (normal service time over and
           // the alighting animation done) the bus leaves the map.
           bs.dwellDepartureAtMs = null;
-          if (gameClockMs() >= bs.dwellUntil && !bs.seatAnimating) bs.retiredDone = true;
+          if (gameClockMs() >= bs.dwellUntil && !bs.seatAnimating && !holdForRearAlighting) bs.retiredDone = true;
         } else if (bs.berthFollower && d1FrontBerthBusDwelling(bs.dwellStopNid, bs)) {
           // Keep the bus serving its rear berth until the front bus leaves;
           // never let a blocked bus consume a departure slot.
@@ -13652,12 +13667,12 @@ function updateBusPhysicsFinish(job) {
           // Do not let an old anchor target survive implicitly; finish normal
           // passenger service only, then leave unassigned.
           bs.dwellDepartureAtMs = null;
-          if (gameClockMs() >= bs.dwellMinUntil && !shouldHoldForTransferPassengers(bs,r.route)) {
+          if (gameClockMs() >= bs.dwellMinUntil && !holdForRearAlighting && !shouldHoldForTransferPassengers(bs,r.route)) {
             bs.dwelling=false; bs.frontBerth=false; bs.berthFollower=false; bs.d1BerthShiftTiles=null; bs.d1ServiceTarget=null;
           }
         } else if (!bs.dwellIsPrimary) {
           bs.dwellDepartureAtMs = null;  // ordinary stop -- no layover-countdown concept applies
-          if (gameClockMs() >= bs.dwellUntil && !shouldHoldForTransferPassengers(bs,r.route)) {
+          if (gameClockMs() >= bs.dwellUntil && !holdForRearAlighting && !shouldHoldForTransferPassengers(bs,r.route)) {
             const nowAbs = simClockAbsoluteMinutes();
             const liveRc = liveContextForRoute(r.route,r.buses);
             registerBusDepartureDelay(bs, liveRc, bs.dwellStopNid, nowAbs);
@@ -13683,7 +13698,7 @@ function updateBusPhysicsFinish(job) {
             ? earliestDeparture * 1000 * PAD_SECONDS_PER_MIN : bs.dwellMinUntil;
           const otherwiseReady = gameClockMs() >= bs.dwellMinUntil &&
             (!Number.isFinite(scheduledTarget) || nowAbs + 1e-9 >= scheduledTarget);
-          if (otherwiseReady && !shouldHoldForTransferPassengers(bs,r.route)) {
+          if (otherwiseReady && !holdForRearAlighting && !shouldHoldForTransferPassengers(bs,r.route)) {
             bs.dwelling=false; bs.frontBerth=false; bs.berthFollower=false; bs.d1BerthShiftTiles=null; bs.d1ServiceTarget=null;
             if (scheduleState) scheduleState.lrdAbs = nowAbs;
             const liveRc = liveContextForRoute(r.route,r.buses);
