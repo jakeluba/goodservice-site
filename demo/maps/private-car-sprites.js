@@ -25,17 +25,15 @@
   const entry={key,frames,cssSize,tilePixels,dpr,model:m,svgResources:null,evicted:false};cache.set(key,entry);while(cache.size>limit){const first=cache.keys().next().value;retire(cache.get(first));cache.delete(first);}return entry;
  }
  // Baked colour sheets (tools/car-sheets.cjs, maps/private-car-sheets.js): the
- // game draws these and never recolours at run time. One tier per launch:
- // "lite" (half resolution) on budget devices, "full" otherwise; set
- // localStorage lineDispatchCarSheets to "full"/"lite" to override. Not by
- // DPR: zoom reaches 400%, and lite is sharp only to 200% at DPR 1
- // (DECISIONS.md 2026-12-01).
+ // game draws these and never recolours at run time. "full" on every device
+ // (owner, 2026-12-11; until then "lite", half resolution, on budget
+ // devices, which was soft at 200% on high-density screens); set
+ // localStorage lineDispatchCarSheets to "lite" to try the other tier.
  const sheets=window.cityCarSheets||null,sheetCache=new Map(),idle=new Map(),IDLE_LIMIT=24;
  const sheetTier=(()=>{
   if(!sheets)return null;
   try{const o=localStorage.getItem('lineDispatchCarSheets');if(sheets.tiers[o])return o;}catch(_){}
-  const mem=navigator.deviceMemory,cores=navigator.hardwareConcurrency;
-  return (mem?mem<=4:cores&&cores<=4)?'lite':'full';
+  return 'full';
  })();
  function sheet(id,color){
   const key=id+'|'+color.toLowerCase();let entry=sheetCache.get(key);if(entry)return entry;

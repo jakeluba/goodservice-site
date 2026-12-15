@@ -1035,7 +1035,8 @@
     car.origin=canonicalAccess(route.a);car.destination=canonicalAccess(route.b);
     car.path=path;
     car.status="departing";
-    cars.push(car);return true;
+    cars.push(car);
+    return true;
   }
   function appendObstacles(obstacles,records=null) {
     sync();
@@ -2168,7 +2169,8 @@
       if(c.element.parentNode!==layer) layer.appendChild(c.element);
     }
   }
-  window.privateCarTraffic={drivingProfile,carMotion,busTurns,busLeftTurns:busTurns,carCorneringCap,buildTurns:buildCarTurns,chooseCar,reset,syncPopulation:sync,captureStartingTraffic,startingTrafficSignature,appendObstacles,update,updateBegin,updateSome,updateFinish,stepSize,recordView,draw,transitShare,
+  // liveCars: the array itself, no copy (the sound reads it every frame).
+  window.privateCarTraffic={liveCars:()=>cars,drivingProfile,carMotion,busTurns,busLeftTurns:busTurns,carCorneringCap,buildTurns:buildCarTurns,chooseCar,reset,syncPopulation:sync,captureStartingTraffic,startingTrafficSignature,appendObstacles,update,updateBegin,updateSome,updateFinish,stepSize,recordView,draw,transitShare,
     modeChoice:Object.freeze({slope:MODE_SLOPE,midpoint:MODE_MIDPOINT,parRatio:PAR_RATIO,shareAtRatio}),spawnBlocked,gridlockControl,driverReady,
     demandMultiplier,setDebugDoubleTraffic:enabled=>{debugDoubleTraffic=!!enabled;},get debugDoubleTraffic(){return debugDoubleTraffic;},
     // Read-only diagnostics for routing/access audits and the artwork thread.

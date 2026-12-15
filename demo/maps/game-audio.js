@@ -1,0 +1,2115 @@
+/* Sound (RELEASE_PLAN.md M0 #7; M2 "drive the sounds from game events ...
+   synthesise the tones in Web Audio": no assets, so no licences to record).
+   Warm, cheap-synth colour; optimistic when the network works, and a second
+   way to read it when it does not (owner, 2026-12-09, after the Mini
+   Motorways audio interview: "calm and pleasant when everything's working
+   well, and get out of tune or out of rhythm or more towards minor when
+   something's wrong").
+
+   The music: a small lo-fi band (see "The band" below), after the owner's
+   reference record's way of working (owner: "take even more inspiration
+   from Gorillaz - The Fall"): cheap drum machine, warm synth bass, organ,
+   melodica and a tape echo. No part of that record is used;
+   the patterns are our own and the tunes are generated as it plays.
+   - A pad holds the chord, which moves every two bars to one sharing at
+     least two notes with the last (a common-tone chord network), from a
+     small set: bright major chords when calm, their relative minors as
+     trouble grows, borrowed minor chords at the top. Two detuned voices per
+     note.
+   - Sections of 4 or 8 bars change what plays: pad alone, light groove,
+     full band, melody over the pad. Each section picks its own groove, bass
+     line, keys style, and maybe a new tune.
+   - Each city's climate gives the key, the colour and the tempo (temperate
+     D at 84 bpm, mediterranean E, brighter, 92, boreal C, darker, 76).
+   - Every cue is built from the chord now sounding, so edits fit the music.
+   Developer mode has a switch for each part.
+
+   The city's sound is its state, not a count of events (owner, 2026-12-12:
+   "to get some conclusion player would have to count how often specific
+   sounds occurred in the past and now"). Three layers, each heard where it
+   is, with the zoom and the focus on the screen's centre:
+   - engines: every moving bus and car, as loud as the force it drives
+     with (below), so the traffic is heard as it is;
+   - crowds: talk at each stop with people waiting, louder with more
+     of them, more restless the longer the longest has waited against the
+     stop's headway (below);
+   - doors: a bus's doors opening at a stop, and closing once boarding
+     is over.
+   The music's mood follows the waiting crowd as a whole: the passenger
+   minutes waited beyond the headway of the route each passenger is planned
+   onto, summed over every waiting passenger on the map (on screen or not),
+   set the tension (0 to 1), which the music follows over MOOD_TAU_S.
+   Tension detunes the pad and the band, loosens them off the beat, drops
+   drum hits, steers the chord choice towards minor and, above 0.3, keeps
+   the map's rag away. A network that works lets the crowd thin: the music
+   finds its way back to major. (The event cues and their map rings, for
+   waits, cars, delays, missed transfers and trips, were dropped then:
+   "Drop the markers together with their sounds. Except the tutorial
+   markers of course.")
+
+   Nothing plays before the player's first tap or key; the context is
+   suspended while the page is hidden; Settings > Game > Sound turns it all
+   off. Display only: nothing here is scored or simulated.
+   GoodServiceAudio.played lists the last cues, for the browser check. */
+(function() {
+  "use strict";
+  // This file's version as the page asked for it (maps/index.js).
+  const AUDIO_BUILD = (function() { try { const m = /[?&]v=([^&]+)/.exec(document.currentScript.src); return m ? m[1] : "unversioned"; } catch (e) { return "unknown"; } })();
+  const SETTING = "sound", OPTIONS = "soundExperiments", KEEP = 60, PARTS_SETTING = "soundParts", LOOKAHEAD_S = 0.9;
+  // The mood: the waiting crowd's minutes beyond its headways, OVERDUE_SCALE
+  // passenger-headways of them giving 63% tension, followed over MOOD_TAU_S.
+  const MOOD_TAU_S = 6, OVERDUE_SCALE = 6;
+  const OPTION_DEFAULTS = { onScreen: true, pulse: true };
+  const OPTION_NAMES = {
+    onScreen: ["Only what's on screen", "Engines, crowds and stops outside the visible map play no sound (the crowd there still darkens the music)."],
+    pulse: ["Pulsing engines", "Engines pulse like pistons firing, faster with speed, instead of rising in pitch . On by default."]
+  };
+  // Each part of the sound, with its own developer switch (owner, 2026-12-09:
+  // "a switch for each sound component"). All on by default.
+  const PART_NAMES = {
+    pad: ["Chord pad", "The soft held chords under the drift and glide sections (off by default: its sound now pulls the buses away)."],
+    drums: ["Drum machine", "Kick, snare and hats, in the busier sections."],
+    bass: ["Bass", "A round synth bass on the chord's root."],
+    keys: ["Keys", "Organ stabs, arpeggios or held chords, a new pattern each section."],
+    melody: ["Melodica", "Short tunes made up on the spot, each answered once."],
+    rag: ["Map's tune", "The map's tune at its own tempo (public domain): after a better score, or a long calm."],
+    stops: ["Doors", "A bus's doors opening as it serves a stop, and closing once boarding is over."],
+    crowds: ["Crowds", "Talk at each stop with people waiting: louder with more of them, more restless the longer the longest has waited against the headway."],
+    edits: ["Edits", "Drawing a route, adding or removing a bus, refusals and button ticks."],
+    score: ["Score", "The pass, silver and gold phrases."],
+    tutorial: ["Tutorial pulse", "A soft note with each pulse of the tutorial's markers."],
+    theme: ["Map's tune as theme", "Each map has its own tune (a rag, a march, a dance): the band plays its chords and pieces of its tune, slowed down, when calm."],
+    carEngines: ["Car engines", "Every car moving on screen: quieter than a bus and higher (smaller cars higher still), loudest pulling away, softer cruising, idling when slowing down."],
+    engines: ["Bus engines", "Every bus moving on screen: as loud as the force it drives with, loudest pulling away, softer cruising, idling when slowing down, silent when stopped."]
+  };
+  const TIER_RANK = { pass: 1, silver: 2, gold: 3 };
+  // The chords, as MIDI notes in D. mood 0 bright major, 1 relative minor,
+  // 2 borrowed minor (the darkest the music goes).
+  const CHORDS = [
+    { name: "Dadd9", mood: 0, notes: [50, 57, 64, 66] },
+    { name: "Gmaj7", mood: 0, notes: [43, 50, 59, 66] },
+    { name: "A6", mood: 0, notes: [45, 52, 61, 66] },
+    { name: "Gadd9", mood: 0, notes: [43, 50, 57, 59] },
+    { name: "Bm7", mood: 1, notes: [47, 54, 62, 69] },
+    { name: "Em7", mood: 1, notes: [52, 59, 62, 67] },
+    { name: "F#m7", mood: 1, notes: [54, 61, 64, 69] },
+    { name: "Dm9", mood: 2, notes: [50, 57, 64, 65] },
+    { name: "Gm6", mood: 2, notes: [43, 50, 58, 64] },
+    { name: "Bbmaj7", mood: 2, notes: [46, 53, 57, 62] }
+  ];
+  const CLIMATE = { temperate: { key: 0, bright: 1, bpm: 84 }, mediterranean: { key: 2, bright: 1.25, bpm: 92 }, boreal: { key: -2, bright: 0.8, bpm: 76 } };
+  let ctx = null, master = null, lift = null, echo = null, padSwell = null, noise = null, padBus = null, padFilter = null, padVoices = [];
+  let gestured = false, lastRefuse = -1, lastDraw = -1, tickTimer = null, lastTier = null, mapKey = null, tierKey = null;
+  let chord = CHORDS[0], tension = 0, tensionAt = 0, moodTarget = 0, crowdOverdue = 0;
+  let climate = CLIMATE.temperate, firstSeen = new Map(), crowds = new Map();
+  const played = [];
+
+  // An explicit Sound choice wins; with none, a player who turned the
+  // earlier audio off (maps/audio.js saved it as `audioMuted`) keeps it off
+  // (review of goodservice-site #16).
+  function enabled() {
+    try {
+      const P = window.GoodServiceProgress;
+      const v = P && P.setting(SETTING);
+      if (v === true || v === false) return v;
+      return !(P && P.setting("audioMuted") === true);
+    } catch (e) { return true; }
+  }
+  function option(k) {
+    try { const o = window.GoodServiceProgress && GoodServiceProgress.setting(OPTIONS); if (o && typeof o === "object" && k in o) return !!o[k]; } catch (e) {}
+    return OPTION_DEFAULTS[k];
+  }
+  // The pad is off by default (owner, 2026-12-09: "that background
+  // buzzing, maybe we could play that as a vehicle acceleration sound"):
+  // its detuned voices are now the buses' engines ("engines").
+  const PART_DEFAULTS = { pad: false };
+  function part(k) {
+    try { const o = window.GoodServiceProgress && GoodServiceProgress.setting(PARTS_SETTING); if (o && typeof o === "object" && k in o) return !!o[k]; } catch (e) {}
+    return k in PART_DEFAULTS ? PART_DEFAULTS[k] : true;
+  }
+  // The last KEEP sounds, and how many there have been (for checks that ask
+  // what played since a moment: the list itself slides).
+  let playedTotal = 0;
+  function note(name) { played.push(name); playedTotal++; if (played.length > KEEP) played.splice(0, played.length - KEEP); }
+  function ready() { return !!(ctx && ctx.state === "running" && enabled()); }
+  function now() { return ctx ? ctx.currentTime : 0; }
+  function hz(midi) { return 440 * Math.pow(2, (midi + climate.key - 69) / 12); }
+
+  // ---- Tension -------------------------------------------------------------
+  // It follows the waiting crowd (moodTarget, from watch()) over MOOD_TAU_S.
+  function level() {
+    const t = now(), dt = Math.max(0, t - tensionAt);
+    tension += (moodTarget - tension) * (1 - Math.exp(-dt / MOOD_TAU_S)); tensionAt = t;
+    return tension;
+  }
+
+  // ---- The audio graph -------------------------------------------------------
+  function start() {
+    if (ctx || !enabled()) { resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    try { ctx = new AC(); } catch (e) { ctx = null; return; }
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18; comp.ratio.value = 4;
+    // LIFT after the compressor raises everything (owner, 2026-12-14: "the
+    // general volume seems low ... leave the cars and lift everything
+    // else"); the cars are trimmed by as much (CAR_TRIM), so they stay put.
+    master = ctx.createGain(); master.gain.value = 0.9;
+    lift = ctx.createGain(); lift.gain.value = LIFT * volumeGain();
+    master.connect(comp); comp.connect(lift); lift.connect(ctx.destination);
+    loadSynth();
+    loadCrowdRecordings();
+    // A short tape echo: cues send to it; each repeat a little darker.
+    echo = ctx.createDelay(1); echo.delayTime.value = 0.21;
+    const fb = ctx.createGain(), dark = ctx.createBiquadFilter(), wet = ctx.createGain();
+    fb.gain.value = 0.28; dark.type = "lowpass"; dark.frequency.value = 2200; wet.gain.value = 0.5;
+    echo.connect(dark); dark.connect(fb); fb.connect(echo); dark.connect(wet); wet.connect(master);
+    readClimate();
+    startBed();
+    tensionAt = now();
+    startBand();
+    resume();
+  }
+  function resume() { if (ctx && enabled() && document.visibilityState !== "hidden" && ctx.state === "suspended") ctx.resume().catch(function() {}); }
+  function suspend() { if (ctx && ctx.state === "running") ctx.suspend().catch(function() {}); }
+  function readClimate() {
+    let id = "temperate";
+    try { id = window.cityClimate().id; } catch (e) {}
+    climate = CLIMATE[id] || CLIMATE.temperate;
+    retime();
+  }
+
+  // The bed: the chord's four notes, two detuned voices each, through a soft
+  // filter, slowly swelling.
+  function startBed() {
+    if (!ctx || padBus) return;
+    // padSwell breathes with each chord (and a slow LFO); padBus is the
+    // part's switch and the section's level, after it, so off is silent.
+    // (The LFO used to drive padBus itself: off still sounded, owner,
+    // 2026-12-09: "Does the buzzing have to go constantly?")
+    padBus = ctx.createGain(); padBus.gain.value = 0;
+    padSwell = ctx.createGain(); padSwell.gain.value = 0.4;
+    padFilter = ctx.createBiquadFilter(); padFilter.type = "lowpass"; padFilter.frequency.value = 900 * climate.bright; padFilter.Q.value = 0.3;
+    const lfo = ctx.createOscillator(), depth = ctx.createGain();
+    lfo.frequency.value = 0.05; depth.gain.value = 0.12;
+    lfo.connect(depth); depth.connect(padSwell.gain);
+    chord.notes.forEach(function(m) {
+      [-1, 1].forEach(function(side) {
+        const o = ctx.createOscillator(); o.type = "triangle"; o.frequency.value = hz(m); o.detune.value = 6 * side;
+        o.connect(padFilter); o.start();
+        padVoices.push({ osc: o, side: side });
+      });
+    });
+    padFilter.connect(padSwell); padSwell.connect(padBus); padBus.connect(master); lfo.start();
+  }
+  // The next chord: one sharing two or more notes with this one, chosen by
+  // how close its mood is to the tension.
+  function pitchClasses(c) { return c.notes.map(function(m) { return ((m % 12) + 12) % 12; }); }
+  function nextChord(t) {
+    const here = pitchClasses(chord);
+    const near = CHORDS.filter(function(c) { return c !== chord && pitchClasses(c).filter(function(p) { return here.indexOf(p) >= 0; }).length >= 2; });
+    const pool = near.length ? near : CHORDS.filter(function(c) { return c !== chord; });
+    const want = t * 2, w = pool.map(function(c) { return Math.exp(-Math.pow(c.mood - want, 2) / 0.35); });
+    let r = Math.random() * w.reduce(function(a, b) { return a + b; }, 0);
+    for (let i = 0; i < pool.length; i++) { r -= w[i]; if (r <= 0) return pool[i]; }
+    return pool[pool.length - 1];
+  }
+  function setChord(c, glide, at) {
+    chord = c;
+    const t = Math.max(now(), at || 0), detune = 6 + 34 * level();
+    padVoices.forEach(function(v, i) {
+      v.osc.frequency.setTargetAtTime(hz(c.notes[Math.min(c.notes.length - 1, Math.floor(i / 2))]), t, glide == null ? 0.6 : glide);
+      v.osc.detune.setTargetAtTime(detune * v.side, t, 1.5);
+    });
+    // The pad breathes: it swells in with each chord, then fades back.
+    if (padSwell) { padSwell.gain.setTargetAtTime(1, t, 0.7); padSwell.gain.setTargetAtTime(0.25, t + 1.8, 1.6); }
+  }
+  // ---- Engines ----------------------------------------------------------------
+  // The pad's voices as a bus's engine (owner, 2026-12-10: "tie it exactly
+  // with the vehicle physics, as if the engine produced it, but only when
+  // accelerating"). Read every animation frame from the bus's own state:
+  // - throttle: the pull the physics applies now (bs.accelRate, over the
+  //   path's full acceleration). It opens the filter. The loudness follows
+  //   the whole driving force, pull plus resistance (below, 2026-12-11), so
+  //   a vehicle is heard whenever it moves: loudest pulling away, softer
+  //   cruising, idling while it slows down, silent once stopped;
+  // - pitch: electric, not a combustion engine (owner, 2026-12-10: "no gear
+  //   changes, just as if they were electric"). A fixed note per vehicle,
+  //   ENGINE_BASE (A2, 110 Hz, the key's fifth) for a bus, not the band's
+  //   chord root, whose changes every bar sounded like gear shifts. Speed
+  //   lifts a bus's note BUS_SPEED_SEMITONES over the whole range and a
+  //   car's not at all ("Set car engine sound to zero speed pitch"). Size
+  //   moves it SIZE_SEMITONES per halving of the length against a bus
+  //   (12 m): a 4.7 m car is about two octaves over a bus, small cars
+  //   higher, vans lower. Two triangle voices a few cents apart.
+  // - loudness: "The power of the sound must reflect the force, i.e.
+  //   acceleration times mass" (owner, 2026-12-10). Sound power goes with
+  //   the force, so the amplitude goes with its square root:
+  //   ENGINE_PEAK x sqrt(F / F_bus), F_bus a bus at full pull. The mass
+  //   comes from the length, (L / 12 m)^MASS_EXPONENT: 2.2 puts a 4.7 m car
+  //   at 1.5 t against a 12 t bus. So a car is about a third of a bus's
+  //   amplitude, and a smaller (higher) car quieter still ("the higher the
+  //   car's pitch, the quieter it should be").
+  // - pulse (a developer switch, off by default: "keep it as an option"):
+  //   the engine pulses like pistons firing, faster with speed, and speed
+  //   then leaves the pitch alone for buses too. PULSE_HZ from a standstill
+  //   to top speed; bigger engines pulse slower.
+  // Every bus and car on screen that is pulling plays ("all cars and all
+  // buses"). MAX_ENGINES is only a safety ceiling on cars for the CPU, the
+  // loudest (greatest force) first; buses always play.
+  // Work at a steady speed too (owner, 2026-12-11: "an engine does a work
+  // not only when a vehicle is accelerating but also when it's sustaining
+  // its speed ... anything that moves on the screen should make some
+  // sound. So a car moving on idle too"). The force the engine drives with
+  // is the pull plus what holds the vehicle back, rolling resistance and
+  // air drag, both per kilogram: ROLLING_MS2 (a tyre coefficient of 0.01
+  // times g) and DRAG_PER_KG x v^2 (half the air density times the drag
+  // area over the mass: 2.4e-4 per metre for a 12 t bus with 4.8 m^2 and
+  // for a 1.5 t car with 0.7 m^2 alike). A bus cruising at top speed then
+  // drives with about 5% of its full pull's force, a car cruising with
+  // under 1%. Slowing down (the speed falling) the engine drives nothing
+  // and only idles, IDLE_MS2 per kilogram; stopped it is silent.
+  const ROLLING_MS2 = 0.098, DRAG_PER_KG = 2.4e-4, IDLE_MS2 = 0.05, BRAKE_HOLD_S = 0.15;
+  // ENGINE_PEAK doubled from 0.012 (owner, 2026-12-11: "We still need all
+  // engines volume x2").
+  const ENGINE_PEAK = 0.024, MAX_ENGINES = 48, MASS_EXPONENT = 2.2;
+  // The output's lift over the old level (+5 dB), and the cars' trim that
+  // keeps them where they were (see start()).
+  const LIFT = 1.8, CAR_TRIM = 1 / LIFT;
+  const ENGINE_BASE = 45, BUS_SPEED_SEMITONES = 2, SIZE_SEMITONES = 18, PULSE_HZ = [1.5, 9];  // 2x slower than first tried (owner, 2026-12-11)
+  let engineVoices = new Map(), engineLoop = 0, unheardUntil = new WeakMap(), lastSpeed = new WeakMap(), brakingUntil = new WeakMap();
+  function busLength() { try { return VEHICLE_LENGTH; } catch (e) { return 68; } }
+  function engineState(path, vehicle, held, kind) {
+    const m = (path && path.motion) || {};
+    let top = 70, pull = 15, busPull = 15, len = busLength();
+    try { busPull = ACCEL; top = m.maxSpeed || MAX_SPEED; pull = m.accel || ACCEL; len = roadVehicleLength(path); } catch (e) {}
+    const speed = held ? 0 : Math.max(0, vehicle.speed || 0), a = held ? 0 : Math.max(0, vehicle.accelRate || 0), mass = Math.pow(len / busLength(), MASS_EXPONENT);
+    // Slowing down: the speed fell since the last frame (held a moment, as
+    // the traffic may not move between two frames).
+    const t = now(), before = lastSpeed.get(vehicle);
+    lastSpeed.set(vehicle, speed);
+    if (before != null && speed < before - 1e-6 && !(a > 0)) brakingUntil.set(vehicle, t + BRAKE_HOLD_S);
+    const braking = (brakingUntil.get(vehicle) || 0) > t && !(a > 0);
+    return { throttle: Math.min(1, a / pull), force: tractionForce(a, speed, mass, braking, busPull), mass: mass, v: Math.max(0, Math.min(1, speed / top)), gp: path,
+      size: sizeNote(len), kind: kind || "bus", moving: speed > 0.01, braking: braking };
+  }
+  // The force the engine drives with, over a bus's at full pull: the mass
+  // (against a bus) times the pull plus the resistance at this speed (px/s
+  // and px/s^2, the game's units), or only the idle when slowing down.
+  function tractionForce(a, speed, mass, braking, busPull) {
+    if (!(speed > 0.01)) return 0;
+    const pxm = (typeof TILE !== "undefined" ? TILE : 34) / 6, vm = speed / pxm;
+    if (braking) return mass * IDLE_MS2 * pxm / busPull;
+    return mass * (a + (ROLLING_MS2 + DRAG_PER_KG * vm * vm) * pxm) / busPull;
+  }
+  function sizeNote(len) { return len > 0 ? -SIZE_SEMITONES * Math.log2(len / busLength()) : 0; }
+  function pulseOn() { return option("pulse"); }
+  function engineNote(st) {  // semitones above the vehicle's own note
+    return st.kind === "car" || pulseOn() ? 0 : BUS_SPEED_SEMITONES * Math.max(0, Math.min(1, st.v));
+  }
+  function pulseHz(st) { return (PULSE_HZ[0] + (PULSE_HZ[1] - PULSE_HZ[0]) * st.v) * Math.pow(2, (st.size || 0) / 36); }
+  // The whole engine sound an octave or two up or down (owner, 2026-12-11:
+  // "a switch to change the base octave of the vehicle sounds"), a developer
+  // setting from -OCTAVE_RANGE to +OCTAVE_RANGE, 0 by default. The tone
+  // filter moves with it, so the sound keeps its colour.
+  const OCTAVE_SETTING = "soundEngineOctave", OCTAVE_RANGE = 2;
+  // Two octaves down by default (owner, 2026-12-11: "pulsing engines and
+  // -2 octave, as then they blend into the background nicely").
+  const OCTAVE_DEFAULT = -2;
+  function engineOctave() {
+    try { const o = window.GoodServiceProgress && GoodServiceProgress.setting(OCTAVE_SETTING); if (typeof o === "number" && isFinite(o)) return Math.max(-OCTAVE_RANGE, Math.min(OCTAVE_RANGE, Math.round(o))); } catch (e) {}
+    return OCTAVE_DEFAULT;
+  }
+  function engineTone(st) { return (200 + 1100 * st.throttle + 500 * st.v) * Math.pow(2, (st.size || 0) / 12 + engineOctave()); }
+  function engineRoot() { return ENGINE_BASE + 12 * engineOctave(); }
+  // The two voices are DETUNE_CENTS apart either way at octave 0, wider
+  // lower down so they beat at the same rate: at -2 octaves 6 cents beat
+  // once in five seconds and the two voices cancelled for seconds at a time.
+  const DETUNE_CENTS = 6;
+  function engineDetune(oct) { return DETUNE_CENTS * Math.pow(2, -oct); }
+  function engineFreq(st) { return hz(engineRoot() + (st.size || 0) + engineNote(st)); }
+  // ---- The engine synthesiser ----
+  // One AudioWorklet renders every engine (owner, 2026-12-11: "when a lot
+  // of car sounds overlapping I hear tiny random ticks ... like rain"). As
+  // separate Web Audio nodes (two oscillators, a biquad, a pulse LFO, gains
+  // and a panner each, all automated) 48 engines took 370 ms of audio-thread
+  // time per second of sound in Chromium (measured offline), enough for the
+  // audio thread to miss buffers, each a tick; this synthesiser renders the
+  // same voices in about a fifth of that. The same sound per voice: two
+  // triangles DETUNE apart, a two-pole lowpass with Q 2 (a TPT state-variable
+  // filter), the piston pulse 0.65 + 0.35 sin, an equal-power pan, and the
+  // same smoothing (pitch 30 ms, the rest 50 ms). The main thread sends every
+  // voice's targets once a frame; a voice not sent fades out and is dropped.
+  // Without AudioWorklet the nodes stay, with fewer cars (NODE_CAR_CAP).
+  const SYNTH_STRIDE = 8, NODE_CAR_CAP = 16;
+  const SYNTH_SOURCE = `
+class GoodServiceEngines extends AudioWorkletProcessor {
+  constructor() { super(); this.v = new Map(); this.n = 0; this.port.onmessage = (e) => this.set(e.data); }
+  set(a) {
+    const n = ++this.n;
+    for (let i = 0; i + ${8} <= a.length; i += ${8}) {
+      let v = this.v.get(a[i]);
+      if (!v) { v = { p1: Math.random(), p2: Math.random(), lph: Math.random(), s1: 0, s2: 0, g: 0, f: a[i + 1], c: a[i + 4], pan: a[i + 6], lf: a[i + 5],
+        rnd: (Math.random() * 4294967296) >>> 0, e: 0.5, et: 0.5, tm: 0, w1: 1, w1t: 1, w2: 1, w2t: 1, b1: 0, b2: 0, b3: 0, b4: 0 }; this.v.set(a[i], v); }
+      v.ft = a[i + 1]; v.dc = a[i + 2]; v.gt = a[i + 3]; v.ct = a[i + 4]; v.lft = a[i + 5]; v.pt = a[i + 6]; v.n = n;
+    }
+    this.v.forEach((v) => { if (v.n !== n) v.gt = 0; });
+  }
+  process(inputs, outputs) {
+    const L = outputs[0][0], R = outputs[0][1] || outputs[0][0], len = L.length, dur = len / sampleRate;
+    L.fill(0); if (R !== L) R.fill(0);
+    this.n2 = (this.n2 || 0) + 1;
+    const kF = 1 - Math.exp(-dur / 0.03), kS = 1 - Math.exp(-dur / 0.05), TAU = 2 * Math.PI;
+    this.v.forEach((v, id) => {
+      v.f += (v.ft - v.f) * kF; v.c += (v.ct - v.c) * kS; v.pan += (v.pt - v.pan) * kS; v.lf += (v.lft - v.lf) * kS;
+      const g0 = v.g, g1 = g0 + (v.gt - g0) * kS; v.g = g1;
+      if (v.gt === 0 && g1 < 1e-6) { this.v.delete(id); return; }
+      const r = Math.pow(2, v.dc / 1200), d1 = v.f * r / sampleRate, d2 = v.f / r / sampleRate;
+      // the pulse, ramped across the block
+      let a0 = 1, a1 = 1;
+      if (v.lft > 0) { a0 = 0.65 + 0.35 * Math.sin(TAU * v.lph); v.lph = (v.lph + v.lf * dur) % 1; a1 = 0.65 + 0.35 * Math.sin(TAU * v.lph); }
+      const th = (v.pan + 1) * Math.PI / 4, gl = Math.cos(th), gr = Math.sin(th);
+      const gg = Math.tan(Math.PI * Math.min(v.c, sampleRate * 0.45) / sampleRate), k = 0.5;
+      const c1 = 1 / (1 + gg * (gg + k)), c2 = gg * c1, c3 = gg * c2;
+      let p1 = v.p1, p2 = v.p2, s1 = v.s1, s2 = v.s2;
+      const amp0 = g0 * a0, dAmp = (g1 * a1 - amp0) / len;
+      for (let i = 0; i < len; i++) {
+        p1 += d1; if (p1 >= 1) p1 -= 1; p2 += d2; if (p2 >= 1) p2 -= 1;
+        const x = 2 - 4 * Math.abs(p1 - 0.5) - 4 * Math.abs(p2 - 0.5);
+        const v3 = x - s2, v1 = c1 * s1 + c2 * v3, v2 = s2 + c2 * s1 + c3 * v3;
+        s1 = 2 * v1 - s1; s2 = 2 * v2 - s2;
+        const y = v2 * (amp0 + dAmp * i);
+        L[i] += y * gl; if (R !== L) R[i] += y * gr;
+      }
+      v.p1 = p1; v.p2 = p2; v.s1 = s1; v.s2 = s2;
+    });
+    return true;
+  }
+}
+registerProcessor("good-service-engines", GoodServiceEngines);
+`;
+  let synth = null, synthId = 0;
+  function loadSynth() {
+    try {
+      if (!ctx.audioWorklet || typeof AudioWorkletNode !== "function" || !window.Blob || !window.URL) return;
+      const url = URL.createObjectURL(new Blob([SYNTH_SOURCE], { type: "text/javascript" }));
+      const c = ctx;
+      c.audioWorklet.addModule(url).then(function() {
+        if (ctx !== c) return;
+        synth = new AudioWorkletNode(c, "good-service-engines", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+        synth.connect(master);
+      }).catch(function() {});
+    } catch (e) {}
+  }
+  function synthSend() {
+    if (!synth) return;
+    const list = [];
+    engineVoices.forEach(function(v) { if (v.synth && v.t) list.push(v); });
+    const a = new Float32Array(list.length * SYNTH_STRIDE);
+    list.forEach(function(v, i) { a.set([v.id].concat(v.t, [0]), i * SYNTH_STRIDE); });
+    try { synth.port.postMessage(a, [a.buffer]); } catch (e) {}
+  }
+  // Quieter zoomed out and louder zoomed in, as if heard from further away
+  // or closer (owner, 2026-12-11: "The city sounds should decrease their
+  // volume while zooming out", "why not keep increasing the volume with zoom
+  // over 100%?"): the amplitude goes with the zoom, 1 at 100% (the distance
+  // goes as 1/zoom), up to 2 at the closest step (200%).
+  function engineZoomGain() {
+    try { const z = window.mapZoom && window.mapZoom(); if (z > 0) return z; } catch (e) {}
+    return 1;
+  }
+  // Fading out towards the map's edge ("so there's no hard cutoff border";
+  // "a smooth function, for example an exponential one, with no
+  // thresholds"): 1 - exp(-d / EDGE_FADE_PX) for a vehicle d px inside the
+  // nearest edge, 0 at the edge, 63% at 40 px, 95% at 120 px.
+  const EDGE_FADE_PX = 40;
+  function edgeGain(at) {
+    if (!at || !(at.x >= 0) || !at.box) return 1;
+    const b = at.box, d = Math.min(at.x - Math.max(0, b.left), b.vw - at.x, at.y - Math.max(0, b.top), b.vh - at.y);
+    return d > 0 ? 1 - Math.exp(-d / EDGE_FADE_PX) : 0;
+  }
+  // Focus on the centre (owner, 2026-12-11: "something that puts more focus
+  // in the center of the screen. Then we could also use it to filter out the
+  // number of sounded cars by narrowing it"): a Gaussian exp(-(r / w)^2) of
+  // the distance from the visible map's centre, r, measured per axis in
+  // half-widths and half-heights (1 at the middle of each edge), times the
+  // edge fade above so it is 0 at the edge itself. w is the focus width,
+  // fixed at FOCUS_WIDTH (owner, 2026-12-11: "I don't want the focus to be
+  // adjustable"; "Please do 80%"): a vehicle halfway to an edge gets 68%,
+  // one at the middle of an edge 21%, in a corner 4%. Near the car limit the cars' width narrows by itself (below).
+  const FOCUS_WIDTH = 0.8;
+  function focusWidth() { return FOCUS_WIDTH; }
+  function spotOf(at, width) {
+    if (!at || !(at.x >= 0) || !at.box) return { gain: 1, r: 0 };
+    const b = at.box, l = Math.max(0, b.left), tp = Math.max(0, b.top), hw = (b.vw - l) / 2, hh = (b.vh - tp) / 2;
+    const rx = hw > 0 ? (at.x - l - hw) / hw : 0, ry = hh > 0 ? (at.y - tp - hh) / hh : 0, r2 = rx * rx + ry * ry;
+    return { gain: Math.exp(-r2 / (width * width)) * edgeGain(at), r: Math.sqrt(r2) };
+  }
+  // A car is voiced only while it would be audible: a new voice needs
+  // AUDIBLE of the peak (-40 dB), and one that falls under half of that
+  // fades and is freed. So narrowing the focus also means fewer voices.
+  const AUDIBLE = 0.01;
+  // Cars as loud on average as before the focus (owner, 2026-12-11: "increase
+  // the general cars volume, so it's like before on average"): their amplitude
+  // is x 1 / sqrt(mean of the focus's square over the screen), so the cars'
+  // total sound power, spread evenly over the map, is what it was with no
+  // focus: 2.02 at the width 0.8, 2.66 at 0.6, 5.32 at 0.3. A
+  // narrower focus then gathers the same sound into the middle.
+  function focusBoost(width) {
+    const x = Math.SQRT2 / width, t = 1 / (1 + 0.3275911 * x);  // erf(x), Abramowitz and Stegun 7.1.26
+    const erf = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+    return 2 / (width * Math.sqrt(Math.PI / 2) * erf);
+  }
+  function engineVoice(pan, kind, st) {
+    if (synth) return { synth: true, id: ++synthId, kind: kind || "bus", quietSince: null, peak: ENGINE_PEAK, gain: 0, t: null };
+    return nodeVoice(pan, kind, st);
+  }
+  // An engine as its own nodes (without AudioWorklet, and rev() for renders).
+  function nodeVoice(pan, kind, st) {
+    const t = now(), g = ctx.createGain(), lp = ctx.createBiquadFilter(), out = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    lp.type = "lowpass"; lp.Q.value = 2; lp.frequency.value = 200; g.gain.value = 0;
+    if (out) { out.pan.value = pan; out.connect(master); }
+    const oct = engineOctave();
+    const oscs = [["triangle", -1, 1], ["triangle", 1, 1]].map(function(d) {
+      const o = ctx.createOscillator(), vg = ctx.createGain();
+      o.type = d[0]; o.detune.value = d[1] * engineDetune(oct); vg.gain.value = d[2];
+      o.frequency.value = engineFreq(st || { v: 0, size: 0, kind: kind });  // its own note from the start, no swoop
+      o.connect(vg); vg.connect(lp); o.start(t); return o;
+    });
+    // Pistons: the amplitude swells and fades with each firing, a sine
+    // between 1.0 and 0.3 (owner, 2026-12-11: "sounding smoother" than the
+    // first, a falling sawtooth with a sharp start).
+    let pulse = null, pulseLfo = null;
+    if (pulseOn()) {
+      pulse = ctx.createGain(); pulse.gain.value = 0.65;
+      pulseLfo = ctx.createOscillator(); pulseLfo.type = "sine"; pulseLfo.frequency.value = pulseHz(st || { v: 0, size: 0 });
+      const depth = ctx.createGain(); depth.gain.value = 0.35;
+      pulseLfo.connect(depth); depth.connect(pulse.gain); pulseLfo.start(t);
+      lp.connect(pulse); pulse.connect(g);
+    } else lp.connect(g);
+    g.connect(out || master);
+    return { g: g, lp: lp, out: out, oscs: oscs, pulseLfo: pulseLfo, quietSince: null, kind: kind || "bus", peak: ENGINE_PEAK, oct: oct };
+  }
+  function engineDrive(voice, st, pan, scale) {
+    const level = ENGINE_PEAK * Math.sqrt(Math.min(1, st.force || 0)) * (scale == null ? 1 : scale);
+    voice.level = level;
+    if (voice.synth) {
+      voice.t = [engineFreq(st), engineDetune(engineOctave()), level, engineTone(st), pulseOn() ? pulseHz(st) : 0, pan];
+      return;
+    }
+    const t = now(), f = engineFreq(st), oct = engineOctave();
+    voice.oscs.forEach(function(o) { o.frequency.setTargetAtTime(f, t, 0.03); });
+    if (voice.oct !== oct) { voice.oct = oct; voice.oscs.forEach(function(o, i) { o.detune.setValueAtTime((i ? 1 : -1) * engineDetune(oct), t); }); }
+    if (voice.pulseLfo) voice.pulseLfo.frequency.setTargetAtTime(pulseHz(st), t, 0.05);
+    voice.lp.frequency.setTargetAtTime(engineTone(st), t, 0.05);
+    // Only a few frames' smoothing, the same both ways, so it follows the
+    // pull itself (which the physics already ramps up without a jump).
+    voice.g.gain.setTargetAtTime(level, t, 0.05);
+    if (voice.out) voice.out.pan.setTargetAtTime(pan, t, 0.05);
+  }
+  function engineFree(key, voice) {
+    if (voice.synth) { engineVoices.delete(key); return; }  // the synthesiser fades it out
+    const t = now();
+    voice.g.gain.setTargetAtTime(0, t, 0.05);
+    voice.oscs.concat(voice.pulseLfo ? [voice.pulseLfo] : []).forEach(function(o) { try { o.stop(t + 0.4); } catch (e) {} });
+    engineVoices.delete(key);
+  }
+  const engineCost = { frames: 0, ms: 0, scan: 0, serve: 0, cars: 0 };  // what the loop costs (the check reports it)
+  // The focus narrows as the cars to hear grow (owner, 2026-12-11: "Narrow
+  // it down when the limit approaches?", then "make the automatic narrowing
+  // smooth with no thresholds"). A focus s times as wide voices about s^2 as
+  // many cars (the area it covers), so the cars there would be at the full
+  // width are about N = voiced / s^2. The width follows s = 1 / sqrt(1 + N /
+  // C), C the car limit (time constant SQUEEZE_TAU_S), which voices about
+  // N C / (N + C) cars: nearly all of them when few, rising smoothly towards
+  // C and never reaching it, with no threshold anywhere. The boost follows
+  // the width, so the cars stay as loud on average; the ones that fall
+  // silent are those furthest from the middle. If the limit is reached all
+  // the same, a new car more than twice as loud as the quietest voiced car
+  // takes its slot (one a frame), so the louder wins rather than whoever
+  // came first.
+  const SQUEEZE_TAU_S = 2;
+  let squeeze = 1, squeezeAt = 0, engineLimit = null, lastStopGain = null;
+  // Candidates pulling (or with a voice), hardest first; a place on screen
+  // is worked out only for those that could get or keep a voice.
+  function serve(list, kind, cap, keep, zoom, width) {
+    const boost = focusBoost(width);
+    // The quietest voiced car, which a louder newcomer may replace.
+    let quietKey = null, quietVoice = null, displaced = false, voiced = 0;
+    engineVoices.forEach(function(v, key) {
+      if (v.kind !== kind) return;
+      voiced++;
+      if (kind === "car" && v.audible != null && (!quietVoice || v.audible < quietVoice.audible)) { quietKey = key; quietVoice = v; }
+    });
+    // Over the limit (it was lowered): the quietest go, all at once.
+    if (voiced > cap && kind === "car") {
+      const over = [];
+      engineVoices.forEach(function(v, key) { if (v.kind === "car") over.push([key, v]); });
+      over.sort(function(a, b) { return (a[1].audible || 0) - (b[1].audible || 0); });
+      over.slice(0, voiced - cap).forEach(function(e) { engineFree(e[0], e[1]); unheardUntil.set(e[0], now() + 1); });
+      voiced = cap; quietVoice = null;
+    }
+    list.sort(function(a, b) { return b.st.force - a.st.force; });  // the loudest first
+    // New candidates placed a frame: six, skipping any found off screen in
+    // the last half second (zoomed in, most vehicles are off screen).
+    let free = cap - voiced, tries = 6;
+    const t = now();
+    list.forEach(function(p) {
+      let voice = engineVoices.get(p.obj);
+      if (!voice && (!p.st.moving || (free <= 0 && (!quietVoice || displaced)) || (unheardUntil.get(p.obj) || 0) > t || tries-- <= 0)) return;
+      // A voiced vehicle is placed again every third frame, a car every
+      // sixth (its pan glides), and a car's voice is driven every other frame.
+      const every = kind === "car" ? 6 : 3, frame = voice ? (voice.frame = (voice.frame || 0) + 1) : 0;
+      let at = voice && voice.at && frame % every ? voice.at : null;
+      if (!at) {
+        const q0 = performance.now();
+        at = CENTRE; try { at = placeOfPointSoon(pointAtDistance(p.st.gp, p.obj.dist)); } catch (e) {}
+        engineCost.place = (engineCost.place || 0) + performance.now() - q0; engineCost.places = (engineCost.places || 0) + 1;
+        if (voice) voice.at = at;
+      }
+      if (!heard(at)) { if (!voice) unheardUntil.set(p.obj, t + 0.5); return; }
+      const spot = option("onScreen") ? spotOf(at, width) : { gain: 1, r: 0 }, scale = zoom * spot.gain * (option("onScreen") ? boost : 1) * (kind === "car" ? CAR_TRIM : 1);  // buses too (owner, 2026-12-11)
+      const audible = Math.sqrt(Math.min(1, p.st.force)) * scale;
+      if (kind === "car" && !voice && audible < AUDIBLE) { unheardUntil.set(p.obj, t + 0.25); return; }
+      if (!voice && free <= 0) {
+        if (displaced || !quietVoice || !(audible > 2 * quietVoice.audible) || !engineVoices.has(quietKey)) { unheardUntil.set(p.obj, t + 0.25); return; }
+        engineFree(quietKey, quietVoice); keep.delete(quietKey); unheardUntil.set(quietKey, t + 1); free++; displaced = true;
+        engineCost.displaced = (engineCost.displaced || 0) + 1;
+      }
+      if (!voice) {
+        voice = engineVoice(at.pan, kind, p.st); voice.at = at; engineVoices.set(p.obj, voice); free--;
+        note(kind === "car" ? "engine-car" : "engine");
+        if (p.say) devSay("now", p.say());
+      }
+      keep.add(p.obj); voice.audible = audible;
+      const d0 = performance.now();
+      if (kind !== "car" || frame % 2 === 0 || !(p.st.throttle > 0) !== !(voice.lastThrottle > 0) || p.st.braking !== voice.lastBraking || !p.st.moving) { engineDrive(voice, p.st, at.pan, scale); voice.zoom = zoom; voice.spot = spot.gain; voice.r = spot.r; voice.width = width; voice.boost = scale / (zoom * spot.gain || 1); voice.force = p.st.force; }
+      voice.lastThrottle = p.st.throttle; voice.lastBraking = p.st.braking;
+      engineCost.drive = (engineCost.drive || 0) + performance.now() - d0;
+      // Let go once stopped: the engine fades and its voice is freed shortly after.
+      if (p.st.moving && (kind !== "car" || audible >= AUDIBLE / 2)) voice.quietSince = null;
+      else if (voice.quietSince === null) voice.quietSince = now();
+      else if (now() - voice.quietSince > 0.3) engineFree(p.obj, voice);
+    });
+  }
+  function engineFrame() {
+    engineLoop = 0;
+    const c0 = performance.now();
+    const on = ready() && document.visibilityState !== "hidden", busesOn = on && part("engines"), carsOn = on && part("carEngines"), crowdsOn = on && part("crowds") && !!recordings(), doorsOn = on && part("stops");
+    const buses = [], cars = [], keep = new Set();
+    if (busesOn) try {
+      routes.forEach(function(r) {
+        if (r.retiring) return;
+        (r.busStates || []).forEach(function(bs) {
+          if (bs.retiring || !Number.isFinite(bs.dist)) return;
+          const st = engineState(r.route && r.route.gridPath, bs, bs.dwelling || bs.transition, "bus");
+          if (st.moving || engineVoices.has(bs)) buses.push({ obj: bs, st: st, say: function() {
+            return "Route " + routeNumber(r) + " bus moving" + (bs.lastDepartureStopNid ? " from " + stopName(bs.lastDepartureStopNid) : "") + ": engine"; } });
+        });
+      });
+    } catch (e) {}
+    if (carsOn) try {
+      const live = window.privateCarTraffic && privateCarTraffic.liveCars ? privateCarTraffic.liveCars() : [];
+      for (let i = 0; i < live.length; i++) {
+        const c = live[i];
+        if (!c.path || !Number.isFinite(c.dist) || (!(c.speed > 0.01) && !engineVoices.has(c))) continue;
+        cars.push({ obj: c, st: engineState(c.path, c, false, "car") });
+      }
+    } catch (e) {}
+    const c1 = performance.now(); engineCost.scan += c1 - c0; engineCost.cars += cars.length;
+    const zoom = engineZoomGain(), width = focusWidth(), carCap = engineLimit != null ? engineLimit : synth ? MAX_ENGINES : NODE_CAR_CAP;
+    serve(buses, "bus", Infinity, keep, zoom, width);
+    serve(cars, "car", Math.max(0, carCap), keep, zoom, width * squeeze);
+    let carVoices = 0;
+    engineVoices.forEach(function(v) { if (v.kind === "car") carVoices++; });
+    const st = now(), sdt = Math.min(0.5, Math.max(0, st - (squeezeAt || st))); squeezeAt = st;
+    const wanted = carCap > 0 ? 1 / Math.sqrt(1 + carVoices / (squeeze * squeeze) / carCap) : 1;
+    squeeze += (wanted - squeeze) * (1 - Math.exp(-sdt / SQUEEZE_TAU_S));
+    engineVoices.forEach(function(voice, key) { if (!keep.has(key)) engineFree(key, voice); });
+    if (crowdsOn) crowdFrame(zoom, width); else crowdClear();
+    if (doorsOn) doorWatch();
+    // What the synthesiser's gains are now (it smooths with 50 ms), for the checks.
+    const ft = now(), fdt = Math.min(0.5, Math.max(0, ft - (engineCost.at || ft))); engineCost.at = ft;
+    engineVoices.forEach(function(v) { if (v.synth && v.t) v.gain += (v.t[2] - v.gain) * (1 - Math.exp(-fdt / 0.05)); });
+    synthSend();
+    engineCost.serve += performance.now() - c1;
+    if (busesOn || carsOn || crowdsOn || doorsOn || engineVoices.size) engineLoop = requestAnimationFrame(engineFrame);
+    else synthSend();  // none left: the synthesiser fades the rest
+    engineCost.frames++; engineCost.ms += performance.now() - c0;
+  }
+  // Started from update() (every 250 ms) when there may be engines to play;
+  // the loop itself stops when the sound, the part or the tab goes away.
+  function engines() {
+    if (!engineLoop && ready() && (part("engines") || part("carEngines") || part("crowds") || part("stops")) && document.visibilityState !== "hidden") engineLoop = requestAnimationFrame(engineFrame);
+  }
+  // ---- The crowds -------------------------------------------------------------
+  // Talk at each stop with people waiting (owner, 2026-12-12: the city's
+  // state, heard, rather than events to count; the recordings below). Its
+  // gain goes with the square root of how many wait (CROWD_FULL at most), as
+  // independent voices add in power. Its mood follows restlessness r = u^2 /
+  // (1 + u^2), u the longest wait over its headway (watch()): happy at 0,
+  // worried at 0.5 (one headway), irritated towards 1 (0.9 at three).
+  // Placed and heard like the engines, with the zoom and the focus (at the
+  // plain width, with its boost); at most CROWD_CAP, the loudest.
+  // Voices carry a shorter way than engines (owner, 2026-12-13: "the human
+  // voices will need more focused sound range than cars, as they in reality
+  // are heard from a much lower distance"; "use existing focus code as for
+  // cars, but change the parameter"): the cars' focus, at the width
+  // CROWD_FOCUS_WIDTH instead of FOCUS_WIDTH, with its boost.
+  const CROWD_PEAK = 0.0015, CROWD_FULL = 60, CROWD_CAP = 6, CROWD_FOCUS_WIDTH = 0.4, CROWD_PER_TALK = 5, CROWD_STAY = 2, CROWD_MIN_TALKERS = 2;
+  let crowdTalks = 0, crowdHeard = 0;
+  let crowdVoices = new Map();
+  function restlessness(u) { return u > 0 ? u * u / (1 + u * u) : 0; }
+  function crowdFrame(zoom, width) {
+    const cw = Math.min(width, CROWD_FOCUS_WIDTH), boost = focusBoost(cw), on = option("onScreen"), cand = [];
+    crowds.forEach(function(c, stop) {
+      const v = crowdVoices.get(stop), frame = v ? (v.frame = (v.frame || 0) + 1) : 0;
+      let at = v && v.at && frame % 6 ? v.at : null;
+      if (!at) { at = CENTRE; try { at = placeOfPointSoon(stopPoint(stop)); } catch (e) {} }
+      if (!heard(at)) return;
+      // A conversation needs two (owner, 2026-12-13: "one traveler seems to
+      // run multiple tracks at once"): a lone traveller is silent.
+      if (c.n < CROWD_MIN_TALKERS) return;
+      const spot = on ? spotOf(at, cw) : { gain: 1, r: 0 }, r = restlessness(c.u);
+      const level = CROWD_PEAK * Math.sqrt(Math.min(c.n, CROWD_FULL)) * zoom * spot.gain * (on ? boost : 1);
+      if (!v && level < ENGINE_PEAK * AUDIBLE) return;
+      cand.push({ stop: stop, c: c, at: at, r: r, level: level, spot: spot.gain });
+    });
+    // A stop that is talking keeps its voice unless another is twice as loud
+    // (CROWD_STAY), so the talk does not hop between stops as people arrive
+    // or the map moves (each hop cut a phrase and started a new pair).
+    const rank = function(x) { const v = crowdVoices.get(x.stop); return x.level * (v && (v.rec || v.t) ? CROWD_STAY : 1); };
+    cand.sort(function(a, b) { return rank(b) - rank(a); });
+    const keep = new Set();
+    // About one conversation per CROWD_PER_TALK travellers waiting within
+    // hearing, all stops together (owner, 2026-12-13: "If there are 5 of them
+    // on a bus stop, around one conversation should be played. Not 5"): the
+    // loudest stops talk, the rest are silent. The count moves only when the
+    // travellers are 0.7 of a conversation past it, so it does not flicker.
+    const heardN = cand.reduce(function(a, x) { return a + x.c.n; }, 0), want = heardN / CROWD_PER_TALK;
+    if (!(Math.abs(want - crowdTalks) <= 0.7)) crowdTalks = Math.round(want);
+    crowdHeard = heardN;
+    cand.slice(0, Math.min(CROWD_CAP, Math.max(cand.length ? 1 : 0, crowdTalks))).forEach(function(x) {
+      let v = crowdVoices.get(x.stop);
+      if (!v) { v = { id: ++synthId, kind: "crowd", frame: 0 }; crowdVoices.set(x.stop, v); note("crowd"); }
+      keep.add(x.stop);
+      Object.assign(v, { at: x.at, level: x.level, n: x.c.n, restless: x.r, spot: x.spot, zoom: zoom });
+      if (v.rec && v.rec.style !== crowdStyle()) recStop(v);
+      if (!v.rec) recVoice(v);
+      if (v.frame % 4 === 0 || !v.recSet) recSet(v, x.level, x.r, x.at.pan);
+    });
+    crowdVoices.forEach(function(v, k) { if (!keep.has(k)) { if (v.rec) recStop(v, true); crowdVoices.delete(k); } });
+  }
+  function crowdClear() { crowdVoices.forEach(function(v) { if (v.rec) recStop(v); }); crowdVoices.clear(); }
+  // ---- Recorded crowds ------------------------------------------------------
+  // Recordings of people talking (owner, 2026-12-12: ChatGPT's ElevenLabs
+  // takes, "Ok, let's try"; assets/audio/crowd/PROVENANCE.md); silent
+  // until they load. The synthesised murmur is gone (owner, 2026-12-13: "why
+  // don't we just drop the 'Recorded crowds' off mode"). Only two moods
+  // talk, happy and irritated; between them is silence, the worried wait (owner, 2026-12-13: "silence
+  // will mean being worried ... change smoothly how much they talk with
+  // peaks at both ends and a silent middle"). Each crowd has a happy and an
+  // irritated pair of voices, each a random take, at 0.95 to 1.05 times speed
+  // (so a take heard at two stops is two voices).
+  // The conversation is put together live, phrase by phrase (owner: "please
+  // randomize the conversation parts and we can use different length pauses
+  // for it as well. Better to stay silent for a while than keep repeating"):
+  // the phrases are the stretches between a take's pauses (listed by
+  // tools/crowd-audio.cjs). After each phrase or silence the pair decides
+  // whether to speak, with the chance exp(-(d/0.28)^2), d the restlessness's
+  // distance from its end (0 happy, 1 irritated): always at its end, 4%
+  // halfway. Speaking, it says the phrase that followed in the take three
+  // times in four (CROWD_RUN_ON), else a random one, but never one it said in
+  // the last CROWD_NO_REPEAT_S; with none left it stays silent. Each phrase
+  // or silence is followed by a pause of random length, longer for happy
+  // talk than for irritated (CROWD_PAUSE_S: 1-3 s and 0.4-1.4 s, owner: "too
+  // erratic. It should be slower and more pauses"); a silence lasts 2 s.
+  // The talk is heard without its words (owner: "we don't need words, even
+  // made up, to make it sound like a talk"), in one of two styles, the
+  // developer setting "Crowd voice" (CROWD_VOICE_SETTING):
+  // - wall: the take through three 400 Hz lowpass stages, as neighbours
+  //   heard through a wall: its melody, rhythm and mood stay; each take's
+  //   `wall` gain (tools/crowd-audio.cjs) brings it back to -23 LUFS after
+  //   them;
+  // - hum, the default (owner, 2026-12-12: "I like the hummed one, it fits
+  //   the game audio style"; 2026-12-14, after trying a mumble between the
+  //   two: "Let's stay with the hum"): the take's pitch and loudness followed
+  //   by a tone shaped by the mood (<take>-hum.ogg, -23 LUFS;
+  //   tools/crowd-audio.cjs).
+  // The hum is softened above 6 kHz here (owner: "sound a bit
+  // clearer"). No room: dry, as out of doors (owner, 2026-12-13: "Could you
+  // decrease the reverb so they feel like outside?"). Only the style in use
+  // is loaded, decoded at 12 kHz (nothing in either is above 4 kHz), 4.6 MB a
+  // 95 s hum.
+  // CROWD_REC_GAIN: 6.7 would make a happy crowd as loud as the old murmur
+  // at the same level (the murmur measured -40.5 LUFS at level 0.02, a take
+  // is -23 LUFS: 10^(-17.5/20) / 0.02 = 6.7). It was twice that, then a
+  // quarter of that (owner, 2026-12-13: "The talks anyway are far too loud
+  // compared to the cars. Like 4x or something"): 3.35, 12 dB down. An
+  // irritated crowd is 3 dB louder (CROWD_MOOD_LEVEL).
+  const CROWD_MOODS = ["happy", "irritated"], CROWD_REC_GAIN = 3.35, CROWD_REC_MAX = 0.6, CROWD_MOOD_LEVEL = [1, 1.41], CROWD_TALK_W = 0.28, CROWD_RATE_SPREAD = 0.05;
+  const CROWD_NO_REPEAT_S = 75, CROWD_PAUSE_S = [[1, 3], [0.4, 1.4]], CROWD_SILENCE_S = 2, CROWD_RUN_ON = 0.75, CROWD_AHEAD_S = 0.3, CROWD_EDGE_S = 0.04;
+  const CROWD_WALL_STAGES = 3, CROWD_HUM_LOWPASS_HZ = 6000, CROWD_DECODE_RATE = 12000;
+  const CROWD_VOICE_SETTING = "soundCrowdVoice", CROWD_STYLES = ["wall", "hum"], CROWD_STYLE_DEFAULT = 1;
+  const crowdRecs = {}, crowdRecLoading = {}, crowdRecFailed = {}, crowdBuses = {};
+  let crowdRecFormat = null;
+  function crowdStyleIndex() {
+    let v = CROWD_STYLE_DEFAULT;
+    try { const s = window.GoodServiceProgress && GoodServiceProgress.setting(CROWD_VOICE_SETTING); if (typeof s === "number") v = s; } catch (e) {}
+    return Math.max(0, Math.min(CROWD_STYLES.length - 1, Math.round(v)));
+  }
+  function crowdStyle() { return CROWD_STYLES[crowdStyleIndex()]; }
+  function recordings() {
+    const st = crowdStyle();
+    if (!crowdRecs[st]) loadCrowdRecordings(st);
+    return crowdRecs[st] || null;
+  }
+  function crowdDecode(c, b) {
+    // At 12 kHz where the browser can, else at the context's own rate. The
+    // callback form, which every browser has (older Safari has no promise).
+    const dec = function(x, data) { return new Promise(function(res, rej) { const p = x.decodeAudioData(data, res, rej); if (p && p.catch) p.catch(rej); }); };
+    let off = null;
+    try { off = new OfflineAudioContext(1, 1, CROWD_DECODE_RATE); } catch (e) {}
+    return off ? dec(off, b.slice(0)).catch(function() { return dec(c, b); }) : dec(c, b);
+  }
+  function crowdBusFor(c, st) {
+    let node = c.createGain(), head = node;
+    if (st === "wall") {
+      const hz = (window.GOOD_SERVICE_CROWD && window.GOOD_SERVICE_CROWD.wallHz) || 400;
+      for (let k = 0; k < CROWD_WALL_STAGES; k++) { const f = c.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = hz; f.Q.value = Math.SQRT1_2; node.connect(f); node = f; }
+    } else { const f = c.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = CROWD_HUM_LOWPASS_HZ; f.Q.value = 0.5; node.connect(f); node = f; }
+    node.connect(master);
+    return head;
+  }
+  // The phrases between a take's pauses, with a little of each pause round
+  // them (the pauses are digital silence, so the cuts make no click).
+  function crowdPhrases(pauses) {
+    const out = [], mid = function(q) { return (q[0] + q[1]) / 2; };
+    for (let i = 0; i + 1 < pauses.length; i++) {
+      const a = Math.max(pauses[i][1] - CROWD_EDGE_S, mid(pauses[i])), e = Math.min(pauses[i + 1][0] + CROWD_EDGE_S, mid(pauses[i + 1]));
+      if (e - a > 0.15) out.push([a, e]);
+    }
+    return out;
+  }
+  // The copies come in scripts (assets/runtime/audio/crowd/crowd-<style>-
+  // <format>.js, base64), which load even in a page opened from a file,
+  // where fetching an audio file is refused (owner, 2026-12-13: the game
+  // opened from a file played the murmur). The script's hash is in its
+  // address, so a new one is never an old cached copy.
+  function crowdBundle(key) {
+    const d = window.GOOD_SERVICE_CROWD, have = function() { return window.GOOD_SERVICE_CROWD_AUDIO && window.GOOD_SERVICE_CROWD_AUDIO[key]; };
+    if (have()) return Promise.resolve(have());
+    const b = d.bundles && d.bundles[key];
+    if (!b) return Promise.reject(new Error(key));
+    return new Promise(function(res, rej) {
+      const el = document.createElement("script");
+      el.src = d.dir + b[0] + "?v=" + b[1];
+      el.onload = function() { if (have()) res(have()); else rej(new Error(key)); };
+      el.onerror = function() { rej(new Error(key)); };
+      (document.head || document.documentElement).appendChild(el);
+    });
+  }
+  function crowdBytes(b64) {
+    const s = atob(b64), a = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+    return a.buffer;
+  }
+  function loadCrowdRecordings(st) {
+    const d = window.GOOD_SERVICE_CROWD;
+    st = st || crowdStyle();
+    if (!d || crowdRecLoading[st] || !ctx || typeof atob !== "function") return;
+    crowdRecLoading[st] = true;
+    const c = ctx, sx = st === "wall" ? 1 : d.humStretch || 1;
+    // Every take of the style in one format: Ogg Opus, or AAC where the
+    // browser cannot decode that (Safari before 17, older iOS).
+    const all = function(ext) {
+      return crowdBundle(st + ext).then(function(data) {
+        const got = {}, jobs = [];
+        CROWD_MOODS.forEach(function(m) {
+          got[m] = [];
+          (d.files[m] || []).forEach(function(f) {
+            const pauses = (f.pauses || []).map(function(q) { return [q[0] * sx, q[1] * sx]; });  // the hum is slower
+            if (!data[f.take]) throw new Error(f.take);
+            jobs.push(crowdDecode(c, crowdBytes(data[f.take])).then(function(buf) {
+              got[m].push({ buf: buf, k: st === "wall" ? f.wall : 1, take: f.take, phrases: crowdPhrases(pauses) });
+            }));
+          });
+        });
+        return Promise.all(jobs).then(function() { crowdRecFormat = ext; try { delete window.GOOD_SERVICE_CROWD_AUDIO[st + ".ogg"]; delete window.GOOD_SERVICE_CROWD_AUDIO[st + ".m4a"]; } catch (e) {} return got; });  // the text is no longer needed
+      });
+    };
+    all(".ogg").catch(function() { return all(".m4a"); }).then(function(got) {
+      if (ctx !== c || !CROWD_MOODS.every(function(m) { return got[m].length; })) return;
+      CROWD_MOODS.forEach(function(m) { got[m].sort(function(a, b) { return a.take < b.take ? -1 : 1; }); });
+      crowdBuses[st] = crowdBusFor(c, st);
+      crowdRecs[st] = got;
+    }).catch(function() { crowdRecFailed[st] = true; });
+  }
+
+  function crowdTalk(r) { return [r, 1 - r].map(function(d) { return Math.exp(-Math.pow(d / CROWD_TALK_W, 2)); }); }
+  // What each take has said and when, shared by every pair using it, so a
+  // new pair (another stop, or the same one again) does not repeat it.
+  const crowdSaid = {};
+  let crowdVoicesMade = 0;
+  function recVoice(v) {
+    crowdVoicesMade++;
+    const st = crowdStyle(), set = crowdRecs[st], rate = 1 + (Math.random() * 2 - 1) * CROWD_RATE_SPREAD;
+    const pan = typeof ctx.createStereoPanner === "function" ? ctx.createStereoPanner() : null, out = pan || ctx.createGain(), t = now();
+    out.connect(crowdBuses[st]);
+    v.rec = { style: st, pan: pan, out: out, rate: rate, layers: CROWD_MOODS.map(function(m, i) {
+      const take = set[m][Math.floor(Math.random() * set[m].length)], g = ctx.createGain();
+      g.gain.value = 0; g.connect(out);
+      return { mood: i, g: g, buf: take.buf, k: take.k, take: take.take, phrases: take.phrases, said: crowdSaid[st + take.take] || (crowdSaid[st + take.take] = {}), last: -1, next: t + Math.random(), onUntil: 0, count: 0, srcs: [] };
+    }) };
+    v.recSet = false;
+  }
+  // The next phrase to say: the one after the last half the time, else a
+  // random one; never one said in the last CROWD_NO_REPEAT_S (-1: none left).
+  function recPick(L, at) {
+    const fresh = function(i) { return !(L.said[i] > at - CROWD_NO_REPEAT_S); };
+    if (L.last >= 0 && L.last + 1 < L.phrases.length && fresh(L.last + 1) && Math.random() < CROWD_RUN_ON) return L.last + 1;
+    const free = []; for (let i = 0; i < L.phrases.length; i++) if (fresh(i)) free.push(i);
+    return free.length ? free[Math.floor(Math.random() * free.length)] : -1;
+  }
+  // Schedules what each pair says until CROWD_AHEAD_S from now.
+  function recTalk(v, p, t) {
+    const rate = v.rec.rate;
+    v.rec.layers.forEach(function(L, i) {
+      while (L.next < t + CROWD_AHEAD_S) {
+        const at = Math.max(L.next, t), pr = CROWD_PAUSE_S[L.mood], pause = pr[0] + Math.random() * (pr[1] - pr[0]);
+        // One conversation at a stop: not while the other pair is talking.
+        const other = v.rec.layers[1 - i];
+        if (other.onUntil > at) { L.next = other.onUntil + pause; continue; }
+        const k = Math.random() < p[i] ? recPick(L, at) : -1;
+        if (k < 0) { L.next = at + CROWD_SILENCE_S + pause; continue; }
+        const ph = L.phrases[k], s = ctx.createBufferSource(), len = (ph[1] - ph[0]) / rate;
+        s.buffer = L.buf; s.playbackRate.value = rate; s.connect(L.g); s.start(at, ph[0], ph[1] - ph[0]);
+        s.onended = function() { const j = L.srcs.indexOf(s); if (j >= 0) L.srcs.splice(j, 1); try { s.disconnect(); } catch (e) {} };
+        L.srcs.push(s); L.said[k] = at; L.last = k; L.count++; L.onUntil = at + len; L.next = at + len + pause;
+      }
+    });
+  }
+  function recSet(v, level, r, pan) {
+    const p = crowdTalk(r), t = now();
+    v.recTalk = p;
+    recTalk(v, p, t);
+    v.recGains = v.rec.layers.map(function(L, i) {
+      const g = Math.min(CROWD_REC_MAX, level * CROWD_REC_GAIN * CROWD_MOOD_LEVEL[i] * L.k);  // at most CROWD_REC_MAX: peaks under full scale
+      L.g.gain.setTargetAtTime(g, t, 0.08);
+      return g;
+    });
+    if (v.rec.pan) v.rec.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan || 0)), t, 0.08);
+    v.recSet = true;
+  }
+  // A voice leaving the talk finishes the phrase it is saying (soft); turned
+  // off or changing style, it stops at once.
+  function recStop(v, soft) {
+    const rec = v.rec, t = now(); v.rec = null; v.recGains = null; v.recTalk = null;
+    let end = t;
+    rec.layers.forEach(function(L) {
+      L.next = Infinity;
+      const at = soft ? Math.max(t, L.onUntil) : t; end = Math.max(end, at);
+      L.g.gain.setTargetAtTime(0, at, 0.08);
+      L.srcs.slice().forEach(function(s) { try { s.stop(at + 0.6); } catch (e) {} });
+    });
+    setTimeout(function() { try { rec.out.disconnect(); } catch (e) {} }, (end - t) * 1000 + 1000);
+  }
+
+  // For listening (tools, renders): one vehicle pulling away from a stop
+  // with the game's own physics constants, up to top speed: a bus, or a car
+  // of the given length in metres (the car profile's pull).
+  function rev(pan, metres) {
+    // Scheduled ahead on the audio clock (20 ms steps), so it also renders offline.
+    const car = metres > 0, tile = typeof TILE !== "undefined" ? TILE : 34, len = car ? metres * tile / 6 : busLength(), mass = Math.pow(len / busLength(), MASS_EXPONENT);
+    const st = { throttle: 0, force: 0, v: 0, size: sizeNote(len), kind: car ? "car" : "bus" }, voice = nodeVoice(pan || 0, st.kind, st), t0 = now();
+    let top = 70, pull = 15, jerk = 15, busPull = 15; try { top = MAX_SPEED; pull = busPull = ACCEL; jerk = PULL_AWAY_JERK; } catch (e) {}
+    if (car) try { const m = privateCarTraffic.carMotion(); top = m.maxSpeed; pull = m.accel; jerk = m.jerk; } catch (e) {}
+    // Pull away to top speed, cruise for CRUISE seconds, then slow to a stop.
+    const CRUISE = 2, BRAKE = 2 * tile / 6;
+    let speed = 0, a = 0, t = 0, topAt = null, phase = "pull";
+    for (; t < 30; t += 0.02) {
+      if (phase === "pull") { a = Math.min(pull, a + jerk * 0.02); speed = Math.min(top, speed + a * 0.02); if (speed >= top) { phase = "cruise"; topAt = t; a = 0; } }
+      else if (phase === "cruise") { if (t - topAt >= CRUISE) phase = "brake"; }
+      else { speed = Math.max(0, speed - BRAKE * 0.02); if (speed <= 0) break; }
+      st.throttle = a / pull; st.force = tractionForce(a, speed, mass, phase === "brake", busPull); st.v = speed / top;
+      const at = t0 + t;
+      voice.oscs.forEach(function(o) { o.frequency.setValueAtTime(engineFreq(st), at); });
+      if (voice.pulseLfo) voice.pulseLfo.frequency.setValueAtTime(pulseHz(st), at);
+      voice.lp.frequency.setValueAtTime(engineTone(st), at);
+      voice.g.gain.setValueAtTime(ENGINE_PEAK * Math.sqrt(Math.min(1, st.force)), at);
+    }
+    voice.g.gain.setTargetAtTime(0, t0 + t, 0.05);
+    voice.oscs.concat(voice.pulseLfo ? [voice.pulseLfo] : []).forEach(function(o) { o.stop(t0 + t + 0.5); });
+  }
+
+
+  // Called often: schedules the band ahead, keeps the levels to the parts
+  // and the section, and reads the waiting crowd.
+  function update() {
+    if (!ctx) return;
+    devTidy();
+    schedule();
+    levels();
+    engines();
+    watch();
+  }
+
+  // ---- The band ----------------------------------------------------------------
+  // A lo-fi road-trip band, after the owner's reference (made on the road,
+  // cheap drum machine, warm synth bass, organ and melodica, tape wobble),
+  // but every pattern here is our own and every tune is made up on the spot.
+  // It plays in sections of a few bars, each choosing its own drum groove,
+  // bass line, keys style and melody, so the music keeps changing:
+  //   drift  pad, sparse keys, a little melody   (4 bars)
+  //   walk   light drums, bass, keys             (8 bars)
+  //   ride   full drums, bass, keys, melody      (8 bars)
+  //   glide  no drums, bass, melody over the pad (4 bars)
+  //   hush   nothing but the stops and the road (4 bars)
+  //   rag    the map's rag (its theme, below; public domain,
+  //          maps/rag-phrases.js), a phrase at its own tempo: its melody on
+  //          the melodica, its bass, its offbeat chords on the organ, a
+  //          light two-beat drum part. After a better score tier, or after
+  //          a long calm (RAG_GAP_S, RAG_CALM_S, RAG_CHANCE).
+  // When calm the chords are the theme's, one a bar; otherwise the chord
+  // moves every two bars (the common-tone network above). Trouble
+  // loosens it: hits drift off the grid and drop out, notes go out of tune,
+  // and above 0.3 the band leaves it to the pad (drift) until it heals.
+  const SECTIONS = {
+    drift: { len: 4, pad: 1, drums: 0, bass: 0, keys: 0.5, melody: 0.5, next: ["walk", "glide", "walk"] },
+    walk: { len: 8, pad: 0.35, drums: 0.6, bass: 1, keys: 1, melody: 0, next: ["ride", "ride", "drift", "hush"] },
+    ride: { len: 8, pad: 0, drums: 1, bass: 1, keys: 0.8, melody: 1, next: ["ride", "glide", "walk", "hush"] },
+    glide: { len: 4, pad: 0.9, drums: 0, bass: 0.8, keys: 0.3, melody: 1, next: ["walk", "ride", "hush"] },
+    // Silence but for the stops and the road: a rest from the band.
+    hush: { len: 4, pad: 0, drums: 0, bass: 0, keys: 0, melody: 0, next: ["drift", "glide", "walk"] },
+    // A phrase of the map's rag (maps/rag-phrases.js, public domain):
+    // its own melody, bass and chords; its length is the phrase's.
+    rag: { len: 4, pad: 0, drums: 0.6, bass: 1, keys: 1, melody: 1, next: ["glide", "drift", "walk"] }
+  };
+  // Sixteen steps a bar: kick, snare, hat.
+  const GROOVES = [
+    { k: "x.......x.x.....", s: "....x.......x...", h: "x.x.x.x.x.x.x.x." },
+    { k: "x......x..x.....", s: "....x.......x..x", h: "..x...x...x...x." },
+    { k: "x.....x...x..x..", s: "....x.......x...", h: "x.xxx.xxx.xxx.xx" },
+    { k: "x.......x.......", s: "....x..x....x...", h: "x...x.x.x...x.x." },
+    { k: "x..x......x.....", s: "....x.......x.x.", h: "xx.xxx.xxx.xxx.x" }
+  ];
+  // A bossa nova, for a theme tune that asks for one (Odeon, Tico-Tico:
+  // owner, 2026-12-14): the kick and bass on the dotted beat, the rim on the
+  // clave's five strokes, soft even eighths on the hat.
+  const BOSSA = { k: "x.....x.x.....x.", s: "x..x..x...x..x..", h: "x.x.x.x.x.x.x.x.", rim: true };
+  const BOSSA_BASS = [[0, "R", 6], [6, "5", 2], [8, "5", 6], [14, "R", 2]];
+  // Swing, for a jazz theme (owner, 2026-12-14): a soft kick on every beat,
+  // the rim on two and four, the hat's "ding, ding-a ding", a walking bass;
+  // each beat's second eighth falls two thirds of the way through it.
+  const SWING = { k: "x...x...x...x...", s: "....x.......x...", h: "x...x.x.x...x.x.", rim: true, swing: true };
+  const SWING_BASS = [[0, "R", 4], [4, "3", 4], [8, "5", 4], [12, "8", 4]];
+  // Bass lines: [step, note (R root, 3 third, 5 fifth, 8 octave), length in steps].
+  const BASSLINES = [
+    [[0, "R", 3], [3, "R", 1], [6, "5", 2], [8, "R", 3], [11, "8", 1], [14, "5", 2]],
+    [[0, "R", 6], [8, "5", 4], [12, "3", 2], [14, "5", 2]],
+    [[0, "R", 2], [2, "R", 1], [4, "8", 2], [7, "R", 1], [10, "5", 2], [12, "R", 4]],
+    [[0, "R", 4], [6, "R", 1], [7, "3", 1], [8, "5", 4], [13, "8", 1], [14, "5", 2]]
+  ];
+  const KEY_STYLES = ["skank", "arp", "organ"];
+  const PENTA = [0, 2, 4, 7, 9];
+  // The band's level against the cues (owner, 2026-12-09: "it could be
+  // quieter too"): about 6 dB under the first band.
+  const BAND = 0.5;
+  let stepS = 60 / 84 / 4, seqOrigin = 0, nextStep = 0, section = null, sectionBar = 0, nextSection = null;
+  let plan = null, ragNow = null, ragIndex = 0, lastRagAt = -1e9;
+  const RAG_GAP_S = 150, RAG_CHANCE = 0.2;
+  function rags() { return Array.isArray(window.GOOD_SERVICE_RAGS) ? window.GOOD_SERVICE_RAGS : []; }
+  let groove = GROOVES[0], bassline = BASSLINES[0], keyStyle = "skank", motif = null, chordHeldUntil = 0, drumBus = null;
+  function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
+  function barS() { return stepS * 16; }
+  function nextEighth(t) { if (!seqOrigin) return t; const e = stepS * 2; return seqOrigin + Math.ceil((t - seqOrigin) / e) * e; }
+  function retime() {
+    const s2 = 60 / climate.bpm / 4;
+    if (ctx && seqOrigin) { seqOrigin = seqOrigin + nextStep * stepS - nextStep * s2; }
+    stepS = s2;
+  }
+  // ---- The map's theme --------------------------------------------------------
+  // One rag per map (owner, 2026-12-10: "once we decide to use one, we could
+  // use it as a motive multiple times ... Maybe one song per map"). The map's
+  // place in the course picks it (consecutive maps differ). While calm
+  // (tension under 0.3) the band takes from its first strain, at half speed
+  // (a rag bar of 2/4 becomes a band bar):
+  // - harmony: the chord of each of its eight bars, one a bar, in turn;
+  // - melody: the melodica's phrases are the tune of the bar now sounding,
+  //   plain, thinned, or (now and then) the generated motif fitted to it;
+  // - comping: the skank keys hit where the rag's left hand does.
+  // The phrase itself, at its own tempo, is the reward: a better score tier
+  // on the map, or a long calm (RAG_CALM_S with the tension under 0.3,
+  // lastTenseAt; it read the old trouble events' clock, gone since
+  // 2026-12-12, which threw in every bar after a calm 150 s and left the
+  // band repeating one bar: owner, 2026-12-14, "the music tends to stuck in a
+  // short loop").
+  let theme = null, themeBar = 0, themeVariant = "plain", lastTenseAt = -1e9, barErrors = 0;
+  const RAG_CALM_S = 90;
+  function themeOn() { return !!theme && part("theme"); }
+  function themeNow() { return themeOn() && level() < 0.3; }
+  function courseRank(id) {
+    try {
+      const ids = []; MAP_LIBRARY.forEach(function(level) { level.forEach(function(p) { const m = /map-(\d+)/.exec(p); if (m) ids.push(m[1]); }); });
+      return ids.indexOf(String(id));
+    } catch (e) { return -1; }
+  }
+  // tune: the bar's on-beat tune notes, for a piece whose left hand plays
+  // no full chords (open fifths, a bass line: tuneHarmony in its phrase).
+  function chordOfBar(bass, chords, tune) {
+    const count = {};
+    bass.forEach(function(n) { const pc = ((n[1] % 12) + 12) % 12; count[pc] = (count[pc] || 0) + 2; });
+    chords.forEach(function(c) { c[1].forEach(function(m) { const pc = ((m % 12) + 12) % 12; count[pc] = (count[pc] || 0) + 1; }); });
+    (tune || []).forEach(function(n) { const pc = ((n[1] % 12) + 12) % 12; count[pc] = (count[pc] || 0) + 1; });
+    const pcs = Object.keys(count).map(Number);
+    if (!pcs.length) return null;
+    const has = function(p) { return count[((p % 12) + 12) % 12] > 0; };
+    // The root: the note the others make a triad (and seventh) over.
+    let root = pcs[0], best = -1;
+    pcs.forEach(function(r) {
+      const sc = (has(r + 4) || has(r + 3) ? 2 : 0) + (has(r + 7) ? 2 : 0) + (has(r + 10) ? 1 : 0) + (bass.length && ((bass[0][1] % 12) + 12) % 12 === r ? 0.5 : 0);
+      if (sc > best) { best = sc; root = r; }
+    });
+    // No triad (a unison run, passing notes only): the bar keeps the chord
+    // around it.
+    if (best < 3) return null;
+    let r0 = root; while (r0 < 43) r0 += 12; while (r0 > 54) r0 -= 12;
+    // Chord tones only (passing notes left out), one third, at most three.
+    const iv = function(pc) { return ((pc - root) % 12 + 12) % 12; };
+    const third = (count[(root + 4) % 12] || 0) >= (count[(root + 3) % 12] || 0) ? 4 : 3;
+    const ORDER = [third, 7, 10, 11, 9, 2];
+    const others = pcs.filter(function(p) { return ORDER.indexOf(iv(p)) >= 0; }).sort(function(a, b) { return ORDER.indexOf(iv(a)) - ORDER.indexOf(iv(b)); }).slice(0, 3)
+      .map(function(p) { const i = ((p - root) % 12 + 12) % 12; return r0 + i + (i < 5 ? 12 : 0); }).sort(function(a, b) { return a - b; });
+    // Four notes, like the other chords (the pad has a voice pair for each).
+    const notes = [r0].concat(others);
+    [r0 + 12, r0 + 19, r0 + 24].forEach(function(m) { if (notes.length < 4 && notes.indexOf(m) < 0) notes.push(m); });
+    return { name: "theme", mood: 0, notes: notes.sort(function(a, b) { return a - b; }) };
+  }
+  // A tune's bar is r.bar steps (8, two beats, unless it says otherwise: a
+  // waltz has 12); at half speed only its first eight steps fit a band bar,
+  // so a longer bar lends the band its chord and its first two beats of tune.
+  function buildTheme(r) {
+    const lead = r.lead || 0, L = r.bar || 8, harmony = [], cells = [], comp = [];
+    const inBar = function(b) { const lo = (b + lead) * L; return function(n) { return n[0] >= lo && n[0] < lo + L; }; };
+    for (let b = 0; b < 8; b++) {
+      const lo = (b + lead) * L, bass = r.bass.filter(inBar(b)), ch = r.chords.filter(inBar(b));
+      harmony.push(chordOfBar(bass, ch, r.tuneHarmony ? r.melody.filter(inBar(b)).filter(function(n) { return r.tuneHarmony === "all" || n[0] % 4 === 0; }) : null));
+      cells.push(r.melody.filter(inBar(b)).filter(function(n) { return n[0] - lo < 8; }).map(function(n) { return [n[0] - lo, n[1], n[2]]; }));
+      comp.push(ch.map(function(c) { return (c[0] - lo) * 2; }));
+    }
+    // A bar without its own chord keeps the one before (the first, the first found).
+    const first = harmony.find(Boolean) || CHORDS[0];
+    for (let b = 0; b < 8; b++) if (!harmony[b]) harmony[b] = b ? harmony[b - 1] : first;
+    const top = Math.max.apply(null, r.melody.map(function(n) { return n[1]; }));
+    return { rag: r, harmony: harmony, cells: cells, comp: comp, octave: top > 86 ? -12 : 0 };
+  }
+  // A tune's name, composer and year (a traditional tune has none).
+  function tuneName(r) { return r.title + " (" + (r.composer || "Scott Joplin") + (r.year ? ", " + r.year : "") + ")"; }
+  // Developer mode can pick any tune as the theme, to hear how each fits
+  // (owner, 2026-12-12); 0 is the map's own.
+  const THEME_SETTING = "soundThemeTune";
+  function themePick() {
+    let v = 0; try { v = Number(window.GoodServiceProgress && GoodServiceProgress.setting(THEME_SETTING)) || 0; } catch (e) {}
+    return Math.max(0, Math.min(rags().length, Math.round(v)));
+  }
+  function readTheme() {
+    const list = rags(); let id = null;
+    try { id = currentMapId(); } catch (e) {}
+    const rank = courseRank(id), pickNo = themePick();
+    // A course map's tune is the one docs/THEME_MATCHING.md gives it (maps/theme-tunes.js;
+    // owner, 2026-12-14); any other map, its catalogue rank's.
+    const named = window.GOOD_SERVICE_THEME_TUNES && GOOD_SERVICE_THEME_TUNES[id];
+    const own = named && list.find(function(r) { return r.id === named; }) || (list.length && rank >= 0 ? list[rank % list.length] : null);
+    theme = pickNo ? buildTheme(list[pickNo - 1]) : own ? buildTheme(own) : null;
+    themeBar = 0;
+    if (theme) devSay("news", "Theme of this map: " + tuneName(theme.rag));
+  }
+  // A chord held for two bars from now (a score, the trouble healed).
+  function holdChord(c, glide) { setChord(c, glide); chordHeldUntil = now() + barS() * 2; }
+  function startBand() {
+    drumBus = ctx.createBiquadFilter(); drumBus.type = "lowpass"; drumBus.frequency.value = 5200; drumBus.Q.value = 0.5;
+    const dg = ctx.createGain(); dg.gain.value = 0.8; drumBus.connect(dg); dg.connect(master);
+    const len = ctx.sampleRate; noise = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = noise.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    retime(); seqOrigin = now() + 0.2; nextStep = 0;
+    startSection("drift");
+  }
+  function startSection(name) {
+    section = Object.assign({ name: name }, SECTIONS[name]); sectionBar = 0;
+    if (name === "rag") {
+      const list = rags();
+      ragNow = theme ? theme.rag : list[ragIndex++ % list.length];
+      themeBar = 0;  // the band's harmony starts the strain again after it
+      // Its first chord from the start, before the left hand comes in (a pickup bar has none).
+      if (ragNow.chords.length) chord = { name: "rag", mood: 0, notes: ragNow.chords[0][1].slice() };
+      section.len = ragNow.steps / 16;
+      // Keep the tune in the melodica's range.
+      const top = Math.max.apply(null, ragNow.melody.map(function(n) { return n[1]; }));
+      section.octave = top > 86 ? -12 : 0;
+      lastRagAt = now();
+      note("rag-" + ragNow.id);
+      devSay("news", "Tune: " + tuneName(ragNow) + ", " + section.len + " bars");
+      return;
+    }
+    devSay("now", "Band: " + name + " section, " + section.len + " bars" + (name === "hush" ? " (silence)" : ""));
+    if (Math.random() < 0.7 || name === "drift") groove = pick(GROOVES);
+    if (Math.random() < 0.7) bassline = pick(BASSLINES);
+    keyStyle = pick(KEY_STYLES);
+    if (!motif || Math.random() < 0.6) motif = makeMotif();
+  }
+  // A short tune: 3 to 6 notes over two bars on the key's major pentatonic,
+  // moving mostly by step; played, then answered with a new ending.
+  function makeMotif() {
+    const n = 3 + Math.floor(Math.random() * 4), slots = [];
+    for (let st = Math.floor(Math.random() * 3) * 2; st < 28; st += 2) slots.push(st);
+    const steps = []; while (steps.length < n && slots.length) steps.push(slots.splice(Math.floor(Math.random() * slots.length), 1)[0]);
+    steps.sort(function(a, b) { return a - b; });
+    let deg = 5 + Math.floor(Math.random() * 3);
+    const notes = steps.map(function(st, i) {
+      deg = Math.max(2, Math.min(10, deg + pick([-2, -1, -1, 1, 1, 2, 0])));
+      const next = i + 1 < steps.length ? steps[i + 1] : 32;
+      return { step: st, deg: deg, len: Math.min(6, Math.max(2, next - st)) };
+    });
+    const answer = notes.map(function(x) { return Object.assign({}, x); });
+    answer.slice(-2).forEach(function(x) { x.deg = Math.max(2, Math.min(10, x.deg + pick([-3, -2, 2, 3]))); });
+    answer[answer.length - 1].deg = 5 + pick([0, 2, 3]);  // home-ish: the key, its third or fifth
+    return { call: notes, answer: answer };
+  }
+  function degMidi(deg) { return 62 + Math.floor(deg / 5) * 12 + PENTA[((deg % 5) + 5) % 5]; }
+  // The nearest note of the chord to m (within two semitones), for strong beats.
+  function toChord(m) {
+    const pcs = chord.notes.map(function(x) { return ((x % 12) + 12) % 12; });
+    for (let d = 0; d <= 2; d++) for (const s of [d, -d]) if (pcs.indexOf(((m + s) % 12 + 12) % 12) >= 0) return m + s;
+    return m;
+  }
+  function bassMidi(sym) {
+    let r = chord.notes[0]; while (r > 45) r -= 12; while (r < 34) r += 12;
+    if (sym === "5") return r + 7;
+    if (sym === "8") return r + 12;
+    if (sym === "3") {
+      const pcs = chord.notes.map(function(x) { return (((x - chord.notes[0]) % 12) + 12) % 12; });
+      return r + (pcs.indexOf(4) >= 0 ? 4 : pcs.indexOf(3) >= 0 ? 3 : 7);
+    }
+    return r;
+  }
+  function voicing() {
+    return chord.notes.slice(1).map(function(m) { while (m < 60) m += 12; while (m > 72) m -= 12; return m; }).sort(function(a, b) { return a - b; });
+  }
+  function snare(at, peak) {
+    const t = now() + at, src = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), g = ctx.createGain();
+    src.buffer = noise; bp.type = "bandpass"; bp.frequency.value = 1900; bp.Q.value = 0.8;
+    g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+    src.connect(bp); bp.connect(g); g.connect(drumBus); src.start(t, Math.random() * 0.5); src.stop(t + 0.2);
+    const o = ctx.createOscillator(), og = ctx.createGain();
+    o.type = "triangle"; o.frequency.setValueAtTime(200, t); o.frequency.exponentialRampToValueAtTime(140, t + 0.08);
+    og.gain.setValueAtTime(peak * 0.7, t); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+    o.connect(og); og.connect(drumBus); o.start(t); o.stop(t + 0.1);
+  }
+  function rim(at, peak) {
+    const t = now() + at, o = ctx.createOscillator(), bp = ctx.createBiquadFilter(), g = ctx.createGain();
+    o.type = "square"; o.frequency.value = 820; bp.type = "bandpass"; bp.frequency.value = 1700; bp.Q.value = 3;
+    g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
+    o.connect(bp); bp.connect(g); g.connect(drumBus); o.start(t); o.stop(t + 0.04);
+  }
+  // The pad follows its switch and the section. (The "tape and road" part,
+  // a tape hiss coming and going and the odd car swooshing by, was dropped,
+  // owner 2026-12-12: not pleasant, and the real traffic is heard now.)
+  function levels() {
+    const t = now();
+    if (padBus) padBus.gain.setTargetAtTime(part("pad") ? 0.006 * BAND * (section ? section.pad : 1) : 0, t, 0.8);
+  }
+  // Steps due within LOOKAHEAD_S are scheduled now; steps already past
+  // (the page was busy) are skipped but still move the bars on.
+  function schedule() {
+    if (!seqOrigin || !section) return;
+    const t = now(), until = t + LOOKAHEAD_S;
+    let guard = 0;
+    while (seqOrigin + nextStep * stepS < until && guard++ < 256) {
+      const at = seqOrigin + nextStep * stepS;
+      // A bad bar must not stall the band: it is counted (barErrors, for the
+      // checks) and a new section starts, so no bar repeats on and on.
+      if (nextStep % 16 === 0) try { bar(at); } catch (e) { barErrors++; try { startSection("drift"); section.barIndex = sectionBar++; plan = varyBar(0); } catch (e2) {} }
+      if (at >= t - 0.02 && ready()) try { step(nextStep % 16, at); } catch (e) {}
+      nextStep++;
+    }
+  }
+  // Each bar varies the section's patterns, so no bar-long loop repeats
+  // exactly (owner, 2026-12-09: "the frequency of repetitions in it is much
+  // too high"): kicks move or drop, hats thin out, the snare gets the odd
+  // ghost note, the bass changes line or leaves notes out and walks up to
+  // the next chord, the keys rest some bars and reorder the arpeggio, and
+  // the melody leaves two bars of space after each phrase.
+  function mutate(row, add, drop) {
+    return row.split("").map(function(c, i) {
+      if (c === "x") return Math.random() < drop && i % 4 !== 0 ? "." : "x";
+      return Math.random() < add && i % 2 === 1 ? "x" : ".";
+    }).join("");
+  }
+  function varyBar(b) {
+    const style = theme && themeNow() ? theme.rag.groove : null, fixed = style === "bossa" || style === "swing";
+    const g = style === "bossa" ? BOSSA : style === "swing" ? SWING : Math.random() < 0.2 ? pick(GROOVES) : groove;
+    const line = style === "bossa" ? BOSSA_BASS : style === "swing" ? SWING_BASS : (Math.random() < 0.35 ? pick(BASSLINES) : bassline).filter(function(n, i) { return i === 0 || Math.random() > 0.25; });
+    const walkUp = b % 2 === 1 && Math.random() < 0.4;
+    const order = voicing().map(function(m, i) { return i; }).sort(function() { return Math.random() - 0.5; });
+    if (b % 8 === 0 && Math.random() < 0.6) motif = makeMotif();
+    else if (b % 8 === 0 && motif) motif.call[Math.floor(Math.random() * motif.call.length)].deg += pick([-1, 1]);
+    return {
+      k: fixed ? g.k : mutate(g.k, 0.05, 0.2), s: fixed ? g.s : mutate(g.s, 0.04, 0), h: mutate(g.h, fixed ? 0 : 0.05, 0.3), rim: !!g.rim, swing: !!g.swing, style: style || "band",
+      bass: walkUp && !fixed ? line.filter(function(n) { return n[0] < 12; }).concat([[12, "5", 1], [14, "8", 1]]) : line,
+      keysRest: Math.random() < 0.3, order: order,
+      skankSteps: Math.random() < 0.5 ? [2, 6, 10, 14] : pick([[2, 10], [6, 14], [2, 6, 14], [6, 10]])
+    };
+  }
+  function bar(at) {
+    const tense = level();
+    if (tense >= 0.3) lastTenseAt = now();
+    if (sectionBar >= section.len) {
+      const ragDue = part("rag") && rags().length && tense < 0.3 && ["walk", "ride", "glide"].indexOf(section.name) >= 0 &&
+        now() - lastRagAt >= RAG_GAP_S && now() - lastTenseAt >= RAG_CALM_S && Math.random() < RAG_CHANCE;
+      startSection(nextSection || (tense > 0.3 ? "drift" : ragDue ? "rag" : pick(section.next)));
+      nextSection = null;
+    }
+    section.barIndex = sectionBar++;
+    plan = varyBar(section.barIndex);
+    if (section.name === "rag") return;
+    plan.theme = themeNow() ? themeBar % 8 : null;
+    themeBar++;
+    if (plan.theme !== null) {
+      if (at >= chordHeldUntil) setChord(theme.harmony[plan.theme], 0.3, at);
+      if (theme.comp[plan.theme].length) plan.skankSteps = theme.comp[plan.theme].filter(function(x) { return x < 16; });
+      if (section.barIndex % 4 === 0) themeVariant = pick(["plain", "plain", "sparse", "motif"]);
+    } else if (section.barIndex % 2 === 0 && at >= chordHeldUntil) setChord(nextChord(level()), 0.5, at);
+  }
+  function step(s, at) {
+    // Swing: the second eighth of each beat (r.beat steps; four, unless a
+    // tune's step is an eighth) two thirds of the way through it; otherwise
+    // a light lilt on the odd sixteenths.
+    const r0 = section.name === "rag" ? ragNow : null, beat = r0 && r0.beat || 4;
+    const swung = r0 ? r0.groove === "swing" : !!(plan && plan.swing);
+    const tense = level(), rel = at - now(), swing = swung ? (s % beat === beat / 2 ? stepS * beat / 6 : 0) : s % 2 === 1 ? stepS * 0.14 : 0;
+    const loose = function() { return (Math.random() * 2 - 1) * 0.35 * stepS * tense; };
+    const off = function(x) { return Math.max(0, rel + swing + x); };
+    if (section.name === "rag") { ragStep(section.barIndex * 16 + s, s, off, loose, tense); return; }
+    const lastBar = section.barIndex === section.len - 1;
+    const nextHasDrums = !lastBar || ["walk", "ride"].indexOf(nextSection || "") >= 0 || section.drums > 0;
+    // Drums.
+    if (section.drums > 0 && part("drums")) {
+      const lv = section.drums, drop = function() { return Math.random() < 0.35 * tense; };
+      if (plan.k[s] === "x" && !drop()) kick(off(loose()), 0.16 * lv * BAND, drumBus);
+      if (lastBar && s >= 12 && nextHasDrums) snare(off(loose()), (0.025 + 0.012 * (s - 12)) * BAND);
+      else if (plan.s[s] === "x" && !drop()) { if (lv >= 1 && !plan.rim) snare(off(loose()), 0.06 * BAND); else rim(off(loose()), 0.05 * BAND); }
+      if (plan.h[s] === "x" && !drop()) hat(off(loose()), (s % 4 === 0 ? 0.03 : 0.018) * lv * BAND, drumBus);
+    }
+    // Bass.
+    if (section.bass > 0 && part("bass")) plan.bass.forEach(function(n) {
+      if (n[0] !== s) return;
+      tone("sawtooth", hz(bassMidi(n[1])), off(loose()), n[2] * stepS * 1.1, 0.07 * section.bass * BAND,
+        { bright: 700, detune: 4, wobble: 2, echo: 0, attack: 0.01, cents: (Math.random() * 2 - 1) * 25 * tense, pan: -0.05 });
+    });
+    // Keys.
+    if (section.keys > 0 && part("keys") && !plan.keysRest) {
+      const v = voicing(), lv = section.keys, cents = (Math.random() * 2 - 1) * 20 * tense;
+      if (keyStyle === "skank" && plan.skankSteps.indexOf(s) >= 0) v.forEach(function(m) { tone("square", hz(m), off(loose()), 0.14, 0.011 * lv * BAND, { bright: 1500, echo: 0.3, detune: 5, cents: cents, pan: -0.3 }); });
+      else if (keyStyle === "arp" && s % 2 === 0) {
+        const seq = plan.order.map(function(i) { return v[i]; }).concat([v[plan.order[0]] + 12]), m = seq[(s / 2) % seq.length];
+        if (Math.random() < 0.25) return;
+        tone("triangle", hz(m), off(loose()), 0.3, 0.02 * lv * BAND, { bright: 2400, echo: 0.45, cents: cents, pan: -0.35 });
+      } else if (keyStyle === "organ" && (s === 0 || s === 8)) v.forEach(function(m) { tone("sine", hz(m), off(0), barS() * 0.45, 0.012 * lv * BAND, { bright: 1800, attack: 0.08, wobble: 9, echo: 0.2, cents: cents, pan: -0.25 }); });
+    }
+    // Melodica: the call over two bars, the answer over the next two.
+    if (section.melody > 0 && motif && part("melody")) {
+      // Call (bars 0-1), space, answer (bars 4-5), space.
+      const phraseBar = section.barIndex % 8, line = phraseBar < 2 ? motif.call : motif.answer, pos = (phraseBar % 2) * 16 + s;
+      if (phraseBar % 4 >= 2 || (section.melody < 1 && phraseBar >= 4)) return;
+      // The theme: the tune of the rag's bar now sounding, at half speed.
+      if (plan.theme !== null && themeVariant !== "motif") {
+        theme.cells[plan.theme].forEach(function(n) {
+          if (n[0] * 2 !== s) return;
+          if (themeVariant === "sparse" && s % 8 !== 0 && Math.random() < 0.45) return;
+          tone("square", hz(n[1] + theme.octave), off(loose()), Math.max(1, n[2]) * 2 * stepS * 1.1, 0.022 * section.melody * BAND,
+            { bright: 1900, attack: 0.045, wobble: 11, detune: 5, echo: 0.5, cents: (Math.random() * 2 - 1) * 30 * tense, pan: 0.3 });
+        });
+        return;
+      }
+      line.forEach(function(n) {
+        if (n.step !== pos) return;
+        let m = degMidi(n.deg); if (pos % 8 === 0 || plan.theme !== null) m = toChord(m);
+        tone("square", hz(m), off(loose()), n.len * stepS * 1.2, 0.022 * section.melody * BAND,
+          { bright: 1900, attack: 0.045, wobble: 11, detune: 5, echo: 0.5, cents: (Math.random() * 2 - 1) * 30 * tense, pan: 0.3 });
+      });
+    }
+  }
+
+  // One sixteenth of the rag phrase now playing. Rags are in 2/4: a rag bar
+  // is half a band bar, its beats on sixteenths 0 and 4.
+  function ragStep(pos, s, off, loose, tense) {
+    const r = ragNow;
+    if (!r) return;
+    // Two beats a bar (a march, or a 4/4 tune as two halves); a waltz is
+    // one-two-three: the kick on the first beat, the rim on the others.
+    if (section.drums > 0 && part("drums")) {
+      if (r.groove === "bossa") {
+        // The bossa over two of the tune's bars (sixteen steps).
+        const q = pos % 16;
+        if (q % 8 === 0) kick(off(loose()), 0.12 * BAND, drumBus);
+        else if (q % 8 === 6) kick(off(loose()), 0.07 * BAND, drumBus);
+        if (BOSSA.s[q] === "x") rim(off(loose()), 0.04 * BAND);
+        if (pos % 2 === 0) hat(off(loose()), (pos % 4 === 0 ? 0.014 : 0.009) * BAND, drumBus);
+      } else if (r.groove === "swing") {
+        // Four beats over the tune's bar (b steps each): kick on every beat,
+        // stronger on one; rim on two and four; ride on the beats and the
+        // swung eighth before two and four.
+        const b = r.beat || 4, q = pos % (4 * b);
+        if (q % b === 0) kick(off(loose()), (q === 0 ? 0.1 : 0.05) * BAND, drumBus);
+        if (q % (2 * b) === b) rim(off(loose()), 0.045 * BAND);
+        if (q % b === 0) hat(off(loose()), 0.02 * BAND, drumBus);
+        else if (q % (2 * b) === b + b / 2) hat(off(loose()), 0.012 * BAND, drumBus);
+      } else if (r.waltz) {
+        if (pos % 12 === 0) kick(off(loose()), 0.14 * BAND, drumBus);
+        else if (pos % 4 === 0) rim(off(loose()), 0.035 * BAND);
+      } else {
+        if (pos % 8 === 0) kick(off(loose()), 0.14 * BAND, drumBus);
+        if (pos % 8 === 4) rim(off(loose()), 0.045 * BAND);
+        if (pos % 4 === 2) hat(off(loose()), 0.016 * BAND, drumBus);
+      }
+    }
+    r.bass.forEach(function(n) {
+      if (n[0] !== pos) return;
+      let m = n[1]; while (m > 47) m -= 12; while (m < 33) m += 12;
+      if (part("bass")) tone("sawtooth", hz(m), off(loose()), n[2] * stepS * 1.1, 0.07 * BAND,
+        { bright: 700, detune: 4, wobble: 2, echo: 0, attack: 0.01, cents: (Math.random() * 2 - 1) * 25 * tense, pan: -0.05 });
+    });
+    r.chords.forEach(function(c) {
+      if (c[0] !== pos) return;
+      // The chord the cues and stop notes build on, while the rag plays.
+      chord = { name: "rag", mood: 0, notes: c[1].slice() };
+      if (part("keys")) c[1].forEach(function(m) {
+        while (m < 55) m += 12; while (m > 72) m -= 12;
+        tone("square", hz(m), off(loose()), 0.14, 0.009 * BAND, { bright: 1500, echo: 0.25, detune: 5, pan: -0.3 });
+      });
+    });
+    if (part("melody")) r.melody.forEach(function(n) {
+      if (n[0] !== pos) return;
+      tone("square", hz(n[1] + section.octave), off(loose()), Math.max(1, n[2]) * stepS * 1.1, 0.024 * BAND,
+        { bright: 1900, attack: 0.03, wobble: 9, detune: 5, echo: 0.4, cents: (Math.random() * 2 - 1) * 30 * tense, pan: 0.3 });
+    });
+  }
+
+  // ---- Voices ----------------------------------------------------------------
+  function panner(pan) {
+    if (!ctx.createStereoPanner) return master;
+    const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan || 0)); p.connect(master); return p;
+  }
+  // One note: two voices a few cents apart, a slight tape wobble, a filter
+  // that closes as it fades; opt: bright, detune, wobble, attack, echo, pan,
+  // bend (semitones it slides by over the note).
+  function tone(type, f, at, len, peak, opt) {
+    opt = opt || {};
+    const t = now() + (at || 0), g = ctx.createGain(), filt = ctx.createBiquadFilter(), out = panner(opt.pan);
+    filt.type = "lowpass"; filt.Q.value = 0.8;
+    const bright = (opt.bright || 2600) * climate.bright;
+    filt.frequency.setValueAtTime(bright, t); filt.frequency.exponentialRampToValueAtTime(Math.max(300, bright * 0.3), t + len);
+    const wob = ctx.createOscillator(), wd = ctx.createGain();
+    wob.frequency.value = 5.2; wd.gain.value = opt.wobble == null ? 5 : opt.wobble;
+    wob.connect(wd);
+    const spread = opt.detune == null ? 7 : opt.detune;
+    (spread === 0 ? [0] : [-spread, spread]).forEach(function(c) {
+      const o = ctx.createOscillator();
+      o.type = type;
+      if (Array.isArray(f)) { o.frequency.setValueAtTime(f[0], t); o.frequency.exponentialRampToValueAtTime(f[1], t + len * 0.7); }
+      else {
+        o.frequency.setValueAtTime(f, t);
+        if (opt.bend) o.frequency.exponentialRampToValueAtTime(f * Math.pow(2, opt.bend / 12), t + len * 0.8);
+      }
+      o.detune.value = c + (opt.cents || 0); wd.connect(o.detune);
+      o.connect(filt); o.start(t); o.stop(t + len + 0.05);
+    });
+    wob.start(t); wob.stop(t + len + 0.05);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + (opt.attack || 0.006));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    filt.connect(g); g.connect(out);
+    if (echo && opt.echo !== 0) { const s = ctx.createGain(); s.gain.value = opt.echo || 0.35; g.connect(s); s.connect(echo); }
+  }
+  function kick(at, peak, dest) {
+    const t = now() + at, o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = "sine"; o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(48, t + 0.16);
+    g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    o.connect(g); g.connect(dest || master); o.start(t); o.stop(t + 0.25);
+  }
+  function hat(at, peak, dest) {
+    const t = now() + at, n = Math.floor(ctx.sampleRate * 0.05), buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const s = ctx.createBufferSource(), hp = ctx.createBiquadFilter(), g = ctx.createGain();
+    s.buffer = buf; hp.type = "highpass"; hp.frequency.value = 7000;
+    g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
+    s.connect(hp); hp.connect(g); g.connect(dest || master); s.start(t);
+  }
+  // ---- A bus's doors ---------------------------------------------------------
+  // The doors of a European city bus (owner, 2026-12-12: "drop the bus's
+  // break sound and make the door sound European, like a Mercedes Citaro. A
+  // separate sound for opening and closing"); synthesised, after the way
+  // such pneumatic doors sound, no recording used.
+  // The sounds follow a recording of a Citaro O530 G's doors (owner,
+  // 2026-12-14: "Please improve the bus's doors still"; a YouTube video, so
+  // measured, not used). Its first 14 s hold two full cycles, each an
+  // opening and a closing (owner: "There's full opening, closing, opening
+  // and closing before the 0:14 second of the video. After that they start
+  // messing up with them too much"); the second repeats the first 7.21 s
+  // later, and what both have (the lower of the two, per band, against the
+  // bus's idle) is drawn here. It is air and knocks, broadband; no steady
+  // tone repeats. Times from the valve's first sound:
+  // - opening (2.5 s): the valve, a burst of air across the whole range
+  //   (0.45 s, +12 dB) with a knock in it at 0.2 s (+22 dB, a 63 Hz body);
+  //   a puff high up (4-11 kHz) at 0.6 s; a steady hiss there while the
+  //   leaves swing (0.85-1.65 s, +12 dB); the knock at their stop (1.65 s,
+  //   +17 dB) and two smaller ones after it (2.04, 2.19 s); and a last puff
+  //   of air at 2.39 s;
+  // - closing (2.2 s): a sharp click of the valve (+19 dB, 50 ms),
+  //   a hiss of air (0.3 s), a thump at 250-600 Hz (0.45 s, +21 dB), a
+  //   softer rush while the leaves start, a knock at 1.0 s and a high puff;
+  //   then a loud rumble as they swing in (0.5 s, up to +28 dB, a 63 Hz
+  //   body), and the seal, the loudest sound of the cycle (+33 dB, all of
+  //   it up to 5 kHz and a heavy 63 Hz body), fading over 0.3 s.
+  // The levels here halve the recording's differences in dB, so the quieter
+  // parts still carry from a map's height.
+  // In the game's style (owner, 2026-12-14: "shall we adjust them to fit
+  // the game's style now?"), like every other sound here: warm and lo-fi,
+  // and in the music. The air stops below 5 kHz (times the climate's
+  // brightness, as the band's filters), not 11; each knock's body is a note
+  // of the chord now sounding (the bass's register: the root under the stop
+  // and the seal, the fifth and third under the smaller knocks), two voices
+  // a few cents apart with the band's tape wobble; and the knocks send to
+  // the tape echo, as the cues do.
+  // No warning tone: the recording has none, and the owner asked for none
+  // (2026-12-14: "The beep isn't needed").
+  // - Opening as the bus serves a stop; closing once boarding is over
+  //   (owner, 2026-12-14: "the closing sound should be played after the
+  //   boarding finished, not at the moment when the bus starts moving").
+  // When: the last passenger has boarded (the simulation's moves, one each
+  // NORMAL_DWELL_PER_PAX), or DOOR_LEAD_MS before the bus may leave, whichever
+  // is later, so at a timing point it waits with its doors open; and at least
+  // DOOR_OPEN_MS after they opened. At an ordinary stop the bus leaves
+  // NORMAL_DWELL_CONSTANT (2.1 s) after the last boarder, after the closing's
+  // seal has faded (1.5 s). A bus that leaves before (a network change) closes
+  // them as it goes.
+  // Heard at the bus's place like the waiting crowds (owner, 2026-12-14:
+  // "make the door sound 4x quieter and with the same range as waiting
+  // passengers"): with the zoom and the crowds' narrower focus
+  // (CROWD_FOCUS_WIDTH, and its boost), so a stop near the middle, zoomed
+  // in, is clearest; DOOR_LEVEL a quarter of the levels below.
+  const DOOR_AIR = 0.023, DOOR_KNOCK = 0.03, DOOR_TOP = 5000, DOOR_ECHO = 0.25, DOOR_LEVEL = 0.25;
+  // The knocks' notes at half weight, so the seal's loudest 100 ms stayed as
+  // it was before the notes (before DOOR_LEVEL).
+  const DOOR_BODY = 0.5;
+  function doorGain(where) {
+    const on = option("onScreen"), width = Math.min(focusWidth(), CROWD_FOCUS_WIDTH), boost = on ? focusBoost(width) : 1;
+    const spot = on ? spotOf(where, width).gain : 1, z = engineZoomGain() * spot * boost;
+    lastStopGain = { gain: z, zoom: engineZoomGain(), spot: spot, width: width, boost: boost, level: DOOR_LEVEL };
+    return z * DOOR_LEVEL;
+  }
+  // Air: noise through a filter (type at f, quality q), rising over `rise` s
+  // to `peak`, held to `hold` of dur, gone after dur.
+  function doorNoise(t, dur, type, f, q, peak, rise, out, hold) {
+    if (!noise) return;
+    // Silent until t (a gain is 1 until its first event: a click otherwise).
+    const n = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), g = ctx.createGain();
+    n.buffer = noise; n.loop = true; bp.type = type; bp.Q.value = q; bp.frequency.value = f;
+    g.gain.value = 0; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + rise);
+    if (hold) g.gain.setValueAtTime(peak, t + dur * hold);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    // Warm: nothing above DOOR_TOP (the climate's brightness).
+    const warm = ctx.createBiquadFilter(); warm.type = "lowpass"; warm.Q.value = 0.5; warm.frequency.value = DOOR_TOP * climate.bright;
+    n.connect(bp); bp.connect(warm); warm.connect(g); g.connect(out); n.start(t, Math.random() * 0.5); n.stop(t + dur + 0.02);
+  }
+  // Air high up (4-11 kHz): a puff, or a steady hiss when held.
+  function doorHiss(t, dur, peak, out, hold) { doorNoise(t, dur, "highpass", 2500, 0.7, peak, hold ? 0.08 : 0.01, out, hold); }
+  // Air across the whole range (the valve, the leaves' rush).
+  function doorRush(t, dur, peak, out, hold) { doorNoise(t, dur, "bandpass", 1500, 0.25, peak, 0.03, out, hold); }
+  // A knock: noise under `top` Hz (at most DOOR_TOP, times the climate's
+  // brightness), centred near 800 Hz, at its peak in 5 ms, a third of it
+  // after 60 ms, then rattling away over `dur`; under it `weight` of the
+  // peak as a note at `body` Hz, two voices 7 cents apart with the tape
+  // wobble, falling a fourth; some of it to the tape echo.
+  function doorKnock(t, dur, body, peak, out, top, weight) {
+    const g = ctx.createGain(); g.gain.value = 1; g.connect(out);
+    if (echo) { const e = ctx.createGain(); e.gain.value = DOOR_ECHO; g.connect(e); e.connect(echo); }
+    if (noise) {
+      const n = ctx.createBufferSource(), lp = ctx.createBiquadFilter(), pk = ctx.createBiquadFilter(), ng = ctx.createGain();
+      n.buffer = noise; n.loop = true; lp.type = "lowpass"; lp.frequency.value = Math.min(top || 2500, DOOR_TOP) * climate.bright; lp.Q.value = 0.7;
+      pk.type = "peaking"; pk.frequency.value = 800; pk.Q.value = 0.8; pk.gain.value = 6;
+      ng.gain.value = 0; ng.gain.setValueAtTime(0.0001, t); ng.gain.exponentialRampToValueAtTime(peak, t + 0.005);
+      ng.gain.exponentialRampToValueAtTime(peak * 0.35, t + 0.06); ng.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      n.connect(lp); lp.connect(pk); pk.connect(ng); ng.connect(g); n.start(t, Math.random() * 0.5); n.stop(t + dur + 0.02);
+    }
+    const bd = Math.min(dur, 0.25), kg = ctx.createGain(), wob = ctx.createOscillator(), wd = ctx.createGain();
+    wob.frequency.value = 5.2; wd.gain.value = 5; wob.connect(wd);
+    kg.gain.value = 0; kg.gain.setValueAtTime(peak * (weight || 0.25) * DOOR_BODY / 2, t);  // two voices kg.gain.exponentialRampToValueAtTime(0.0001, t + bd);
+    [-7, 7].forEach(function(c) {
+      const k = ctx.createOscillator();
+      k.type = "sine"; k.detune.value = c; wd.connect(k.detune);
+      k.frequency.setValueAtTime(body, t); k.frequency.exponentialRampToValueAtTime(body * 0.75, t + bd);
+      k.connect(kg); k.start(t); k.stop(t + bd + 0.02);
+    });
+    kg.connect(g); wob.start(t); wob.stop(t + bd + 0.02);
+  }
+  // A knock's body: a note of the chord now sounding, in the bass's register
+  // ("R", "3", "5"), `up` octaves higher.
+  function doorNote(sym, up) { return hz(bassMidi(sym) + 12 * (up || 0)); }
+  // Shorter than the recording (owner, 2026-12-14: "Please shorten the door
+  // sounds a little. Cut some sounds to make them shorter. Especially the
+  // opening"): the opening keeps the valve, one puff, a shorter swing, the
+  // stop and one rebound (1.4 s of 2.5: the second puff, the second small
+  // knock and the last puff are cut); the closing keeps the valve's click,
+  // the hiss, the thump, the rumble and the seal (1.5 s of 2.2: the softer
+  // rush, the knock and the puff in the middle are cut).
+  function doorsOpen(where) {
+    const z = doorGain(where);
+    if (!(z > 1e-3)) return;
+    const t = now() + 0.02, out = panner(where.pan), A = DOOR_AIR * z, K = DOOR_KNOCK * z;
+    doorRush(t, 0.45, A * 0.5, out, 0.7);
+    doorKnock(t + 0.15, 0.25, doorNote("R"), K * 0.5, out, 3000, 0.4);
+    doorHiss(t + 0.4, 0.55, A * 0.4, out, 0.7);
+    doorKnock(t + 0.95, 0.3, doorNote("R"), K * 0.55, out, 6000, 0.4);
+    doorKnock(t + 1.2, 0.2, doorNote("5"), K * 0.45, out, 3000);
+  }
+  function doorsClose(where) {
+    const z = doorGain(where);
+    if (!(z > 1e-3)) return;
+    const t = now() + 0.02, out = panner(where.pan), A = DOOR_AIR * z, K = DOOR_KNOCK * z;
+    doorKnock(t, 0.05, doorNote("3", 1), K * 0.45, out, 11000, 0.1);
+    doorNoise(t + 0.03, 0.3, "highpass", 1200, 0.7, A * 0.5, 0.01, out, 0.7);
+    doorKnock(t + 0.3, 0.25, doorNote("5"), K * 0.55, out, 700, 0.5);
+    doorRush(t + 0.5, 0.65, A * 0.9, out, 0.6);
+    doorKnock(t + 0.75, 0.35, doorNote("R"), K * 0.35, out, 2500, 1.2);
+    doorKnock(t + 1.15, 0.35, doorNote("R"), K, out, 5000, 1.0);
+  }
+  // Each dwelling bus closes its doors once (scanned every frame).
+  const DOOR_OPEN_MS = 900;
+  let doorDwell = new WeakMap(), lastDoorClose = null;
+  function doorCloseDue(bs) {
+    const lead = NORMAL_DWELL_CONSTANT * PAD_SECONDS_PER_MIN * 1000, t = gameClockMs();
+    const moves = (bs.vacateSeats ? bs.vacateSeats.length : 0) + (bs.boardSeats ? bs.boardSeats.length : 0);
+    const boarded = Number.isFinite(bs.occDwellStart) ? bs.occDwellStart + moves * PASSENGER_MOVE_MS : t;
+    const leave = bs.dwellIsPrimary ? bs.dwellDepartureAtMs : bs.dwellUntil;
+    const at = Math.max(boarded, Number.isFinite(leave) ? leave - lead : -Infinity, (bs.dwellStartedAt || -Infinity) + DOOR_OPEN_MS);
+    return !bs.seatAnimating && t >= at;
+  }
+  function doorWatch() {
+    try {
+      routes.forEach(function(r) {
+        if (r.retiring) return;
+        (r.busStates || []).forEach(function(bs) {
+          if (bs.retiring || !Number.isFinite(bs.dist)) return;
+          const st = doorDwell.get(bs), dwelling = !!bs.dwelling;
+          if (dwelling && (!st || st.start !== bs.dwellStartedAt)) { doorDwell.set(bs, { start: bs.dwellStartedAt, closed: false }); return; }
+          if (!st || st.closed) { if (!dwelling) doorDwell.delete(bs); return; }
+          if (dwelling && !doorCloseDue(bs)) return;
+          st.closed = true;
+          let where = CENTRE; try { where = placeOfPointSoon(pointAtDistance(r.route.gridPath, bs.dist)); } catch (e) {}
+          lastDoorClose = { dwelling: dwelling, waiting: dwelling ? Math.max(0, (bs.boardTravelers || []).length - (bs.boardRevealedCount || 0)) : 0,
+            leaveInMs: dwelling ? (bs.dwellIsPrimary ? bs.dwellDepartureAtMs : bs.dwellUntil) - gameClockMs() : 0 };
+          if (!heard(where)) return;
+          note("doors-close");
+          devSay("now", "Route " + routeNumber(r) + " bus" + (bs.dwellStopNid ? " at " + stopName(bs.dwellStopNid) : "") + ": boarding done, doors close");
+          try { doorsClose(where); } catch (e) {}
+        });
+      });
+    } catch (e) {}
+  }
+  // The chord's notes, lifted into the cues' register (from D5 up).
+  function chordUp(n) {
+    const pcs = chord.notes.map(function(m) { return m % 12; }), out = [];
+    for (let m = 74; out.length < n; m++) if (pcs.indexOf(((m % 12) + 12) % 12) >= 0) out.push(m);
+    return out;
+  }
+
+  // ---- Where things happen ------------------------------------------------
+  // Where on screen, from a map tile ([col, row] or "col,row") or a map
+  // point: pan (left -1 to right 1) and seen (inside the visible map). A
+  // place that cannot be found counts as seen, in the middle.
+  const CENTRE = { pan: 0, seen: true };
+  // Engines place vehicles every few frames: reading the map's transform
+  // can force a layout (0.3 ms measured), so they reuse it for 100 ms.
+  let ctmCache = null, ctmAt = -1;
+  function placeOfPointSoon(p) {
+    try {
+      const t = performance.now();
+      if (!ctmCache || t - ctmAt > 100) { ctmCache = cachedScreenCTM(document.getElementById("map")); ctmAt = t; }
+      const m = ctmCache;
+      if (!m || !p) return CENTRE;
+      return placeOfScreen(m.a * p.x + m.c * p.y + m.e, m.b * p.x + m.d * p.y + m.f);
+    } catch (e) { return CENTRE; }
+  }
+  function placeOfPoint(p) {
+    try {
+      const svg = document.getElementById("map"), m = cachedScreenCTM(svg);
+      if (!m || !p) return CENTRE;
+      return placeOfScreen(m.a * p.x + m.c * p.y + m.e, m.b * p.x + m.d * p.y + m.f);
+    } catch (e) { return CENTRE; }
+  }
+  // The map's box, read at most every 250 ms: reading it forces a layout,
+  // which the engines' per-frame loop must not do every frame.
+  let boxCache = null, boxAt = -1;
+  function mapBox(svg) {
+    const t = performance.now();
+    if (!boxCache || t - boxAt > 250) { boxCache = (document.getElementById("mapWrap") || svg).getBoundingClientRect(); boxAt = t; }
+    return boxCache;
+  }
+  function placeOfScreen(x, y) {
+    try {
+      const svg = document.getElementById("map"), w = window.innerWidth || 1;
+      // The map layers slide inside #mapWrap (the detail camera), so the
+      // visible map is the wrap's box, within the window.
+      const box = mapBox(svg), vw = window.innerWidth || box.right, vh = window.innerHeight || box.bottom;
+      const seen = x >= Math.max(0, box.left) && x <= Math.min(vw, box.right) && y >= Math.max(0, box.top) && y <= Math.min(vh, box.bottom);
+      return { pan: Math.max(-1, Math.min(1, (x / w) * 2 - 1)) * 0.8, seen: seen, x: x, y: y,
+        box: { left: box.left, top: box.top, vw: Math.min(vw, box.right), vh: Math.min(vh, box.bottom) } };
+    } catch (e) { return CENTRE; }
+  }
+  function placeOfTile(tile) {
+    try {
+      const t = typeof tile === "string" ? tile.split(",").map(Number) : tile;
+      return t ? placeOfPoint(cellCenter(t[0], t[1])) : CENTRE;
+    } catch (e) { return CENTRE; }
+  }
+  // Off-screen events still count towards the mood, but play no cue of
+  // their own (owner, 2026-12-09).
+  function heard(at) { return at.seen || !option("onScreen"); }
+  // A stop's tile, from a reverse index rebuilt when the map changes.
+  let stopTiles = null, stopTilesOf = null;
+  function tileOfStop(nid) {
+    try {
+      if (stopTilesOf !== STOP_TILE_TO_NAME) { stopTiles = {}; stopTilesOf = STOP_TILE_TO_NAME; for (const k in STOP_TILE_TO_NAME) stopTiles[STOP_TILE_TO_NAME[k]] = k; }
+      return stopTiles[nid] || null;
+    } catch (e) { return null; }
+  }
+  function stopPoint(nid) { const k = tileOfStop(nid); if (!k) return null; const t = k.split(",").map(Number); return cellCenter(t[0], t[1]); }
+
+  // ---- Cues ---------------------------------------------------------------
+  // A cue that answers a button press stands in for its tick.
+  const CUE_WHY = {
+    draw: "Route closed: rising chord", busAdd: "Bus added: up-step", busRemove: "Bus removed: down-step",
+    refuse: "Not allowed: low two-note refusal",
+    "tier-pass": "Score passes: short phrase", "tier-silver": "Silver score: phrase", "tier-gold": "Gold score: phrase with drums"
+  };
+  function cue(name, play, kind) {
+    if (tickTimer) { clearTimeout(tickTimer); tickTimer = null; }
+    if (!ready() || !part(kind || "edits")) return;
+    note(name);
+    devSay("news", CUE_WHY[name] || name);
+    try { play(); } catch (e) {}
+  }
+  function routeNumber(r) {
+    try { const n = Number(routeNumberOf(r)); if (n > 0) return n; } catch (e) {}
+    try { return Math.max(1, routes.indexOf(r) + 1); } catch (e) { return 1; }
+  }
+  let lastStop = {};
+  // ---- What each sound means (developer mode) -------------------------------
+  // Owner, 2026-12-09: "Could you add a describing text next to each one
+  // when it appears, only in developer mode. And other sound events that
+  // don't have a marker please describe in the status bar." Each sound is
+  // described in a line under the status line: "news" (edits, scores, the
+  // band) on the first line, the frequent ones (stops, buses pulling
+  // away, the tutorial pulse) on the second, so they do not push news out.
+  function devMode() { try { return typeof showDebugTimes !== "undefined" && !!showDebugTimes; } catch (e) { return false; } }
+  function stopName(nid) { try { return typeof compactStopId === "function" ? compactStopId(nid) : nid; } catch (e) { return nid; } }
+  const devLines = { news: "", now: "" };
+  function devSay(slot, text) {
+    if (!devMode() || !text) return;
+    devLines[slot] = text;
+    let el = document.getElementById("soundStatus");
+    const status = document.getElementById("statusLine");
+    if (!el) {
+      el = document.createElement("div"); el.id = "soundStatus"; el.setAttribute("aria-live", "off");
+      el.style.cssText = "padding:6px 14px 9px;font:400 11px/1.45 var(--mono,monospace);color:var(--muted);border-top:1px solid var(--border-soft);text-align:left";
+    }
+    // Beside the status line, wherever the layout has put it.
+    if (status && status.parentNode && el.previousElementSibling !== status) status.parentNode.insertBefore(el, status.nextSibling);
+    el.hidden = false;
+    el.textContent = "";
+    [["Sound", devLines.news], ["Now", devLines.now]].forEach(function(l) {
+      if (!l[1]) return;
+      const row = document.createElement("div"), b = document.createElement("b");
+      b.textContent = l[0] + ": "; b.style.color = "var(--text)"; b.style.fontWeight = "600";
+      row.appendChild(b); row.appendChild(document.createTextNode(l[1])); el.appendChild(row);
+    });
+  }
+  function devTidy() { const el = document.getElementById("soundStatus"); if (el && !devMode()) el.hidden = true; }
+
+  const api = {
+    played: played,
+    total: function() { return playedTotal; },
+    since: function(n) { return played.slice(Math.max(0, played.length - (playedTotal - n))); },
+    // A bus serves a stop: its doors open, at the stop's place.
+    stop: function(r, stopNid) {
+      if (!r || r.retiring || !ready() || document.visibilityState === "hidden") return;
+      const t = now(), key = routeNumber(r) + "|" + stopNid;
+      if (t - (lastStop[key] || -1e9) < 0.5) return;
+      lastStop[key] = t;
+      let where = CENTRE; try { where = stopNid ? placeOfPoint(stopPoint(stopNid)) : CENTRE; } catch (e) {}
+      if (!heard(where) || !part("stops")) return;
+      note("stop");
+      devSay("now", "Route " + routeNumber(r) + " bus at " + stopName(stopNid) + ": doors open");
+      try { doorsOpen(where); } catch (e) {}
+    },
+    draw: function() {
+      lastDraw = now();
+      cue("draw", function() { const u = chordUp(3); u.forEach(function(m, i) { tone("sawtooth", hz(m), i * 0.08, i === 2 ? 0.36 : 0.14, i === 2 ? 0.1 : 0.09, { bright: 2400 }); }); });
+    },
+    // The bus a closed loop gets at once is heard in the close's own cue.
+    busAdd: function() { if (ctx && now() - lastDraw < 0.1) return; cue("busAdd", function() { const u = chordUp(3); tone("square", [hz(u[0]), hz(u[2])], 0, 0.12, 0.06, { bright: 1800, echo: 0.2 }); }); },
+    busRemove: function() { cue("busRemove", function() { const u = chordUp(3); tone("square", [hz(u[2]), hz(u[1])], 0, 0.12, 0.05, { bright: 1500, echo: 0.2 }); }); },
+    // A refusal can come both as a tap's mark and as the notice: one sound.
+    refuse: function() {
+      const ms = now(); if (ctx && ms - lastRefuse < 0.15) return; lastRefuse = ms;
+      cue("refuse", function() { const u = chordUp(2); tone("triangle", hz(u[1] - 12), 0, 0.1, 0.11, { bright: 900, echo: 0 }); tone("triangle", hz(u[0] - 12), 0.09, 0.16, 0.1, { bright: 800, echo: 0 }); });
+    },
+    // A newly computed final score's tier (null below the pass line). A
+    // better tier resolves the music home to the key's major chord.
+    // A map opened (again): a new visit, so its first tier stings again.
+    visit: function() { tierKey = null; lastTier = null; },
+    tier: function(tier) {
+      const key = mapKeyNow();
+      if (key !== tierKey) { tierKey = key; lastTier = null; }  // its own key: watch() reads the new map's theme on mapKey
+      const better = (TIER_RANK[tier] || 0) > (TIER_RANK[lastTier] || 0);
+      if (better) lastTier = tier;  // the highest this visit: silver, a pass, silver again is one sting (review of #456)
+      if (!better) return;
+      holdChord(CHORDS[0], 0.15);
+      // The map's rag is the reward, right after the sting.
+      if (themeOn() && part("rag")) { nextSection = "rag"; if (section) sectionBar = section.len; lastRagAt = now(); }
+      else if (tier === "gold") nextSection = "ride";
+      cue("tier-" + tier, function() {
+        const D5 = 74, notes = tier === "gold" ? [D5, D5 + 4, D5 + 7, D5 + 12, D5 + 9, D5 + 14] : tier === "silver" ? [D5, D5 + 4, D5 + 7, D5 + 9] : [D5, D5 + 7, D5 + 9];
+        const step = 0.12;
+        notes.forEach(function(m, i) { tone("sawtooth", hz(m), i * step, 0.42, 0.075, { bright: 2400 }); tone("sine", hz(m + 12), i * step, 0.18, 0.02, { detune: 0, echo: 0 }); });
+        if (tier === "gold") {
+          for (let i = 0; i < notes.length; i++) { if (i % 2 === 0) kick(i * step, 0.22); hat(i * step + step / 2, 0.05); }
+          const end = notes.length * step;
+          [D5, D5 + 4, D5 + 7, D5 + 14].forEach(function(m) { tone("triangle", hz(m), end, 1.8, 0.05, { attack: 0.04, bright: 3000, echo: 0.4 }); });
+          kick(end, 0.25);
+        }
+      }, "score");
+    },
+    // The next section is a rag (for listening and the browser check).
+    rag: function() { if (rags().length) { nextSection = "rag"; sectionBar = section ? section.len : 0; } },
+    rev: function(pan, metres) { if (ready()) rev(pan || 0, metres); },
+    // The engine's force model, for checks: (pull px/s^2, speed px/s, mass against a bus, slowing down).
+    // For checks: the last stop sound's gain; a lower car limit (null for the usual).
+    stopGain: function() { return lastStopGain; },
+    engineLimit: function(n) { engineLimit = n == null ? null : Math.max(0, n); },
+    traction: function(a, speed, mass, braking) { let p = 15; try { p = ACCEL; } catch (e) {} return tractionForce(a, speed, mass, braking, p); },
+    engines: function() {
+      const out = [];
+      engineVoices.forEach(function(v, obj) {
+        let key = v.kind === "car" ? "car:" + obj.id : null, len = null;
+        if (v.kind === "bus") try { routes.forEach(function(r) { const i = (r.busStates || []).indexOf(obj); if (i >= 0) { key = routeNumber(r) + ":" + i; len = roadVehicleLength(r.route.gridPath); } }); } catch (e) {}
+        else try { len = roadVehicleLength(obj.path); } catch (e) {}
+        let pull = 15; try { pull = ((v.kind === "car" ? obj.path : null) || {}).motion ? obj.path.motion.accel : ACCEL; } catch (e) {}
+        out.push({ kind: v.kind, key: key, length: len, size: len ? sizeNote(len) : 0, share: (obj.accelRate || 0) / pull, mass: len ? Math.pow(len / busLength(), MASS_EXPONENT) : 1,
+          force: v.force || 0, braking: !!v.lastBraking, pulseHz: v.synth ? (v.t ? v.t[4] : 0) : v.pulseLfo ? v.pulseLfo.frequency.value : 0, zoom: v.zoom, spot: v.spot, r: v.r, boost: v.boost, focus: v.width, level: v.level, synth: !!v.synth, throttle: obj.accelRate || 0, speed: obj.speed || 0, dwelling: !!obj.dwelling, gain: v.synth ? v.gain : v.g.gain.value, peak: v.peak, hz: v.synth ? (v.t ? v.t[0] : 0) : v.oscs[0].frequency.value, octave: engineOctave() });
+      });
+      return { voices: out, cost: Object.assign({}, engineCost), synth: !!synth, zoom: engineZoomGain(), squeeze: squeeze };
+    },
+    theme: function() { return theme ? { id: theme.rag.id, bar: themeBar, chords: theme.harmony.map(function(c) { return c.notes.join("."); }), variant: themeVariant } : null; },
+    // The waiting crowd: what the mood follows, and each stop's crowd.
+    mood: function() { return { target: moodTarget, overdue: crowdOverdue }; },
+    crowdRecordingsFormat: function() { return crowdRecs[crowdStyle()] ? crowdRecFormat : crowdRecFailed[crowdStyle()] ? "failed" : "loading"; },
+    crowdRecordings: function() { const st = crowdStyle(), set = crowdRecs[st]; return set ? st + " " + CROWD_MOODS.map(function(m) { return m + ":" + set[m].map(function(x) { return x.buf.duration.toFixed(3); }).join("/"); }).join(" ") : null; },
+    crowdStatus: function() { return crowdStatusText(); },
+    crowdTalks: function() { return { heard: crowdHeard, talks: crowdTalks, voicesMade: crowdVoicesMade }; },
+    crowds: function() {
+      const out = [];
+      crowds.forEach(function(c, stop) { const v = crowdVoices.get(stop); out.push({ stop: stop, n: c.n, longest: c.longest, u: c.u, served: c.served, voiced: !!v, source: v ? (v.rec ? "recorded" : "synth") : null, moodGains: v && v.recGains ? v.recGains.slice() : null, takes: v && v.rec ? v.rec.layers.map(function(L) { return L.take; }) : null, takeGains: v && v.rec ? v.rec.layers.map(function(L) { return L.k; }) : null, talk: v && v.recTalk ? v.recTalk.slice() : null, speaking: v && v.rec ? v.rec.layers.map(function(L) { return now() < L.onUntil; }) : null, phrases: v && v.rec ? v.rec.layers.map(function(L) { return L.count; }) : null, rate: v && v.rec ? v.rec.rate : null, style: v && v.rec ? v.rec.style : null, level: v ? v.level : 0, vn: v ? v.n : null, restless: v ? v.restless : null, spot: v ? v.spot : null, zoom: v ? v.zoom : null }); });
+      return out;
+    },
+    tension: function() { return level(); },
+    chord: function() { return chord.name; },
+    option: option,
+    part: part,
+    section: function() { return section ? section.name : null; },
+    // For checks: "bossa" or "swing" while the band plays a theme's groove, else "band".
+    groove: function() { return plan && plan.style || "band"; },
+    // For checks: bars that failed, and a long calm as if no rag had played
+    // for a while (so the rag's due test runs at the next section's end).
+    barErrors: function() { return barErrors; },
+    // For checks: the last door closing (still dwelling, boarders not yet on, ms before it may leave).
+    doorClose: function() { return lastDoorClose; },
+    longCalm: function() { lastRagAt = -1e9; lastTenseAt = -1e9; },
+    update: update,
+    enabled: enabled,
+    state: function() { return ctx ? ctx.state : "none"; },
+    volume: function() { return { slider: volume(), gain: volumeGain(), lift: lift ? lift.gain.value : null }; },
+    SETTING: SETTING
+  };
+  function mapKeyNow() { try { return String(currentMapId()) + "|" + currentLevelIndex; } catch (e) { return null; } }
+
+  // ---- The waiting crowd --------------------------------------------------
+  function gameMinutes() { return gameClockMs() / 1000 / PAD_SECONDS_PER_MIN; }
+  // The route a waiting passenger is planned onto (its context), if any.
+  function plannedContext(p, stop) {
+    try {
+      const res = lastFeasibleResult, pol = res && res.eventPolicies && res.eventPolicies[p.destPlace];
+      const ev = pol && pol.events && p.targetEventId != null ? pol.events[p.targetEventId] : null;
+      return ev && ev.stop === stop ? res.contexts[ev.ci] : null;
+    } catch (e) { return null; }
+  }
+  // Each stop's crowd: how many wait, the longest wait (timed from reaching
+  // the stop, so a transfer's first ride does not count) and u, the longest
+  // wait over the headway of the route that passenger is planned onto (the
+  // stop's best headway without a plan; UNSERVED_WAIT_MIN at a stop no bus
+  // serves). And the mood: every waiting passenger's wait beyond that
+  // headway, in headways, summed over the map (a stop no bus serves adds
+  // nothing, so the empty map before the first route is calm).
+  const UNSERVED_WAIT_MIN = 10;
+  function watch() {
+    const key = mapKeyNow();
+    if (key !== mapKey) { mapKey = key; firstSeen = new Map(); readClimate(); readTheme(); }
+    let nowMin, live;
+    try { nowMin = gameMinutes(); live = routes.filter(function(r) { return r.buses > 0 && !r.retiring; }); } catch (e) { return; }
+    const headway = {};
+    live.forEach(function(r) {
+      let f = null; try { f = fMax(r.route, r.buses); } catch (e) {}
+      if (!(f > 0)) return;
+      stopsOn(r.route).forEach(function(s) { headway[s] = Math.min(headway[s] || Infinity, 60 / f); });
+    });
+    const nextSeen = new Map(), next = new Map();
+    let overdue = 0;
+    try {
+      for (const stop in WAITING_TRAVELERS) {
+        const list = WAITING_TRAVELERS[stop];
+        if (!list || !list.length) continue;
+        let longest = 0, worst = 0, served = false;
+        for (const p of list) {
+          const k = p.id + "@" + stop;
+          let since = firstSeen.get(k);
+          if (since === undefined) since = nowMin;
+          nextSeen.set(k, since);
+          const w = Math.max(0, nowMin - since), rc = plannedContext(p, stop), h = rc && rc.frequency > 0 ? 60 / rc.frequency : headway[stop];
+          if (w > longest) longest = w;
+          if (h > 0) { served = true; const x = w / h; if (x > worst) worst = x; if (x > 1) overdue += x - 1; }
+        }
+        next.set(stop, { n: list.length, longest: longest, u: served ? worst : longest / UNSERVED_WAIT_MIN, served: served });
+      }
+    } catch (e) {}
+    firstSeen = nextSeen; crowds = next; crowdOverdue = overdue;
+    moodTarget = 1 - Math.exp(-overdue / OVERDUE_SCALE);
+  }
+
+  // ---- The volume ------------------------------------------------------------
+  // The Volume slider under the Sound switch (owner, 2026-12-15: keep this
+  // sound and the minimal audio's slider, which came with it from main's
+  // maps/audio.js): 0-100%, saved as `audioVolume` like that one's, so a
+  // level saved there carries over. The loudness goes as the square of the
+  // slider; DEFAULT_VOLUME (80%) is the level the owner tuned everything at,
+  // 100% is 4 dB above it.
+  const VOLUME_SETTING = "audioVolume", DEFAULT_VOLUME = 0.8;
+  let previewVolume = null;  // while the slider is dragged, before it is saved
+  function volume() {
+    if (previewVolume !== null) return previewVolume;
+    let v; try { v = window.GoodServiceProgress && GoodServiceProgress.setting(VOLUME_SETTING); } catch (e) {}
+    return typeof v === "number" && isFinite(v) ? Math.max(0, Math.min(1, v)) : DEFAULT_VOLUME;
+  }
+  function volumeGain() { const r = volume() / DEFAULT_VOLUME; return r * r; }
+  function applyVolume() {
+    if (!lift) return;
+    try { lift.gain.setTargetAtTime(LIFT * volumeGain(), ctx.currentTime, 0.02); } catch (e) { lift.gain.value = LIFT * volumeGain(); }
+  }
+  function setVolume(v, save) {
+    v = Math.max(0, Math.min(1, Number(v)));
+    if (!isFinite(v)) return;
+    if (save === false) previewVolume = v;
+    else { previewVolume = null; if (window.GoodServiceProgress) GoodServiceProgress.saveSetting(VOLUME_SETTING, v); }
+    applyVolume();
+  }
+  function volumeRow() {
+    const row = document.createElement("div"), text = document.createElement("div"), label = document.createElement("label"), range = document.createElement("input");
+    row.className = "setting-row"; text.className = "setting-text";
+    label.className = "setting-name"; label.htmlFor = "audioVolumeInput"; label.textContent = "Volume";
+    text.appendChild(label);
+    range.type = "range"; range.id = "audioVolumeInput"; range.className = "setting-range";
+    range.min = "0"; range.max = "100"; range.step = "5";
+    range.oninput = function() { setVolume(Number(range.value) / 100, false); };
+    range.onchange = function() { setVolume(Number(range.value) / 100, true); };
+    row.appendChild(text); row.appendChild(range);
+    if (!document.getElementById("audioSettingsStyle")) {
+      const st = document.createElement("style");
+      st.id = "audioSettingsStyle";
+      // Square thumb on a thin track, like the switches' square knob.
+      st.textContent =
+        "#settingsPanel .setting-range{flex:0 0 120px;width:120px;height:44px;margin:0;background:transparent;-webkit-appearance:none;appearance:none;cursor:pointer}" +
+        "#settingsPanel .setting-range:disabled{opacity:.4;cursor:default}" +
+        "#settingsPanel .setting-range::-webkit-slider-runnable-track{height:2px;background:var(--border)}" +
+        "#settingsPanel .setting-range::-moz-range-track{height:2px;background:var(--border)}" +
+        "#settingsPanel .setting-range::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;margin-top:-5px;border:0;border-radius:0;background:var(--accent)}" +
+        "#settingsPanel .setting-range::-moz-range-thumb{width:12px;height:12px;border:0;border-radius:0;background:var(--accent)}" +
+        "#settingsPanel .setting-range:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}";
+      document.head.appendChild(st);
+    }
+    return row;
+  }
+
+  // ---- The switch -----------------------------------------------------------
+  function apply() {
+    const btn = document.getElementById("soundBtn"), on = enabled();
+    if (btn) { btn.classList.toggle("active", on); btn.setAttribute("aria-pressed", on ? "true" : "false"); btn.textContent = on ? "Sound: on" : "Sound: off"; }
+    const range = document.getElementById("audioVolumeInput");
+    if (range) { range.value = String(Math.round(volume() * 100)); range.disabled = !on; }
+    if (!on) suspend(); else if (gestured) start();
+  }
+  function addSwitch() {
+    const tips = document.getElementById("tutorialRestartBtn"), row = tips && tips.closest(".setting-row");
+    if (!row || document.getElementById("soundBtn") || typeof window.settingsSwitchRow !== "function") return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "soundBtn";
+    btn.onclick = function() {
+      if (window.GoodServiceProgress) GoodServiceProgress.saveSetting(SETTING, !enabled());
+      apply();
+    };
+    addExperiments();
+    const soundRow = window.settingsSwitchRow(btn, "Sound", "The traffic, the crowds waiting at the stops and the buses pulling up, with music that turns uneasy as passengers wait longer than their buses' headways.");
+    row.parentNode.insertBefore(soundRow, row.nextSibling);
+    row.parentNode.insertBefore(volumeRow(), soundRow.nextSibling);
+    apply();
+  }
+
+  // Developer mode: switches for the owner to try the options, and one for
+  // each part of the sound.
+  // What the crowds play now, and which build of this file is running
+  // (owner, 2026-12-13: reports that did not match the code turned out to
+  // be an old copy or the murmur): shown live under the sound settings.
+  function crowdStatusText() {
+    const st = crowdStyle(), voiced = []; crowdVoices.forEach(function(v) { voiced.push(v); });
+    const src = crowdRecs[st] ? { wall: "through-the-wall", hum: "hummed" }[st] + " recordings (" + crowdRecFormat + ")"
+      : crowdRecFailed[st] ? "nothing: the recordings failed to load" : "nothing yet: the recordings are loading";
+    return "Sound build " + AUDIO_BUILD + ". Crowds: " + src + "; " + voiced.length + " stop" + (voiced.length === 1 ? "" : "s") + " talking, of " + crowds.size + " with travellers.";
+  }
+  function crowdStatusLine() {
+    const p = document.createElement("p");
+    p.className = "hint"; p.id = "soundCrowdStatus"; p.style.margin = "10px 0 6px";
+    const show = function() { if (!p.isConnected && p.dataset.shown) { clearInterval(timer); return; } p.dataset.shown = "1"; p.textContent = crowdStatusText(); };
+    const timer = setInterval(show, 1000); show();
+    return p;
+  }
+  function switchGroup(box, title, names, read, key, idPrefix) {
+    const head = document.createElement("p");
+    head.className = "hint"; head.style.margin = "10px 0 6px";
+    head.textContent = title;
+    box.appendChild(head);
+    Object.keys(names).forEach(function(k) {
+      const b = document.createElement("button");
+      b.type = "button"; b.id = idPrefix + k;
+      const show = function() { const on = read(k); b.classList.toggle("active", on); b.setAttribute("aria-pressed", on ? "true" : "false"); b.textContent = on ? "On" : "Off"; };
+      b.onclick = function() { const patch = {}; patch[k] = !read(k); if (window.GoodServiceProgress) GoodServiceProgress.mergeSetting(key, patch); show(); if (ctx) levels(); };
+      box.appendChild(window.settingsSwitchRow(b, names[k][0], names[k][1]));
+      show();
+    });
+  }
+  // A developer stepper: a lower and a higher button around a value.
+  function stepperRow(o) {
+    const row = document.createElement("div"), text = document.createElement("div"), name = document.createElement("span"), desc = document.createElement("span");
+    row.className = "setting-row"; text.className = "setting-text";
+    name.className = "setting-name"; name.id = o.id + "Name"; name.textContent = o.name;
+    desc.className = "setting-desc"; desc.textContent = o.desc;
+    text.appendChild(name); text.appendChild(desc);
+    const ctl = document.createElement("div"), value = document.createElement("span");
+    ctl.setAttribute("role", "group"); ctl.setAttribute("aria-labelledby", name.id);
+    ctl.style.cssText = "display:flex;align-items:center;flex:0 0 auto";
+    value.id = o.id; value.setAttribute("aria-live", "polite");
+    value.style.cssText = "min-width:40px;text-align:center;font:500 13px/1 var(--sans);color:var(--text)";
+    const step = function(label, d, id, aria) {
+      const b = document.createElement("button");
+      b.type = "button"; b.id = id; b.textContent = label; b.setAttribute("aria-label", aria);
+      b.style.cssText = "width:32px;height:32px;padding:0;margin:0;border:1px solid var(--border);border-radius:0;background:transparent;color:var(--text);font:600 15px/1 var(--sans);cursor:pointer";
+      b.onclick = function() { if (window.GoodServiceProgress) GoodServiceProgress.saveSetting(o.setting, o.read() + d); show(); if (o.after) o.after(o.read()); };
+      return b;
+    };
+    const down = step("\u2212", -1, o.id + "Down", o.lower), up = step("+", 1, o.id + "Up", o.higher);
+    const show = function() {
+      const v = o.read();
+      value.textContent = o.label(v);
+      if (o.describe) desc.textContent = o.describe(v);
+      down.disabled = v <= o.min; up.disabled = v >= o.max;
+      down.style.opacity = down.disabled ? "0.35" : ""; up.style.opacity = up.disabled ? "0.35" : "";
+    };
+    ctl.appendChild(down); ctl.appendChild(value); ctl.appendChild(up);
+    row.appendChild(text); row.appendChild(ctl);
+    show();
+    return row;
+  }
+  function octaveRow() {
+    return stepperRow({ id: "soundEngineOctave", setting: OCTAVE_SETTING, name: "Engine octave", desc: "Every bus and car engine, an octave or two lower or higher.",
+      read: engineOctave, min: -OCTAVE_RANGE, max: OCTAVE_RANGE, lower: "Engine octave lower", higher: "Engine octave higher",
+      label: function(v) { return v > 0 ? "+" + v : v < 0 ? "\u2212" + -v : "0"; } });
+  }
+  // The theme tune: the map's own, or any of them, played at once.
+  function themeRow() {
+    return stepperRow({ id: "soundThemeTune", setting: THEME_SETTING, name: "Theme tune",
+      read: themePick, min: 0, max: rags().length, lower: "Previous theme tune", higher: "Next theme tune",
+      label: function(v) { return v ? String(v) : "Map"; },
+      describe: function(v) { return v ? tuneName(rags()[v - 1]) + ". Plays now; the band follows it." : "Each map's own tune. A higher number tries another on every map."; },
+      after: function() { readTheme(); if (ctx && section && themeOn() && part("rag")) { nextSection = "rag"; sectionBar = section.len; lastRagAt = now(); } } });
+  }
+  // The crowds' voice: through a wall or hummed.
+  function crowdVoiceRow() {
+    const desc = { wall: "Through a wall: the talk itself, muffled like neighbours.", hum: "Hummed: a soft tone following the talk's pitch and loudness. The default." };
+    return stepperRow({ id: "soundCrowdVoice", setting: CROWD_VOICE_SETTING, name: "Crowd voice",
+      read: crowdStyleIndex, min: 0, max: CROWD_STYLES.length - 1, lower: "Crowd voice: more like talk", higher: "Crowd voice: more like a hum",
+      label: function(v) { return { wall: "Wall", hum: "Hum" }[CROWD_STYLES[v]]; },
+      describe: function(v) { return desc[CROWD_STYLES[v]]; },
+      after: function() { if (ctx) recordings(); } });
+  }
+  function addExperiments() {
+    const dev = document.getElementById("settingsDeveloper");
+    if (!dev || document.getElementById("soundExperiments")) return;
+    const box = document.createElement("div");
+    box.id = "soundExperiments";
+    box.appendChild(crowdStatusLine());
+    switchGroup(box, "Sound experiments.", OPTION_NAMES, option, OPTIONS, "soundOpt-");
+    box.appendChild(crowdVoiceRow());
+    box.appendChild(octaveRow());
+    box.appendChild(themeRow());
+    switchGroup(box, "Sound parts: each on or off.", PART_NAMES, part, PARTS_SETTING, "soundPart-");
+    dev.appendChild(box);
+  }
+
+  window.GoodServiceAudio = api;
+  if (typeof window.addEventListener === "function") {
+    const gesture = function() { gestured = true; start(); };
+    window.addEventListener("pointerdown", gesture, true);
+    window.addEventListener("keydown", gesture, true);
+    window.addEventListener("click", function(ev) {
+      const b = ev.target && ev.target.closest && ev.target.closest("button");
+      if (!b || b.disabled || !ready() || !part("edits")) return;
+      if (tickTimer) clearTimeout(tickTimer);
+      tickTimer = setTimeout(function() {
+        tickTimer = null;
+        if (!ready()) return;
+        note("tick");
+        devSay("news", "Button pressed: tick");
+        try { const u = chordUp(1); tone("square", hz(u[0] + 12), 0, 0.03, 0.08, { bright: 2500, detune: 0, wobble: 0, echo: 0 }); } catch (e) {}
+      }, 0);
+    }, true);
+    // The tutorial's marks pulse every 1.6 s (maps/tutorial.js, tip-ping on
+    // a map ring, tip-outline on a control): a soft note on each pulse, from
+    // the animation's own start and iteration events, so it stays in step.
+    let lastPulse = -1e9;
+    const pulse = function(ev) {
+      if (ev.animationName !== "tip-ping" && ev.animationName !== "tip-outline") return;
+      if (!ready() || !part("tutorial") || document.visibilityState === "hidden") return;
+      const t = now();
+      if (t - lastPulse < 1.2) return;  // several marks share one pulse
+      lastPulse = t;
+      note("tutorial-pulse");
+      devSay("now", "Tutorial mark pulsed: soft note");
+      let pan = 0;
+      try { const r = ev.target.getBoundingClientRect(), w = window.innerWidth || 1; pan = Math.max(-1, Math.min(1, ((r.left + r.width / 2) / w) * 2 - 1)) * 0.6; } catch (e) {}
+      try { const u = chordUp(2); tone("sine", hz(u[0] + 12), 0, 0.55, 0.03, { bright: 3200, echo: 0.4, detune: 0, wobble: 0, attack: 0.01, pan: pan }); } catch (e) {}
+    };
+    document.addEventListener("animationstart", pulse, true);
+    document.addEventListener("animationiteration", pulse, true);
+    document.addEventListener("visibilitychange", function() { if (document.visibilityState === "hidden") suspend(); else resume(); });
+    window.addEventListener("load", function() { addSwitch(); setInterval(update, 250); });
+  }
+})();

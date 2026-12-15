@@ -5,8 +5,14 @@
    No pop-ups: a few lines under Next in the score panel, like the debrief.
    Not while the first-run tips run (maps/course.js, courseTips).
 
-   - A try is a new network the game has scored in full, below the pass
-     line, and left on screen for SETTLE_MS: networks passed through on the
+   - A try is a new network the game has scored, below the pass line, and
+     left on screen for SETTLE_MS. The preview's estimate counts as its
+     score while the full search runs (final scores take minutes on the
+     whole-city maps, so help would come late where players stall). A
+     preview that passes is no try yet: the final score decides. When the
+     final score arrives for a try counted on its preview, the try is
+     counted again with it, or taken back if the network passes. Networks
+     passed through on the way are not tries: networks passed through on the
      way (a bus added one at a time, a route being redrawn) are not tries.
      A network is known by its routes' shapes and buses: drawing the same one
      again, even after a reload, is no new try. A try that beats the best so
@@ -40,6 +46,7 @@
   function entry(id) {
     const e = load()[id], out = e && typeof e === "object" ? e : { tries: 0, flat: 0, best: null };
     if (!Array.isArray(out.seen)) out.seen = [];
+    if (out.prov && !Array.isArray(out.prov.log)) out.prov = null;  // the one-snapshot form before #456's review
     return out;
   }
   function store(id, e) { const all = load(); all[id] = e; save(all); }
@@ -47,7 +54,9 @@
   // ---- The network as the game holds it --------------------------------
   function sig(r) { return read(function() { return canonicalClosedTilePathSignature(r.route.tileSeq); }, null); }
   function live() { return read(function() { return routes.filter(function(r) { return r.buses > 0; }); }, []); }
-  // The score of the network on screen. The score panel's cache is emptied
+  // The score of the network on screen: its full score, or else the
+  // preview's estimate of it while the full search runs (provisional).
+  // The score panel's cache is emptied
   // when a deleted route's grey bus finishes (its "returning" result goes
   // stale) while the score stays shown, so the last full score seen for this
   // network is kept here too (every full score seen on this map).
@@ -58,12 +67,16 @@
       const r = renderScoreCacheResult;
       if (r && r.status === "ok" && Number.isFinite(r.avgTravelTime) && renderScoreCacheLevel === currentLevelIndex)
         scores[renderScoreCacheSignature] = r.avgTravelTime;
-      if (!Object.prototype.hasOwnProperty.call(scores, s)) return null;
       // A try is known by its routes' shapes and buses, not by the game's
       // route ids: a loop deleted and drawn again is the same network
       // (review of #380).
       const id = live().map(function(r) { return sig(r) + "x" + r.buses; }).sort().join("|");
-      return { sig: s, id: id, value: scores[s] };
+      if (Object.prototype.hasOwnProperty.call(scores, s)) return { sig: s, id: id, value: scores[s], provisional: false };
+      const p = PLAYER_TIMETABLE_SEARCH_PROGRESS;
+      if (!p || p.signature !== s || !Number.isFinite(p.preview)) return null;
+      // A preview that passes is left to the final score (no try, no hint).
+      if (typeof goalTier === "function" && goalTier(currentMapId(), PAR, p.preview, p.preview <= PAR + 0.01)) return null;
+      return { sig: s, id: id, value: p.preview, provisional: true };
     }, null);
   }
 
@@ -86,7 +99,6 @@
     dyn.appendChild(mark);
     return mark;
   }
-  function points(tiles) { return tiles.map(function(t) { const p = cellCenter(t[0], t[1]); return p.x + "," + p.y; }).join(" "); }
   // The planner's routes, each with whether the player's network lacks it.
   function plannerRoutes() {
     const w = read(function() { return sessionLevelPicks[currentLevelIndex].parWitness.routes; }, []);
@@ -103,16 +115,35 @@
     return plannerRoutes().find(function(x) { return x.sig === e.revealed; }) || null;
   }
   function currentMapIdSafe() { return read(function() { return String(currentMapId()); }, null); }
+  // The colour the player's next route takes (the first route colour no
+  // route uses; draftRouteColor), so the dashed route reads as a route still
+  // to draw, with the corners rounded like every route's (owner bucket list,
+  // 2026-12-14: the white dashed line was unclear).
+  function hintColor() { return read(function() { return draftRouteColor(); }, "#f2efe7"); }
   function markRoute(tiles) {
     const g = layer("hintRouteMark");
     if (!g) return;
-    const w = read(function() { return TILE * 0.16; }, 6), pl = document.createElementNS(NS, "polyline");
-    pl.setAttribute("points", points(tiles));
-    pl.setAttribute("class", "hint-route");
-    pl.setAttribute("fill", "none");
-    pl.setAttribute("stroke-width", String(w));
-    pl.setAttribute("stroke-dasharray", (w * 2) + "," + (w * 1.6));
-    g.appendChild(pl);
+    const w = read(function() { return TILE * 0.16; }, 6), color = hintColor();
+    const dash = (w * 2) + "," + (w * 1.6);
+    for (let i = 0; i + 1 < tiles.length; i++) {
+      const a = cellCenter(tiles[i][0], tiles[i][1]), b = cellCenter(tiles[i + 1][0], tiles[i + 1][1]);
+      const ln = document.createElementNS(NS, "line");
+      ln.setAttribute("x1", a.x); ln.setAttribute("y1", a.y);
+      ln.setAttribute("x2", b.x); ln.setAttribute("y2", b.y);
+      ln.setAttribute("class", "route-line");
+      ln.setAttribute("stroke", color);
+      ln.setAttribute("stroke-dasharray", dash);
+      g.appendChild(ln);
+    }
+    if (typeof window.roundRenderedRouteTurns === "function") read(function() { window.roundRenderedRouteTurns(g); }, null);
+    // Not a route line: drag and hit-testing look for .route-line.
+    Array.from(g.children).forEach(function(el) {
+      el.setAttribute("class", "hint-route");
+      el.setAttribute("fill", "none");
+      el.setAttribute("stroke-width", String(w));
+      el.setAttribute("stroke-linecap", "round");
+      el.setAttribute("stroke-linejoin", "round");
+    });
   }
 
   // ---- The lines under Next --------------------------------------------
@@ -177,6 +208,42 @@
     }
   }
 
+  // Counts the network on screen as a try. While a try counted on its
+  // preview waits for its final score, e.prov keeps the counters from
+  // before it (base) and every try counted since (log), so a final score
+  // that arrives after further tries can still correct it (review of #456).
+  const PROV_KEEP = 50;
+  function tally(e, v) {
+    e.tries = (e.tries || 0) + 1;
+    if (e.best == null || v < e.best - 1e-9) { e.best = v; e.flat = 0; } else e.flat = (e.flat || 0) + 1;
+  }
+  function countTry(e, s) {
+    if (s.provisional && !e.prov) e.prov = { base: { tries: e.tries || 0, best: e.best, flat: e.flat || 0 }, log: [] };
+    if (e.prov) {
+      e.prov.log.push({ id: s.id, value: s.value, provisional: !!s.provisional });
+      // A very long wait: the oldest try keeps its count as it stands.
+      while (e.prov.log.length > PROV_KEEP) {
+        const t = e.prov.log.shift(), b = e.prov.base, tmp = { tries: b.tries, best: b.best, flat: b.flat };
+        tally(tmp, t.value); e.prov.base = tmp;
+      }
+    }
+    e.seen.push(s.id);
+    if (e.seen.length > SEEN_KEEP) e.seen = e.seen.slice(-SEEN_KEEP);
+    tally(e, s.value);
+  }
+  // The final score of a try counted on its preview: count it with the final
+  // score instead, or take it back if the network passes, and count the tries
+  // since then again.
+  function settle(e, s, passed) {
+    const log = e.prov.log, i = log.findIndex(function(t) { return t.provisional && t.id === s.id; });
+    if (i < 0) return false;
+    if (passed) { log.splice(i, 1); e.seen = e.seen.filter(function(x) { return x !== s.id; }); }
+    else { log[i].value = s.value; log[i].provisional = false; }
+    e.tries = e.prov.base.tries; e.best = e.prov.base.best; e.flat = e.prov.base.flat;
+    log.forEach(function(t) { tally(e, t.value); });
+    if (!log.some(function(t) { return t.provisional; })) e.prov = null;
+    return true;
+  }
   function refresh() {
     const id = read(function() { return String(currentMapId()); }, null);
     const key = id + "|" + read(function() { return currentLevelIndex; }, -1);
@@ -195,16 +262,12 @@
     if (!s || counted) settling = null;
     else if (!settling || settling.id !== s.id) settling = { id: s.id, at: now };
     const settled = s && settling && settling.id === s.id && now - settling.at >= SETTLE_MS;
-    if (s && settled && !passed && !counted) {
-      e.seen.push(s.id);
-      if (e.seen.length > SEEN_KEEP) e.seen = e.seen.slice(-SEEN_KEEP);
-      e.tries = (e.tries || 0) + 1;
-      if (e.best == null || s.value < e.best - 1e-9) { e.best = s.value; e.flat = 0; } else e.flat = (e.flat || 0) + 1;
-      store(id, e);
-    }
+    if (s && settled && !passed && !counted) { countTry(e, s); store(id, e); }
+    // The final score of a try counted on its preview.
+    if (s && !s.provisional && e.prov && settle(e, s, passed)) store(id, e);
     const gate = isGate(e);
     const show = !passed && s && gate;
-    const stateKey = show ? [s.id, e.tries, e.flat, e.revealed || "", canSkip()].join("|") : "";
+    const stateKey = show ? [s.id, e.tries, e.flat, e.revealed || "", canSkip(), hintColor()].join("|") : "";
     if (stateKey === shownKey) { keepMark(); return; }
     shownKey = stateKey;
     clearMark();
@@ -226,7 +289,7 @@
       "#hintLadder .hint-btn:hover,#hintLadder .hint-btn:focus-visible{border-color:var(--accent)}",
       "@media (max-width:760px),(max-height:520px){#hintLadder .hint-btn{min-height:40px}}",
       "@media (orientation:portrait) and (max-width:600px){#layoutTopHud #hintLadder{grid-column:1 / -1;grid-row:4;margin:0 12px 10px}}",
-      "svg#mapDynamic .hint-route{stroke:#f2efe7;opacity:.9}"
+      "svg#mapDynamic .hint-route{opacity:.95}"
     ].join("\n");
     document.head.appendChild(st);
   }

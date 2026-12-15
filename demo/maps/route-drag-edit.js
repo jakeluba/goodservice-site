@@ -879,6 +879,11 @@
       hit.dataset.routeId = String(route.id);
       if (Number.isInteger(edgeIndex) && edgeIndex >= 0) hit.dataset.edgeIndex = String(edgeIndex);
       hit.addEventListener("pointerdown", beginDrag);
+      // Pointing at a route's line brings it in front of the others, and it
+      // stays there (owner bucket list 7; setFrontRoute in the game).
+      hit.addEventListener("pointerenter", function() {
+        if (!drag && typeof window.setFrontRoute === "function") window.setFrontRoute(route.id);
+      });
       hit.addEventListener("click", function(event) {
         if (!routeDraggable(route)) return;
         event.preventDefault();
@@ -981,6 +986,7 @@
           installHitShape(fake, route, i);
         }
       });
+      if (typeof window.raiseFrontRoute === "function") window.raiseFrontRoute(overlay);
     }
 
     function status(text) {

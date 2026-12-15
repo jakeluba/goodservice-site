@@ -1,4 +1,4 @@
-/* Developer mode: diagnostics + human-authored map-skill editor.
+/* Developer mode: diagnostics and test switches.
  *
  * Loaded after the core game script so it can reuse the existing debug-times
  * toggle without moving gameplay/scoring code into this module.
@@ -6,15 +6,6 @@
 (function() {
   "use strict";
 
-  const STAGES = [
-    ["", "Unspecified"],
-    ["introduce", "Introduce"],
-    ["verify", "Verify"],
-    ["contrast", "Contrast"],
-    ["combine", "Combine"],
-  ];
-
-  let serverWritable = false;
   let panel = null;
   let demandLayer = null;
 
@@ -118,33 +109,6 @@
     return sessionLevelPicks[currentLevelIndex] || null;
   }
 
-  function currentTarget(levelSpec) {
-    if (!levelSpec) return null;
-    if (levelSpec.mapId !== undefined && levelSpec.mapId !== null) {
-      return { kind: "map", key: String(levelSpec.mapId) };
-    }
-    if (levelSpec.mapSeed !== undefined && levelSpec.mapSeed !== null) {
-      return { kind: "seed", key: String(levelSpec.mapSeed) };
-    }
-    return null;
-  }
-
-  function annotationFor(levelSpec) {
-    if (typeof mapSkillAnnotationForLevel !== "function") return null;
-    return mapSkillAnnotationForLevel(levelSpec);
-  }
-
-  function skillData() {
-    if (typeof MAP_SKILLS_DATA === "undefined") {
-      return { skills: {}, maps: {}, seeds: {} };
-    }
-    return MAP_SKILLS_DATA;
-  }
-
-  function escapeText(value) {
-    return String(value === undefined || value === null ? "" : value);
-  }
-
   function ensurePanel() {
     if (panel) return panel;
     const mapWrap = document.getElementById("mapWrap");
@@ -166,21 +130,7 @@
       '<label class="developer-skill-option"><input id="developerDragAnchors" type="checkbox"> Route-drag anchors</label>' +
       '<label class="developer-skill-option"><input id="developerScheduleLabels" type="checkbox"> Anchor departure labels (TGT/LRD)</label>' +
       '<p class="developer-subtitle">Building labels: allocated arrivals + departures. Buildings sharing a plot split its demand by occupied area.</p>' +
-      '<p class="developer-subtitle">Skills</p>' +
-      '<div id="developerSkillList" class="developer-skill-list"></div>' +
-      '<div class="developer-field-row">' +
-        '<label for="developerFocus">Focus</label>' +
-        '<select id="developerFocus"></select>' +
-      '</div>' +
-      '<div class="developer-field-row">' +
-        '<label for="developerStage">Stage</label>' +
-        '<select id="developerStage"></select>' +
-      '</div>' +
-      '<label class="developer-note-label" for="developerNote">Notes</label>' +
-      '<textarea id="developerNote" rows="4" placeholder="Why this map teaches these skills…"></textarea>' +
       '<div class="developer-actions">' +
-        '<button class="action-btn ok" id="developerSaveBtn" type="button">Save</button>' +
-        '<button class="action-btn" id="developerCopyBtn" type="button">Copy entry</button>' +
         '<button class="action-btn" id="developerPlaytestBtn" type="button">Copy playtest log</button>' +
       '</div>' +
       '<p id="developerSaveState" class="developer-save-state"></p>';
@@ -196,14 +146,6 @@
       if(typeof setLayoverScheduleLabels==="function")setLayoverScheduleLabels(this.checked);
     });
 
-    const stage = panel.querySelector("#developerStage");
-    STAGES.forEach(function(item) {
-      const option = document.createElement("option");
-      option.value = item[0];
-      option.textContent = item[1];
-      stage.appendChild(option);
-    });
-
     panel.querySelector("#closeDeveloperBtn").addEventListener("click", function() {
       if (typeof showDebugTimes !== "undefined" && showDebugTimes) {
         toggleDeveloperMode();
@@ -211,90 +153,8 @@
         panel.classList.add("hidden");
       }
     });
-    panel.querySelector("#developerSaveBtn").addEventListener("click", saveAnnotation);
-    panel.querySelector("#developerCopyBtn").addEventListener("click", copyAnnotation);
     panel.querySelector("#developerPlaytestBtn").addEventListener("click", copyPlaytestLog);
     return panel;
-  }
-
-  function selectedSkills() {
-    const root = ensurePanel();
-    if (!root) return [];
-    return Array.from(root.querySelectorAll('input[data-skill-key]:checked'))
-      .map(function(input) { return input.getAttribute("data-skill-key"); });
-  }
-
-  function refreshFocusOptions(preferred) {
-    const root = ensurePanel();
-    if (!root) return;
-    const select = root.querySelector("#developerFocus");
-    const selected = selectedSkills();
-    const keep = preferred !== undefined ? preferred : select.value;
-    select.innerHTML = "";
-
-    const blank = document.createElement("option");
-    blank.value = "";
-    blank.textContent = "None";
-    select.appendChild(blank);
-
-    const defs = skillData().skills || {};
-    selected.forEach(function(key) {
-      const option = document.createElement("option");
-      option.value = key;
-      option.textContent = defs[key] ? defs[key].title : key;
-      select.appendChild(option);
-    });
-    select.value = selected.indexOf(keep) >= 0 ? keep : "";
-  }
-
-  function buildSkillList(annotation) {
-    const root = ensurePanel();
-    if (!root) return;
-    const list = root.querySelector("#developerSkillList");
-    const defs = skillData().skills || {};
-    const selected = new Set((annotation && annotation.skills) || []);
-    list.innerHTML = "";
-
-    Object.keys(defs).forEach(function(key) {
-      const label = document.createElement("label");
-      label.className = "developer-skill-option";
-      const input = document.createElement("input");
-      input.type = "checkbox";
-      input.setAttribute("data-skill-key", key);
-      input.checked = selected.has(key);
-      input.addEventListener("change", function() { refreshFocusOptions(); });
-
-      const text = document.createElement("span");
-      const title = document.createElement("strong");
-      title.textContent = defs[key].title || key;
-      const lesson = document.createElement("small");
-      lesson.textContent = defs[key].lesson || "";
-      text.appendChild(title);
-      text.appendChild(lesson);
-
-      label.appendChild(input);
-      label.appendChild(text);
-      list.appendChild(label);
-    });
-  }
-
-  function editorPayload() {
-    const root = ensurePanel();
-    const levelSpec = currentLevelSpec();
-    const target = currentTarget(levelSpec);
-    if (!root || !target) return null;
-
-    const skills = selectedSkills();
-    let focus = root.querySelector("#developerFocus").value || "";
-    if (skills.indexOf(focus) < 0) focus = "";
-    return {
-      target: target.kind,
-      key: target.key,
-      skills: skills,
-      focus: focus,
-      stage: root.querySelector("#developerStage").value || "",
-      note: root.querySelector("#developerNote").value || "",
-    };
   }
 
   function setSaveState(message, tone) {
@@ -311,84 +171,10 @@
 
     const levelSpec = currentLevelSpec();
     root.querySelector("#developerDoubleTraffic").checked=!!(window.privateCarTraffic&&privateCarTraffic.debugDoubleTraffic);
-    const target = currentTarget(levelSpec);
-    const annotation = annotationFor(levelSpec) || {
-      skills: [], focus: "", stage: "", note: ""
-    };
-
     root.querySelector("#developerMapId").textContent =
       "Map " + (levelSpec && levelSpec.mapId !== undefined ? levelSpec.mapId : "—");
     root.querySelector("#developerMapSeed").textContent =
       "Seed " + (levelSpec && levelSpec.mapSeed !== undefined ? levelSpec.mapSeed : "—");
-
-    buildSkillList(annotation);
-    refreshFocusOptions(annotation.focus || "");
-    root.querySelector("#developerStage").value = annotation.stage || "";
-    root.querySelector("#developerNote").value = annotation.note || "";
-
-    const save = root.querySelector("#developerSaveBtn");
-    save.disabled = !serverWritable || !target;
-    root.querySelector("#developerCopyBtn").disabled = !target;
-
-    if (!target) {
-      setSaveState("This map has neither a stable map ID nor map seed.", "bad");
-    } else if (serverWritable) {
-      setSaveState(
-        target.kind === "map"
-          ? "Saving writes maps/skills.js for map " + target.key + "."
-          : "Candidate annotation will be stored by map seed " + target.key + ".",
-        "good"
-      );
-    } else {
-      setSaveState(
-        "Read-only. Start developer_server.py to save; Copy entry still works.",
-        ""
-      );
-    }
-  }
-
-  function applySavedAnnotation(payload) {
-    const data = skillData();
-    const entry = {
-      skills: payload.skills.slice(),
-      focus: payload.focus || "",
-      stage: payload.stage || "",
-      note: payload.note || "",
-    };
-    const bucket = payload.target === "map" ? data.maps : data.seeds;
-    bucket[payload.key] = entry;
-    const levelSpec = currentLevelSpec();
-    if (levelSpec) levelSpec.skillAnnotation = entry;
-  }
-
-  async function saveAnnotation() {
-    const payload = editorPayload();
-    if (!payload) return;
-    if (!serverWritable) {
-      setSaveState("Read-only: run developer_server.py before saving.", "bad");
-      return;
-    }
-
-    const button = ensurePanel().querySelector("#developerSaveBtn");
-    button.disabled = true;
-    setSaveState("Saving…", "");
-    try {
-      const response = await fetch("/api/map-skills", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const body = await response.json().catch(function() { return {}; });
-      if (!response.ok || !body.ok) {
-        throw new Error(body.error || ("HTTP " + response.status));
-      }
-      applySavedAnnotation(payload);
-      setSaveState("Saved to maps/skills.js.", "good");
-    } catch (err) {
-      setSaveState("Save failed: " + (err && err.message ? err.message : err), "bad");
-    } finally {
-      button.disabled = !serverWritable || !currentTarget(currentLevelSpec());
-    }
   }
 
   function copyText(text) {
@@ -411,27 +197,6 @@
         reject(err);
       }
     });
-  }
-
-  async function copyAnnotation() {
-    const payload = editorPayload();
-    if (!payload) return;
-    const entry = {
-      skills: payload.skills,
-      focus: payload.focus,
-      stage: payload.stage,
-      note: payload.note,
-    };
-    const snippet = JSON.stringify({ [payload.key]: entry }, null, 2);
-    try {
-      await copyText(snippet);
-      setSaveState(
-        "Copied " + (payload.target === "map" ? "map" : "seed") + " entry.",
-        "good"
-      );
-    } catch (err) {
-      setSaveState("Copy failed: " + (err && err.message ? err.message : err), "bad");
-    }
   }
 
   // The playtest log (maps/playtest-log.js) as JSON: refusals per map and
@@ -464,31 +229,9 @@
     }
   }
 
-  async function detectDeveloperServer() {
-    if (!/^https?:$/.test(location.protocol)) {
-      serverWritable = false;
-      refreshDeveloperPanel();
-      return;
-    }
-    try {
-      const response = await fetch("/api/map-skills/status", { cache: "no-store" });
-      const body = await response.json();
-      serverWritable = !!(response.ok && body && body.writable);
-    } catch (_) {
-      serverWritable = false;
-    }
-    refreshDeveloperPanel();
-  }
-
-  // The local developer server is asked about only once developer mode is
-  // on: asking on every load put two 404 errors in every player's console
-  // (course player, 2026-11-23).
-  let serverProbed = false;
-  function probeServerOnce() { if (!serverProbed) { serverProbed = true; detectDeveloperServer(); } }
   window.toggleDeveloperMode = function() {
     if (typeof toggleDebugTimes === "function") toggleDebugTimes();
     const active = typeof showDebugTimes !== "undefined" && !!showDebugTimes;
-    if (active) probeServerOnce();
     const root = ensurePanel();
     if (root) {
       root.classList.toggle("hidden", !active);
@@ -536,5 +279,4 @@
     button.setAttribute("aria-pressed", "false");
   }
   ensurePanel();
-  if (typeof showDebugTimes !== "undefined" && showDebugTimes) probeServerOnce();
 })();
