@@ -101,10 +101,60 @@
     let byStop = claimMemo.get(bs);
     if (!byStop) claimMemo.set(bs, byStop = new Map());
     const key = (stop || "") + "@" + nowAbs;
-    if (byStop.has(key)) return byStop.get(key);
+    // A claim that leads back to itself (buses on either side of two
+    // timing stops) is left out of the loop, not computed twice.
+    if (byStop.has(key)) return byStop.get(key) === PENDING ? null : byStop.get(key);
+    byStop.set(key, PENDING);
     const c = computeClaim(r, rc, bs, stop, nowAbs);
     byStop.set(key, c);
     return c;
+  }
+  const PENDING = {};
+  // The departure midpoint-and-snap will start from at an anchor when this
+  // bus gets there: the last departure there so far, or -- if another bus of
+  // the route leaves it first -- that bus's expected departure (the
+  // regulation takes the last actual departure plus a headway). Using only
+  // the departure so far gave a second bus the slot of the bus ahead, a
+  // headway off (owner, 2026-12-14: boards unreliable past the second anchor).
+  function anchorLastDeparture(r, rc, bs, stop, readyAbs, nowAbs) {
+    const st = layoverScheduleState[layoverScheduleKey(r.route, stop)];
+    let lrd = st ? st.lrdAbs : null, ahead = null;
+    const mine = (r.busStates || []).indexOf(bs);
+    (r.busStates || []).forEach(function(o, i) {
+      if (o === bs) return;
+      const t = anchorReady(r, rc, o, stop, nowAbs);
+      if (!Number.isFinite(t) || t > readyAbs + 1e-9 || (Math.abs(t - readyAbs) <= 1e-9 && i > mine)) return;
+      // The bus immediately ahead: latest ready, and on a tie the higher
+      // index (each bus of an equal-ready group follows the one before it).
+      if (!ahead || t > ahead.t + 1e-9 || (Math.abs(t - ahead.t) <= 1e-9 && i > ahead.i)) ahead = { o: o, t: t, i: i };
+    });
+    if (ahead) {
+      const c = busClaim(r, rc, ahead.o, stop, nowAbs);
+      if (c && Number.isFinite(c.expected) && (!Number.isFinite(lrd) || c.expected > lrd)) lrd = c.expected;
+    }
+    return lrd;
+  }
+  // When the bus is ready to leave an anchor (before holding for its slot).
+  let readyMemo = new Map();
+  function anchorReady(r, rc, bs, stop, nowAbs) {
+    let byStop = readyMemo.get(bs);
+    if (!byStop) readyMemo.set(bs, byStop = new Map());
+    const key = stop + "@" + nowAbs;
+    if (byStop.has(key)) return byStop.get(key) === PENDING ? NaN : byStop.get(key);
+    byStop.set(key, PENDING);
+    let t = NaN;
+    if (!bs.transition) {
+      const visit = nextVisit(r, bs, stop, nowAbs);
+      if (visit && visit.stop === stop) {
+        if (!visit.via) t = visit.readyAbs;
+        else {
+          const at = busClaim(r, rc, bs, visit.via.stop, nowAbs);
+          if (at) t = visit.readyAbs + (at.expected - visit.via.readyAbs);
+        }
+      }
+    }
+    byStop.set(key, t);
+    return t;
   }
   function computeClaim(r, rc, bs, stop, nowAbs) {
     if (bs.transition) return null;
@@ -119,18 +169,16 @@
       if (!at) return null;
       const ready = visit.readyAbs + (at.expected - visit.via.readyAbs);
       if (isAnchor) {
-        const st = layoverScheduleState[layoverScheduleKey(r.route, visit.stop)];
-        sched = midpointSnappedAnchorDeparture(r.route, r.buses, visit.stop, ready, st ? st.lrdAbs : null);
+        sched = midpointSnappedAnchorDeparture(r.route, r.buses, visit.stop, ready,
+          anchorLastDeparture(r, rc, bs, visit.stop, ready, nowAbs));
         return Number.isFinite(sched) ? { stop: visit.stop, sched: sched, expected: Math.max(sched, ready) } : null;
       }
       return { stop: visit.stop, sched: at.sched + scheduledDepartureDelta(rc, visit.via.stop, visit.stop), expected: ready };
     }
     if (isAnchor) {
       if (visit.here && bs.dwellIsPrimary && Number.isFinite(bs.dwellRegulationTargetAbs)) sched = bs.dwellRegulationTargetAbs;
-      else {
-        const st = layoverScheduleState[layoverScheduleKey(r.route, visit.stop)];
-        sched = midpointSnappedAnchorDeparture(r.route, r.buses, visit.stop, visit.readyAbs, st ? st.lrdAbs : null);
-      }
+      else sched = midpointSnappedAnchorDeparture(r.route, r.buses, visit.stop, visit.readyAbs,
+        anchorLastDeparture(r, rc, bs, visit.stop, visit.readyAbs, nowAbs));
     } else {
       sched = propagatedBusScheduledDeparture(bs, rc, visit.stop);
       // Its last departure was from here: this visit is a lap later.
@@ -361,6 +409,40 @@
     parent.appendChild(t);
     return t;
   }
+  // The direction column's width, in text sizes: about seven characters.
+  const DIR_EMS = 4.6;
+  function cellWidth(sample, cls, size) {
+    const probe = document.createElementNS(SVG_NS, "text");
+    probe.setAttribute("class", cls);
+    probe.textContent = sample;
+    return textWidth(probe, size);
+  }
+  // Text wider than its cell: clipped to the cell, and moved to its end and
+  // back again, pausing at each end (none with reduced motion).
+  function reducedMotion() {
+    try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
+    catch (_) { return false; }
+  }
+  let clipSeq = 0;
+  function scrollInCell(g, t, x, w, over, size, lineH) {
+    const id = "db-clip-" + (++clipSeq);
+    const clip = document.createElementNS(SVG_NS, "clipPath");
+    clip.setAttribute("id", id);
+    const r = document.createElementNS(SVG_NS, "rect");
+    const y = parseFloat(t.getAttribute("y")) - lineH * 0.8;
+    r.setAttribute("x", x.toFixed(2)); r.setAttribute("y", y.toFixed(2));
+    r.setAttribute("width", w.toFixed(2)); r.setAttribute("height", lineH.toFixed(2));
+    clip.appendChild(r);
+    g.appendChild(clip);
+    const cell = document.createElementNS(SVG_NS, "g");
+    cell.setAttribute("clip-path", "url(#" + id + ")");
+    t.parentNode.insertBefore(cell, t);
+    cell.appendChild(t);
+    t.classList.add("db-scroll");
+    t.style.setProperty("--db-shift", (-over).toFixed(2) + "px");
+    // About two characters a second, plus the pauses.
+    t.style.animationDuration = (2 + over / size).toFixed(2) + "s";
+  }
   function drawBoard(place, rows, size) {
     const at = boardAnchor(place, size);
     if (!at) return null;
@@ -371,6 +453,14 @@
     g.appendChild(bg);
     layer.appendChild(g);
     const lineH = size * 1.25, pad = size * 0.4, gap = size * 0.6;
+    // Fixed columns, the same on every board (owner, 2026-12-14): route,
+    // direction, scheduled, actual. The actual time is always in the last
+    // column: on time, the time alone is there; late, the scheduled time is
+    // struck out beside it; "Cancelled" is there too. Text wider than its
+    // cell scrolls within it.
+    const widths = [cellWidth("00", "db-num", size), size * DIR_EMS, cellWidth("00", "db-time", size), cellWidth("00", "db-time db-expected", size)];
+    const xs = [pad];
+    for (let c = 1; c < widths.length; c++) xs.push(xs[c - 1] + widths[c - 1] + gap);
     const cols = [[], [], [], []];
     rows.forEach(function(row, i) {
       const y = pad + (i + 0.8) * lineH;
@@ -379,18 +469,30 @@
       cols[0].push(num);
       cols[1].push(svgText(g, 0, y, row.dir, "db-dir"));
       const late = row.cancelled || (row.expected !== null && minute(row.expected) !== minute(row.sched));
-      cols[2].push(svgText(g, 0, y, minute(row.sched), "db-time" + (late && !row.cancelled ? " db-struck" : "")));
-      if (row.cancelled) cols[3].push(svgText(g, 0, y, "Cancelled", "db-cancelled"));
-      else if (late) cols[3].push(svgText(g, 0, y, minute(row.expected), "db-time db-expected"));
+      if (row.cancelled) {
+        cols[2].push(svgText(g, 0, y, minute(row.sched), "db-time"));
+        cols[3].push(svgText(g, 0, y, "Cancelled", "db-cancelled"));
+      } else if (late) {
+        cols[2].push(svgText(g, 0, y, minute(row.sched), "db-time db-struck"));
+        cols[3].push(svgText(g, 0, y, minute(row.expected), "db-time db-expected"));
+      } else cols[3].push(svgText(g, 0, y, minute(row.sched), "db-time"));
     });
-    let x = pad;
-    cols.forEach(function(col) {
-      if (!col.length) return;
-      const w = Math.max.apply(null, col.map(function(t) { return textWidth(t, size); }));
-      col.forEach(function(t) { t.setAttribute("x", x.toFixed(2)); });
-      x += w + gap;
+    // With reduced motion nothing scrolls, so a column widens to its
+    // longest text instead ("Cancelled" stays readable).
+    if (reducedMotion()) {
+      cols.forEach(function(col, c) {
+        col.forEach(function(t) { widths[c] = Math.max(widths[c], textWidth(t, size)); });
+      });
+      for (let c = 1; c < widths.length; c++) xs[c] = xs[c - 1] + widths[c - 1] + gap;
+    }
+    cols.forEach(function(col, c) {
+      col.forEach(function(t) {
+        t.setAttribute("x", xs[c].toFixed(2));
+        const over = textWidth(t, size) - widths[c];
+        if (over > 0.5) scrollInCell(g, t, xs[c], widths[c], over, size, lineH);
+      });
     });
-    const width = x - gap + pad, height = rows.length * lineH + pad * 1.4;
+    const width = xs[3] + widths[3] + pad, height = rows.length * lineH + pad * 1.4;
     bg.setAttribute("x", "0"); bg.setAttribute("y", "0");
     bg.setAttribute("width", width.toFixed(2)); bg.setAttribute("height", height.toFixed(2));
     // Struck-out scheduled times: a drawn line (SVG text decoration is not
@@ -416,7 +518,7 @@
     const nowOn = enabled();
     if (nowOn !== on) { on = nowOn; syncButton(); }
     if (!on) { clear(); return; }
-    claimMemo = new Map();
+    claimMemo = new Map(); readyMemo = new Map();
     // The clock stands still while paused, so it cannot tell a route edit
     // apart: work routes out afresh on each refresh (review of #391).
     infoMemo = { at: null, list: null };
@@ -430,7 +532,7 @@
       const rows = boardRows(place, nowAbs);
       if (!rows.length) return;
       seen.add(place);
-      const sig = size.toFixed(3) + "|" + JSON.stringify(rows.map(function(r) {
+      const sig = size.toFixed(3) + (reducedMotion() ? "|still" : "") + "|" + JSON.stringify(rows.map(function(r) {
         return [r.num, r.color, r.dir, minute(r.sched), r.cancelled ? "x" : r.expected === null ? "" : minute(r.expected)];
       }));
       const had = boards.get(place);
@@ -545,6 +647,10 @@
       "svg#timetableOverlay .db-struck{fill:var(--muted,#a1a69c)}" +
       "svg#timetableOverlay .db-strike{stroke:var(--muted,#a1a69c)}" +
       "svg#timetableOverlay .db-expected,svg#timetableOverlay .db-cancelled{fill:var(--bad,#f06e69);font-weight:700}" +
+      "svg#timetableOverlay clipPath rect{fill:none;stroke:none}" +
+      "svg#timetableOverlay .db-scroll{animation:db-scroll 4s ease-in-out infinite alternate}" +
+      "@keyframes db-scroll{0%,20%{transform:translateX(0)}80%,100%{transform:translateX(var(--db-shift,0px))}}" +
+      "@media (prefers-reduced-motion:reduce){svg#timetableOverlay .db-scroll{animation:none}}" +
       "#mapDynamic .bus-punctuality text{text-anchor:middle;font-family:var(--sans);font-weight:700;" +
       "stroke:#111310;stroke-width:.3em;stroke-linejoin:round;paint-order:stroke;pointer-events:none}" +
       "#mapDynamic .bus-punctuality-ok{fill:var(--good,#7dbb84)}" +
