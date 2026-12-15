@@ -130,6 +130,43 @@
    p.front===90?{x:L.x-reach,y:from,w:M.x+inside-L.x+reach,h:to-from}:
    {x:M.x+M.w-inside,y:from,w:L.x+L.w+reach-M.x-M.w+inside,h:to-from};
  }
+ // A paved yard that ends just short of a pavement beside its plot is joined
+ // to it: the ribbon of lawn left between the two, under a metre and a half
+ // wide, read as a gap and not as a verge (review of the 2026-12-01 bake).
+ // On every side but a paved front, which frontageShape joins. A car park
+ // keeps its verge, and housing its lawn.
+ function yardJoins(p,surface,frontage){
+  if(surface==='parking-surface'||(p.theme==='industrial'?/grass/.test(surface):!(p.theme==='commercial'||p.theme==='civic')||soft(surface)))return [];
+  const yard=window.cityLotGroundArea(p,surface),L=p.lot,near=TILE*.4,reach=TILE*.2,joins=[],tile=v=>Math.floor(v/TILE+1e-6);
+  if(!(yard.w>0&&yard.h>0))return joins;
+  const frontSide=p.front===0?2:p.front===90?3:p.front===180?0:1;
+  // Sides: 0 north, 1 east, 2 south, 3 west. For each, how far the yard
+  // stops short of the plot's edge and the runs of pavement tiles beside it.
+  const sides=[0,1,2,3].map(s=>{
+   const across=s%2===0,gap=s===0?yard.y-L.y:s===2?L.y+L.h-yard.y-yard.h:s===3?yard.x-L.x:L.x+L.w-yard.x-yard.w;
+   const from=across?yard.x:yard.y,to=across?yard.x+yard.w:yard.y+yard.h,line=s===0?tile(L.y)-1:s===2?tile(L.y+L.h):s===3?tile(L.x)-1:tile(L.x+L.w),runs=[];
+   const paved=t=>(across?surfaceTypeAt(t,line):surfaceTypeAt(line,t))===SURFACE_FOOTPATH,last=Math.floor(to/TILE-1e-6);
+   if(gap>=-1e-6&&gap<=near&&!(s===frontSide&&frontage))for(let t=tile(from);t<=last;t++){
+    if(!paved(t))continue;
+    let z=t;while(z+1<=last&&paved(z+1))z++;
+    const a=Math.max(from,t*TILE),e=Math.min(to,(z+1)*TILE);t=z;
+    if(e-a>=TILE*.3)runs.push([a,e]);
+   }
+   // The paved front counts as joined for the corners beside it.
+   const whole=s===frontSide&&frontage?gap>=-1e-6&&gap<=near:runs.length===1&&runs[0][0]===from&&runs[0][1]===to;
+   return {gap,from,to,runs,whole};
+  });
+  // A corner where both sides are joined is paved too: the north and south
+  // joins run on over it, or the east and west ones beside a paved front.
+  const over=(s,side)=>sides[s].whole&&sides[side].whole&&(s%2===0||!sides[side].runs.length)?sides[side].gap+reach:0;
+  sides.forEach((S,s)=>S.runs.forEach(([a,e])=>{
+   if(a===S.from)a-=over(s,s%2===0?3:0);
+   if(e===S.to)e+=over(s,s%2===0?1:2);
+   joins.push(s===0?{x:a,y:L.y-reach,w:e-a,h:S.gap+reach}:s===2?{x:a,y:yard.y+yard.h,w:e-a,h:S.gap+reach}:
+    s===3?{x:L.x-reach,y:a,w:S.gap+reach,h:e-a}:{x:yard.x+yard.w,y:a,w:S.gap+reach,h:e-a});
+  }));
+  return joins;
+ }
  // Map trees and street furniture stand on their tiles.
  let blockedFor,blockedSet;
  function blockedTiles(){
@@ -241,7 +278,8 @@
   for(const b of BUILDINGS){
    const key=identity(b),front=access.fronts[key],p=window.cityBuildingPlacement(b,front),surface=window.cityLotSurface(b,front);
    const rnd=suffix=>roll(seed+':site:'+key+suffix),drive=traffic&&traffic.buildingDrive?traffic.buildingDrive(b):null;
-   sites[key]={key,surface,theme:p.theme,lot:p.lot,drive:drive?driveShape(p,surface,drive,rnd):null,frontage:frontageShape(b,p,surface,rnd,blocked)};
+   const frontage=frontageShape(b,p,surface,rnd,blocked);
+   sites[key]={key,surface,theme:p.theme,lot:p.lot,drive:drive?driveShape(p,surface,drive,rnd):null,frontage,joins:yardJoins(p,surface,frontage)};
   }
   cache={revision,tiles:CITY_TILES,buildings:BUILDINGS,sites,drawn:null,lanes:null,entrances:null};
   return cache;
@@ -319,7 +357,7 @@
  // centrelines, in tiles.
  window.citySitePavingObstacles=function(){
   const rects=[],lines=[],tile=a=>({x:a.x/TILE,y:a.y/TILE,w:a.w/TILE,h:a.h/TILE});
-  for(const s of Object.values(plan().sites))if(s.frontage)rects.push(tile(s.frontage));
+  for(const s of Object.values(plan().sites)){if(s.frontage)rects.push(tile(s.frontage));s.joins.forEach(a=>rects.push(tile(a)));}
   for(const s of drawnDrives()){
    s.drive.pads.forEach(a=>rects.push(tile(a)));
    s.drive.line.slice(1).forEach((q,i)=>lines.push([s.drive.line[i].map(v=>v/TILE),q.map(v=>v/TILE)]));
@@ -364,6 +402,7 @@
   BUILDINGS.forEach(b=>{
    const key=identity(b),s=sites[key],lot=scene.lots[key];
    if(s.frontage){const el=rectNode(s.frontage,window.cityPavingFill(svg,s.surface));el.setAttribute('data-city-frontage',key);g.appendChild(el);}
+   s.joins.forEach(a=>{const el=rectNode(a,window.cityPavingFill(svg,s.surface));el.setAttribute('data-city-yard-join',key);g.appendChild(el);});
    (lot.links||[]).forEach(a=>{const el=rectNode(a,window.cityPavingFill(svg,'paving-field'));el.setAttribute('data-city-annex-link',key);g.appendChild(el);});
   });
   svg.appendChild(g);
@@ -463,18 +502,23 @@
    const hw=s.drive.width/2;
    for(const c of s.drive.crossings)
     joint([-hw,hw].map(side=>c.across?'M'+(c.at[0]-TILE/2)+' '+(c.at[1]+side)+'h'+TILE:'M'+(c.at[0]+side)+' '+(c.at[1]-TILE/2)+'v'+TILE).join(''),'data-city-drive-crossing',s.key);
-   const k=s.drive.kerb;if(!k)continue;
-   const [x,y]=k.at,o=k.out,t=[-o[1],o[0]],f=TILE*.2,paving=window.cityPavingFill(svg,s.drive.paving);
+   if(s.drive.kerb)kerb(s.key,hw,s.drive.kerb,s.drive.paving,'drive');
+  }
+  // A car park's lane crosses the pavement the same way (owner, 2026-12-06:
+  // its asphalt ran across the slabs to the road, past an unbroken kerb).
+  if(window.cityCarParkEntrances)for(const e of window.cityCarParkEntrances())kerb(e.key,e.width/2,e.kerb,e.paving,'car-park');
+  function kerb(key,hw,k,material,kind){
+   const [x,y]=k.at,o=k.out,t=[-o[1],o[0]],f=TILE*.2,paving=window.cityPavingFill(svg,material);
    const at=(along,back)=>(x+t[0]*along-o[0]*back)+' '+(y+t[1]*along-o[1]*back);
-   joint('M'+at(-hw,0)+'L'+at(-hw,TILE)+'M'+at(hw,0)+'L'+at(hw,TILE),'data-city-drive-crossover',s.key);
+   joint('M'+at(-hw,0)+'L'+at(-hw,TILE)+'M'+at(hw,0)+'L'+at(hw,TILE),'data-city-'+kind+'-crossover',key);
    const wings=svgNS('path');
    wings.setAttribute('d','M'+at(-hw-f,0)+'Q'+at(-hw,0)+' '+at(-hw,f)+'L'+at(hw,f)+'Q'+at(hw,0)+' '+at(hw+f,0)+'Z');
-   wings.setAttribute('fill',paving);wings.setAttribute('data-city-drive-wings',s.key);ramps.appendChild(wings);
+   wings.setAttribute('fill',paving);wings.setAttribute('data-city-'+kind+'-wings',key);ramps.appendChild(wings);
    // The dropped kerb, on the road's side of the pavement edge.
    const depth=TILE*KERB_DEPTH,taper=TILE*.06,ramp=svgNS('path');
    ramp.setAttribute('d','M'+at(-hw-f-taper,.5)+'L'+at(hw+f+taper,.5)+'L'+at(hw+f,-depth)+'L'+at(-hw-f,-depth)+'Z');
-   ramp.setAttribute('fill',paving);ramp.setAttribute('data-city-drive-kerb',s.key);ramps.appendChild(ramp);
-   const shade=ramp.cloneNode(false);shade.removeAttribute('data-city-drive-kerb');shade.setAttribute('fill',INK);shade.setAttribute('fill-opacity','.16');ramps.appendChild(shade);
+   ramp.setAttribute('fill',paving);ramp.setAttribute('data-city-'+kind+'-kerb',key);ramps.appendChild(ramp);
+   const shade=ramp.cloneNode(false);shade.removeAttribute('data-city-'+kind+'-kerb');shade.setAttribute('fill',INK);shade.setAttribute('fill-opacity','.16');ramps.appendChild(shade);
   }
   svg.appendChild(cross);svg.appendChild(ramps);
  };

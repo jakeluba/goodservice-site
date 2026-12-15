@@ -1285,7 +1285,7 @@ window.cityWholeBuildingAssets={
     "reference": "homes-3/terrace-s-02",
     "front": 0,
     "entrance": {
-      "u": 0.4671961325966851,
+      "u": 0.5494,
       "v": 0.9908466819221968
     },
     "camera": "fixed-near-overhead-south-facade",
@@ -2929,7 +2929,7 @@ window.cityWholeBuildingAssets={
     "reference": "roofs-11/terrace-s-03",
     "front": 0,
     "entrance": {
-      "u": 0.4662032598274209,
+      "u": 0.5482,
       "v": 0.9936102236421726
     },
     "camera": "fixed-near-overhead-south-facade",

@@ -4,7 +4,11 @@
 
    - Score change: after a new score on the same level, a short note beside
      the score says how much faster or slower the network is than the last
-     scored one ("0.42 min faster"). Players learn what helps by trying.
+     scored one ("0.42 min faster"), and under it where the minutes moved,
+     the largest parts first ("+0.9 waiting", "-0.4 riding"), from the
+     final scores' breakdowns (travelTimeBreakdown). It stays until the
+     network on screen changes (owner, 2026-12-15). Players learn what helps
+     by trying, from their own networks only: never the planner's.
    - Buses are a shared supply: tapping + flies one bus from the fleet strip
      to the route's bus count. Skipped for reduced motion, or when the fleet
      strip is not on screen. */
@@ -20,10 +24,13 @@
     const style = document.createElement("style");
     style.id = "actionFeedbackCss";
     style.textContent = [
-      "#scoreDelta{position:absolute;right:14px;top:16px;z-index:2;pointer-events:none;white-space:nowrap;",
+      "#scoreDelta{position:absolute;right:14px;top:12px;z-index:2;pointer-events:none;white-space:nowrap;",
       "font:600 var(--ui-small-text-size,13px)/1 var(--sans);opacity:0;transition:opacity .25s linear}",
       "#scoreDelta.show{opacity:1}",
       "#scoreDelta.faster{color:var(--good)}#scoreDelta.slower{color:var(--muted)}",
+      "#scoreDeltaParts{position:absolute;right:14px;top:28px;z-index:2;pointer-events:none;text-align:right;",
+      "font:500 12px/1.1 var(--sans);color:var(--muted);opacity:0;transition:opacity .25s linear}",
+      "#scoreDeltaParts.show{opacity:1}#scoreDeltaParts span{display:block;white-space:nowrap}#scoreDeltaParts .faster{color:var(--good)}#scoreDeltaParts .slower{color:var(--bad)}",
       ".bus-flying{position:fixed;z-index:80;pointer-events:none;margin:0!important;",
       "transition:transform .38s cubic-bezier(.3,.7,.4,1),opacity .38s linear}",
     ].join("");
@@ -31,45 +38,97 @@
   }
 
   // ---- score change ----------------------------------------------------------
-  let lastLevel = null, lastValue = null, hideTimer = null;
-  function currentScore() {
+  // The parts of a breakdown, by the words the note uses.
+  const PARTS = [["wait", "waiting"], ["ride", "riding"], ["change", "changing"], ["walk", "walking"], ["queues", "stop queues"], ["full", "full buses"]];
+  const PART_MIN = 0.05, PART_MAX = 3;
+  let lastLevel = null, last = null, shownSig = null;
+  function networkSig() {
     const list = read(function() { return routes; }, []);
-    const active = list.filter(function(r) { return r.buses > 0; });
-    const sig = read(function() { return activeNetworkSignature(active); }, null);
+    return read(function() { return activeNetworkSignature(list.filter(function(r) { return r.buses > 0; })); }, null);
+  }
+  // The final score of the network on screen, and where its minutes go.
+  function currentScore(sig) {
     const cached = read(function() { return renderScoreCacheResult; }, null);
     const cacheSig = read(function() { return renderScoreCacheSignature; }, undefined);
-    return cached && cached.status === "ok" && cacheSig === sig && Number.isFinite(cached.avgTravelTime) ? cached.avgTravelTime : null;
+    if (!(cached && cached.status === "ok" && cacheSig === sig && Number.isFinite(cached.avgTravelTime))) return null;
+    return { value: cached.avgTravelTime, minutes: cached.minutes || null };
   }
-  function showDelta(delta) {
-    const box = document.getElementById("layoutScoreStatus") || (document.getElementById("scoreChip") || {}).parentNode;
-    if (!box) return;
-    css();
-    if (getComputedStyle(box).position === "static") box.style.position = "relative";
-    let el = document.getElementById("scoreDelta");
+  // The parts that moved by PART_MIN or more, largest first, at most PART_MAX.
+  function movedParts(from, to) {
+    if (!from || !to) return [];
+    return PARTS.map(function(p) { return { word: p[1], d: (Number(to[p[0]]) || 0) - (Number(from[p[0]]) || 0) }; })
+      .filter(function(p) { return Math.abs(p.d) >= PART_MIN; })
+      .sort(function(a, b) { return Math.abs(b.d) - Math.abs(a.d); })
+      .slice(0, PART_MAX);
+  }
+  function noteEl(id, tag) {
+    let el = document.getElementById(id);
     if (!el) {
-      el = document.createElement("span");
-      el.id = "scoreDelta";
-      el.setAttribute("aria-live", "polite");
+      const box = document.getElementById("layoutScoreStatus") || (document.getElementById("scoreChip") || {}).parentNode;
+      if (!box) return null;
+      css();
+      if (getComputedStyle(box).position === "static") box.style.position = "relative";
+      el = document.createElement(tag);
+      el.id = id;
       box.appendChild(el);
     }
+    return el;
+  }
+  // On a phone the note shares a column with the "Solution space" label: drop
+  // the smallest parts until the lines clear it, rather than cover it or the map.
+  function fitParts(list) {
+    const toggle = document.getElementById("layoutLeftToggle");
+    if (!toggle || !toggle.firstChild || !document.createRange) return;
+    const range = document.createRange();
+    range.selectNodeContents(toggle);
+    const label = range.getBoundingClientRect();
+    if (!label || label.width <= 0) return;
+    const hits = function(el) {
+      const b = el.getBoundingClientRect();
+      return b.left < label.right && label.left < b.right && b.top < label.bottom + 2 && label.top - 2 < b.bottom;
+    };
+    // Any line can cross it (an earlier one may be wider than the last): trim
+    // from the smallest until none does (review of #462).
+    const anyHits = function() { return Array.prototype.some.call(list.children, hits); };
+    while (list.lastChild && anyHits()) list.removeChild(list.lastChild);
+  }
+  function showDelta(delta, parts, sig) {
+    const el = noteEl("scoreDelta", "span"), list = noteEl("scoreDeltaParts", "div");
+    if (!el || !list) return;
+    el.setAttribute("aria-live", "polite");
     el.textContent = Math.abs(delta).toFixed(2) + " min " + (delta < 0 ? "faster" : "slower");
     el.className = "show " + (delta < 0 ? "faster" : "slower");
-    clearTimeout(hideTimer);
-    hideTimer = setTimeout(function() { el.classList.remove("show"); }, 3000);
+    list.textContent = "";
+    parts.forEach(function(p) {
+      const line = document.createElement("span");
+      line.textContent = (p.d < 0 ? "\u2212" : "+") + Math.abs(p.d).toFixed(1) + " " + p.word;
+      line.className = p.d < 0 ? "faster" : "slower";
+      list.appendChild(line);
+    });
+    fitParts(list);
+    list.className = list.children.length ? "show" : "";
+    // Read with the total by screen readers, once.
+    el.setAttribute("aria-label", el.textContent + (parts.length ? ": " + parts.map(function(p) { return (p.d < 0 ? "\u2212" : "+") + Math.abs(p.d).toFixed(1) + " " + p.word; }).join(", ") : ""));
+    shownSig = sig;
+  }
+  function hideDelta() {
+    shownSig = null;
+    ["scoreDelta", "scoreDeltaParts"].forEach(function(id) { const el = document.getElementById(id); if (el) el.classList.remove("show"); });
   }
   function scoreUpdate() {
     const level = read(function() { return currentLevelIndex; }, null);
     if (level !== lastLevel) {
       // A new level starts without the last level's note (review of #338).
-      lastLevel = level; lastValue = null;
-      clearTimeout(hideTimer);
-      const el = document.getElementById("scoreDelta");
-      if (el) el.classList.remove("show");
+      lastLevel = level; last = null;
+      hideDelta();
     }
-    const value = currentScore();
-    if (value === null) return;
-    if (lastValue !== null && Math.abs(value - lastValue) >= 0.005) showDelta(value - lastValue);
-    lastValue = value;
+    const sig = networkSig();
+    // The note describes the network it was shown for: an edit hides it.
+    if (shownSig !== null && sig !== shownSig) hideDelta();
+    const now = currentScore(sig);
+    if (now === null) return;
+    if (last !== null && Math.abs(now.value - last.value) >= 0.005) showDelta(now.value - last.value, movedParts(last.minutes, now.minutes), sig);
+    last = now;
   }
 
   // ---- a bus moves from the fleet to the route ---------------------------------
@@ -100,6 +159,8 @@
     setTimeout(function() { bus.remove(); }, 450);
   }
 
+  // For tools/check-score-minutes.cjs: show a note with given parts.
+  window.GoodServiceScoreNote = { show: function(delta, parts) { showDelta(delta, parts, networkSig()); } };
   window.addEventListener("load", function() {
     setTimeout(function() {
       if (typeof renderControls === "function") {
