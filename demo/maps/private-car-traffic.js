@@ -2138,11 +2138,15 @@
       recovery.stats.rejected++;return;
     }
   }
+  // How high a car stands for its shadow, as the parked ones (maps/city-light.js).
+  const CAR_SHADOW_METRES=1.4;
   function draw() {
     sync();
     const svg=document.getElementById("mapDynamic");if(!svg) return;
     let layer=svg.querySelector(".private-cars");
     if(!layer) {layer=svgNS("g");layer.setAttribute("class","private-cars");layer.setAttribute("pointer-events","none");svg.insertBefore(layer,svg.firstChild);}
+    // On a baked map a car throws a shadow (maps/vehicle-shadows.js).
+    const shadows=window.cityVehicleShadows,shaded=!!shadows&&shadows.begin("cars");
     for(const c of cars) {
       if(!c.path || !c.released) continue;
       if(!c.element) {
@@ -2167,7 +2171,9 @@
       if(own(c.destination))opacity=Math.min(opacity,Math.max(0,(path.totalLength-dist)/plot));
       if(c.shownOpacity!==opacity){c.shownOpacity=opacity;c.element.setAttribute("opacity",opacity);}
       if(c.element.parentNode!==layer) layer.appendChild(c.element);
+      if(shaded) shadows.place("cars",c,p.x,p.y,angle,c.path.vehicleLength,roadVehicleWidth(c.path),CAR_SHADOW_METRES,opacity);
     }
+    if(shaded) shadows.end("cars");
   }
   // liveCars: the array itself, no copy (the sound reads it every frame).
   window.privateCarTraffic={liveCars:()=>cars,drivingProfile,carMotion,busTurns,busLeftTurns:busTurns,carCorneringCap,buildTurns:buildCarTurns,chooseCar,reset,syncPopulation:sync,captureStartingTraffic,startingTrafficSignature,appendObstacles,update,updateBegin,updateSome,updateFinish,stepSize,recordView,draw,transitShare,

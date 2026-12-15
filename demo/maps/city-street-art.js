@@ -117,6 +117,15 @@
         separators.push({pair,col:(c+nc)/2,row:(r+nr)/2,heading:d,asset:ob===bit?'paint-dashed':'paint-double-yellow'});
       }
     });
+    // Across a road wider than two lanes every line starts at the same
+    // place: a cross-section with a boundary left unpainted (the lanes that
+    // run into a junction lose theirs a tile sooner than those that leave
+    // it) has none painted, so the lines of both directions end level.
+    {const at=new Map();separators.forEach(q=>{const h=q.heading[0]!==0,k=(h?'h':'v')+(h?q.col:q.row);(at.get(k)||at.set(k,new Set()).get(k)).add(h?q.row:q.col);});
+     const whole=q=>{const h=q.heading[0]!==0,along=h?q.col:q.row,mid=h?q.row:q.col,have=at.get((h?'h':'v')+along),cell=v=>ROAD_CELLS.has(h?key(along,v):key(v,along));
+      let lo=mid-.5,hi=mid+.5;while(cell(lo-1))lo--;while(cell(hi+1))hi++;
+      for(let v=lo+.5;v<hi;v++)if(!have.has(v))return false;return true;};
+     for(let i=separators.length-1;i>=0;i--)if(!whole(separators[i]))separators.splice(i,1);}
     const bends=[];
     function local(p,x,y){const a=p.angle*Math.PI/180,dx=x-p.vertexX,dy=y-p.vertexY;return [(dx*Math.cos(a)+dy*Math.sin(a))/TILE,(-dx*Math.sin(a)+dy*Math.cos(a))/TILE];}
     function worldCell(p,x,y){const a=p.angle*Math.PI/180;return [Math.floor(p.vertexX/TILE+x*Math.cos(a)-y*Math.sin(a)+1e-6),Math.floor(p.vertexY/TILE+x*Math.sin(a)+y*Math.cos(a)+1e-6)];}
@@ -242,7 +251,14 @@
     const straight=svgNS('g');straight.setAttribute('clip-path','url(#city-straight-paint-clip)');g.appendChild(straight);
     layout.separators.forEach(s=>{
       const p=cellCenter(s.col,s.row),angle=Math.atan2(s.heading[1],s.heading[0])*180/Math.PI;
-      const el=img(straight,s.asset,p.x,p.y,TILE,s.asset==='paint-dashed'?1.1:2.6,angle);
+      // The double yellow is 4.4 across, two lines of 0.8 and 1.5 between them:
+      // at 2.6 it read as one line on a phone (owner, 2026-12-14).
+      // A lane line is the American one: 3 m of paint and 9 m of gap, half a
+      // tile in every second tile, as wide as one line of the double yellow
+      // and a half. It was a hairline of dashes 0.4 m long.
+      const horizontal=s.heading[0]!==0;
+      if(s.asset==='paint-dashed'&&Math.floor(horizontal?s.col:s.row)%2)return;
+      const el=s.asset==='paint-dashed'?img(straight,'paint-stop',p.x,p.y,TILE*.5,1.3,angle):img(straight,s.asset,p.x,p.y,TILE,4.4,angle);
       el.setAttribute('data-city-lane-divider',s.asset);el.setAttribute('opacity','0.9');
     });
     layout.bends.forEach(s=>{
@@ -251,7 +267,9 @@
       const el=img(g,'road-bend-lines-'+suffix,s.vertexX+span*TILE/2,s.vertexY+span*TILE/2,span*TILE,span*TILE,0);
       el.setAttribute('transform','rotate('+s.angle+' '+s.vertexX+' '+s.vertexY+')');el.setAttribute('data-city-bend-lines',s.width);
     });
-    layout.props.forEach(p=>{if(!window.cityVegetationVisible(p.asset))return;const c=cellCenter(p.col,p.row);const el=img(g,p.viewAsset,c.x+(p.offset[0]+p.viewOffsetX)*TILE,c.y+(p.offset[1]+p.viewOffsetY)*TILE,p.width*TILE,p.height*TILE,p.angle);el.setAttribute('preserveAspectRatio','xMidYMid meet');el.setAttribute('data-city-prop',p.kind);el.setAttribute('data-city-prop-camera',p.cameraMode);el.setAttribute('data-city-prop-texture',p.asset);if(p.stopId)el.setAttribute('data-city-stop-furniture',p.stopId);});
+    layout.props.forEach(p=>{if(!window.cityVegetationVisible(p.asset))return;const c=cellCenter(p.col,p.row),x=c.x+(p.offset[0]+p.viewOffsetX)*TILE,y=c.y+(p.offset[1]+p.viewOffsetY)*TILE;
+      // A bush is one of its region's shrubs (maps/city-textures.js, shrubPicture).
+      const el=img(g,p.viewAsset==='bush'&&!p.angle&&window.cityShrubPicture?window.cityShrubPicture(x,y,Math.max(p.width,p.height)):p.viewAsset,x,y,p.width*TILE,p.height*TILE,p.angle);el.setAttribute('preserveAspectRatio','xMidYMid meet');el.setAttribute('data-city-prop',p.kind);el.setAttribute('data-city-prop-camera',p.cameraMode);el.setAttribute('data-city-prop-texture',p.asset);if(p.stopId)el.setAttribute('data-city-stop-furniture',p.stopId);});
     svg.appendChild(g);
   };
   window.addEventListener('load',function(){

@@ -123,7 +123,8 @@
   }
   // Thin top-cap textures follow property boundaries, with gaps wherever an
   // entrance, building or driveway crosses the fence. Never rotate buildings.
-  if(['home','industrial','horticulture'].includes(policy.profile)&&random(seed+':fenced')<.42){
+  // (A house's yard has its own boundary, drawn from the side: maps/city-lot-fences.js.)
+  if(['industrial','horticulture'].includes(policy.profile)&&random(seed+':fenced')<.42){
    const id=policy.profile==='industrial'?'lot-fence-metal':'lot-fence-wood',s=size(id),step=s.w*TILE;
    const boundaries=[
     [L.x+m,L.y+m+s.h*TILE/2+1e-5,L.w-2*m,0],

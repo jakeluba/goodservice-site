@@ -137,6 +137,10 @@
      This is one layer for the whole overlay, unlike the rejected
      per-bus PERF.gpuLayer hint. */
   svg#mapDynamic { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; will-change: transform; }
+  /* Traffic lights and layover clocks: above the baked shadows and the
+     buildings and trees that maps/map-bake.js puts at the top of
+     #mapDynamic, over the vehicles (DECISIONS.md 2026-12-10). */
+  svg#mapDynamicTop { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; will-change: transform; }
   /* loadLevel() renders the map before PAR verification finishes. Route
      drawing remains interactive during that background check; only
      PAR-dependent allocation/scoring is held until the benchmark is ready. */
@@ -145,7 +149,7 @@
      the live screen CTM, so changing the map/viewBox size never changes
      the labels' apparent pixel size. Individual SVG font-size attributes
      may still exist for old drawing code, but this rule intentionally wins. */
-  svg#map text, svg#mapDynamic text, svg#mapLabels text {
+  svg#map text, svg#mapDynamic text, svg#mapDynamicTop text, svg#mapLabels text {
     font-size: var(--map-text-user-size, 9px) !important;
   }
   /* The size is written on each map SVG, but text reads it from a generated
@@ -302,6 +306,7 @@
   <div id="mapWrap">
     <svg id="map"></svg>
     <svg id="mapDynamic"></svg>
+    <svg id="mapDynamicTop"></svg>
     <div id="clockBadge" class="clock-badge"><svg class="clock-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><b id="clockBadgeTime">--:--</b></div>
     <button type="button" id="debugToggleBtn" class="debug-toggle-btn" onclick="toggleDeveloperMode();" aria-label="Developer mode" title="Developer mode" aria-pressed="false">&lt;/&gt; developer</button>
     <!-- "?" is How to play (owner, 2026-11-29): what the game wants, how to
@@ -388,7 +393,7 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=muted-20261215a"></script>
+<script src="maps/index.js?v=slim-20261215e"></script>
 <script src="maps/progress.js?v=order-20261213g"></script>
 <script src="maps/goals.js?v=panels-20261214a"></script>
 <script>
@@ -1049,7 +1054,7 @@ function syncMapTextScreenSize() {
   // the next getScreenCTM() forced another full layout of the map. Runs on
   // every pan/zoom step, so also skip writes that would not change anything.
   const updates = [];
-  ["map", "mapDynamic", "mapLabels"].forEach(function(id) {
+  ["map", "mapDynamic", "mapDynamicTop", "mapLabels"].forEach(function(id) {
     const svg = document.getElementById(id);
     if (!svg || typeof svg.getScreenCTM !== "function") return;
     const ctm = cachedScreenCTM(svg);
@@ -1082,7 +1087,7 @@ function writeMapTextSizeRules() {
     sheet.id = "mapTextSizeRules";
     document.head.appendChild(sheet);
   }
-  const css = ["map", "mapDynamic", "mapLabels"].map(function(id) {
+  const css = ["map", "mapDynamic", "mapDynamicTop", "mapLabels"].map(function(id) {
     const svg = document.getElementById(id);
     const size = svg && svg.style && typeof svg.style.getPropertyValue === "function" ?
       svg.style.getPropertyValue("--map-text-user-size") : "";
@@ -4718,7 +4723,7 @@ function travelTimeObjective(allStops, contexts, demand, places) {
     platformPenalty:platform.totalShortfall,platformConflicts:platform.conflicts,
     platformReversalRisks:platform.reversalRisks||[],platformReversalDelayPassengerMinutes:platform.reversalDelayPassengerMinutes||0,
     timetablePolicies:originPolicies,eventPolicies:eventPolicies,sourceGroups:sourceGroups,
-    _events:events,_destinations:destinations,_policies:policies};
+    _events:events,_destinations:destinations,_policies:policies,_graph:graphBasis};
 }
 
 // The search's score of one timetable state: exactly travelTimeObjective's
@@ -4871,6 +4876,70 @@ function evaluateSolution(allStops, contexts, demand, places) {
     segmentLoad:loads.load,tripLoad:loads.tripLoad,
     eventActionFlow:actionFlow,sourceEventFlow:sourceFlow
   });
+}
+
+// Where a scored network's minutes go, for the score note's comparison with
+// the last network (maps/action-feedback.js; DECISIONS.md 2026-12-15).
+// Display only: it reads a full evaluateSolution result and changes nothing.
+// Each trip's cost is split along its optimal actions: a leg's ride (with
+// any service delay), and at a change of bus the walk, the wait for the next
+// bus and the change cost (T2 or the flat penalty: the rest of the edge's
+// cost). The wait before the first bus is what the trip's cost leaves over
+// its first event's value. Where departures or actions tie, passengers are
+// split evenly over them, as the scorer's flows (neutralEventActionFlow) split
+// them: equal cost can hide different trips (review of #462). The platform
+// delay is its own part ("queues"), and so is the capacity penalty ("full").
+// Returns average minutes per passenger; null if the result lacks its graph.
+function travelTimeBreakdown(result) {
+  const graph=result&&result._graph,ops=result&&result.timetablePolicies,pols=result&&result.eventPolicies;
+  if(!graph||!Array.isArray(ops)||!pols)return null;
+  const events=graph.events,legs=graph.legs,memo=new Map();
+  function partsOf(dest,eid){
+    let byDest=memo.get(dest);if(!byDest){byDest=new Map();memo.set(dest,byDest);}
+    const hit=byDest.get(eid);if(hit)return hit;
+    const pol=pols[dest],actions=pol&&pol.optimal&&pol.optimal[eid];
+    if(!actions||!actions.length)return null;
+    // Passengers split evenly over tied actions, as neutralEventActionFlow sends them.
+    const out=[0,0,0,0];
+    for(const a of actions){
+      let one;
+      if(a.nextEvent===null||a.nextEvent===undefined)one=[0,a.cost,0,0];
+      else{
+        const leg=(legs[eid]||[]).find(function(l){return l.alight===a.alight;});
+        const tail=leg?partsOf(dest,a.nextEvent):null;
+        if(!tail)return null;
+        const walk=walkingMinutesBetweenStops(a.alight,a.target);
+        const ready=((events[eid].phase+leg.ride+walk)%60.0+60.0)%60.0;
+        const wait=((events[a.nextEvent].phase-ready)%60.0+60.0)%60.0;
+        one=[tail[0]+wait,tail[1]+leg.ride,tail[2]+(a.cost-leg.ride-walk-wait),tail[3]+walk];
+      }
+      for(let k=0;k<4;k++)out[k]+=one[k]/actions.length;
+    }
+    byDest.set(eid,out);
+    return out;
+  }
+  const sum=[0,0,0,0];let demand=0;
+  for(const op of ops){
+    const pol=pols[op.dest];if(!pol)return null;
+    let valued=0;const parts=[0,0,0,0];
+    for(const g of op.groups){
+      // And evenly over tied first departures that have actions, as the scorer's flows do.
+      const tied=g[1].filter(function(eid){return pol.optimal&&pol.optimal[eid]&&pol.optimal[eid].length;});
+      if(!tied.length)return null;
+      for(const eid of tied){
+        const p=partsOf(op.dest,eid);if(!p)return null;
+        const w=g[0]/tied.length;
+        valued+=w*pol.values[eid];
+        for(let k=0;k<4;k++)parts[k]+=w*p[k];
+      }
+    }
+    parts[0]+=op.cost-valued;
+    for(let k=0;k<4;k++)sum[k]+=op.demand*parts[k];
+    demand+=op.demand;
+  }
+  if(!(demand>0))return null;
+  return {wait:sum[0]/demand,ride:sum[1]/demand,change:sum[2]/demand,walk:sum[3]/demand,
+    queues:Number(result.platformDelay)||0,full:Number(result.capacityPenaltyMinutes)||0};
 }
 
 // evaluateSolution's avgTravelTime (ok:false where it fails), without the
@@ -9324,6 +9393,7 @@ async function computeScore() {
       : "PAR BENCHMARK BEATEN: legal player solution beats stored best-found benchmark", parViolation);
   }
   return { status: "ok", avgTravelTime: result.avgTravelTime,
+           minutes: travelTimeBreakdown(result),
            platformPenalty:Number(result.platformPenalty||0), platformConflicts:result.platformConflicts||[],
            parViolation: parViolation, certifiedNetworkMatch: certifiedNetworkMatch };
 }
@@ -10835,13 +10905,18 @@ function ensureDynamicSimulationLayers() {
   const dynSvg = document.getElementById("mapDynamic");
   if (!dynSvg) return null;
 
-  function attached(g) {
+  // Traffic lights and layover clocks live on their own SVG above the
+  // baked shadows, buildings and trees (svg#mapDynamicTop); the regression
+  // DOM shims have only the one dynamic SVG.
+  const topSvg = document.getElementById("mapDynamicTop") || dynSvg;
+  function attached(g, parent) {
+    parent = parent || dynSvg;
     if (!g) return false;
-    if (g.parentNode !== undefined) return g.parentNode === dynSvg;
+    if (g.parentNode !== undefined) return g.parentNode === parent;
     // Keep the lightweight regression DOM shims usable: they expose child
     // arrays but not parentNode.
-    if (Array.isArray(dynSvg._children)) return dynSvg._children.indexOf(g) >= 0;
-    if (Array.isArray(dynSvg.children)) return dynSvg.children.indexOf(g) >= 0;
+    if (Array.isArray(parent._children)) return parent._children.indexOf(g) >= 0;
+    if (Array.isArray(parent.children)) return parent.children.indexOf(g) >= 0;
     return true;
   }
 
@@ -10862,16 +10937,19 @@ function ensureDynamicSimulationLayers() {
     window.__walkingTravelerGroup = svgNS("g");
     dynSvg.appendChild(window.__walkingTravelerGroup);
   }
-  if (!attached(window.__trafficLightGroup)) {
+  // A baked map's shadows, then its buildings and kerb trees, lie over what
+  // moves (maps/map-bake.js).
+  if (window.cityMapBake && window.cityMapBake.attachOver) window.cityMapBake.attachOver(dynSvg);
+  if (!attached(window.__trafficLightGroup, topSvg)) {
     window.__trafficLightGroup = svgNS("g");
-    dynSvg.appendChild(window.__trafficLightGroup);
+    topSvg.appendChild(window.__trafficLightGroup);
   }
   // Layover countdown clocks deliberately live at the very top of the
-  // dynamic SVG. SVG sibling order is the z-order here, so append this
-  // dedicated group after buses, passengers and traffic lights.
-  if (!attached(window.__layoverClockGroup)) {
+  // dynamic SVGs. SVG sibling order is the z-order here, so append this
+  // dedicated group after the traffic lights.
+  if (!attached(window.__layoverClockGroup, topSvg)) {
     window.__layoverClockGroup = svgNS("g");
-    dynSvg.appendChild(window.__layoverClockGroup);
+    topSvg.appendChild(window.__layoverClockGroup);
   }
 
   if (busLayerRebuilt) {
@@ -10974,6 +11052,8 @@ function renderMap() {
   const viewBoxStr = VIEW_BOX.x.toFixed(1)+" "+VIEW_BOX.y.toFixed(1)+" "+VIEW_BOX.w.toFixed(1)+" "+VIEW_BOX.h.toFixed(1);
   svg.setAttribute("viewBox", viewBoxStr);
   document.getElementById("mapDynamic").setAttribute("viewBox", viewBoxStr);
+  const topSvg = document.getElementById("mapDynamicTop");
+  if (topSvg) topSvg.setAttribute("viewBox", viewBoxStr);
   svg.appendChild(cachedTexDefs);
 
   const bg = svgNS("rect");
@@ -11018,8 +11098,12 @@ function renderMap() {
   // Flat top-down view: nothing occludes anything else vertically, so
   // there's no painter's-algorithm depth sort needed anymore -- just draw
   // buildings/trees/nodes in any fixed, sensible order.
+  // One sun for the static scenery (maps/city-light.js): the buildings'
+  // shadows lie under them, and every shadow is cut once all is drawn.
+  if (window.cityLightBuildings) window.cityLightBuildings(svg);
   BUILDINGS.forEach(function(b){ drawBuilding(svg, b); });
   if (PERF.trees && !(window.schematicModeEnabled && window.schematicModeEnabled())) TREES.forEach(function(t){ drawTree(svg, t); });
+  if (window.cityLightFinish) window.cityLightFinish(svg);
   }
   const streetLayer = canReuse ? Array.from(svg.childNodes).slice(streetLayerStart) : [];
   const nodes = groundLayer.concat(streetLayer);
@@ -11033,6 +11117,8 @@ function renderMap() {
       streetLayerStart: streetLayer[0] || null };
   }
   drawNetworkLayers(svg);
+  // The baked pictures that lie above the vehicles follow the map drawn here.
+  if (window.cityMapBake && window.cityMapBake.syncOver) window.cityMapBake.syncOver();
 }
 
 // Everything the static layers read besides the level data itself.
@@ -11084,6 +11170,8 @@ function drawNetworkLayers(svg) {
   // svg.innerHTML="" above (that only clears the static svg).
   const dynSvg = document.getElementById("mapDynamic");
   dynSvg.innerHTML = "";
+  const topDynSvg = document.getElementById("mapDynamicTop");
+  if (topDynSvg) topDynSvg.innerHTML = "";
   // Recreate the dynamic layers through the same self-healing helper animate()
   // uses. Besides avoiding duplicate lifecycle logic, this guarantees cached
   // bus groups and waiting dots are invalidated whenever their parent SVG has
@@ -14359,6 +14447,10 @@ function animate() {
     // detaching every bus each frame made the browser restyle and repaint
     // their cached groups from scratch.
     const busLayerChildren = [];
+    // On a baked map a bus throws a shadow into the map's shadows
+    // (maps/vehicle-shadows.js): appearance only.
+    const BUS_SHADOW_METRES = 3.1;
+    const busShadows = !!window.cityVehicleShadows && window.cityVehicleShadows.begin("buses");
     simulatedRoutes().forEach(function(r, routeIdx){  // retiring buses drawn in grey
       // A route added since the step in flight began has no buses yet
       // (ensureBusStates runs as the next step begins).
@@ -14471,6 +14563,7 @@ function animate() {
         const artAnchor = nativeBus ? refPos : pos;
         const artAngle = nativeBus ? window.cityBusSprites.residualAngle(viewAngle, nativeFrame) : viewAngle;
         bus.setAttribute("transform", "translate("+artAnchor.x.toFixed(1)+","+artAnchor.y.toFixed(1)+") rotate("+artAngle.toFixed(nativeBus ? 3 : 1)+")");
+        if (busShadows) window.cityVehicleShadows.place("buses", bs, pos.x, pos.y, bs.angle, VEHICLE_LENGTH, VEHICLE_WIDTH, BUS_SHADOW_METRES);
 
         // Computed unconditionally (not inside the needsRebuild branch
         // below) -- the debug overlay further down uses these on EVERY
@@ -14800,6 +14893,7 @@ function animate() {
         }
       });
     });
+    if (busShadows) window.cityVehicleShadows.end("buses");
     const current = g.childNodes;
     const unchanged = current && current.length === busLayerChildren.length &&
       busLayerChildren.every(function(node, i){ return current[i] === node; });
@@ -14814,7 +14908,6 @@ function animate() {
   // visual time between steps.
   drawWaitingTravelers(simSlicedFrame ? gameClockMs() : gameNow);
   drawWalkingTravelers(gameNow);
-  requestAnimationFrame(nextAnimationFrame);
 }
 // Every device simulates in fixed 0.05 s steps (20 Hz), the step the soak
 // sweep, tools/bench-simulation.cjs and the traffic regressions run, and
@@ -14863,9 +14956,23 @@ var simBusFinishJob = null, simSlicedFrame = false, simJob = null, simDueMs = 0,
 // simulation time let go there (slowedMs), and the most simulation one frame did.
 const SIM_SLICE_STATS = { steps: 0, flushes: 0, slices: 0, droppedMs: 0, unflushedChanges: 0, lagMs: 0, maxLagMs: 0, beyondWindowMs: 0, slowedMs: 0, maxFrameSimMs: 0 };
 window.simSliceStats = SIM_SLICE_STATS;
+// The next frame is asked for whatever this one did. animate() used to ask
+// for it in its own last line, so one exception anywhere in a frame ended the
+// simulation and its drawing until the app was restarted: no buses, cars or
+// passengers (owner's phone, 2026-12-15; DECISIONS.md). The first error of a
+// kind is reported; window.__frameErrors keeps the count.
 function nextAnimationFrame(t) {
+  requestAnimationFrame(nextAnimationFrame);
   simSlicedFrame = true;
-  try { animate(); } finally { simSlicedFrame = false; }
+  try {
+    animate();
+  } catch (error) {
+    const seen = window.__frameErrors || (window.__frameErrors = { count: 0, messages: {} });
+    const message = String(error && error.stack || error);
+    seen.count++;
+    if (!seen.messages[message]) { seen.messages[message] = 1; console.error("A frame failed; the game goes on.", error); }
+    else seen.messages[message]++;
+  } finally { simSlicedFrame = false; }
 }
 // What a step in flight must not see change underneath it.
 function simulationEpoch() {
@@ -15109,7 +15216,7 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/layout-shell.js?v=statusline-20261214a"></script>
 <script src="maps/callout-place.js?v=refusal-20261130a"></script>
 <script src="maps/tutorial.js?v=redraw-20261213a"></script>
-<script src="maps/action-feedback.js"></script>
+<script src="maps/action-feedback.js?v=minutes-20261215c"></script>
 <script src="maps/lesson-card.js?v=lessons-20261208a"></script>
 <script src="maps/menu.js?v=order-20261213k"></script>
 </body>

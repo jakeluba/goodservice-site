@@ -5,7 +5,9 @@
   const wholeBuildings=window.cityWholeBuildingAssets||{};
   const native={...(window.cityNativeTextureAssets||{}),...wholeBuildings,...(window.cityPropViewAssets||{})};
   const entranceKit=window.cityEntranceAssets||{assets:{},anchors:{}};
-  function assetPath(id){const e=native[id]||entranceKit.assets[id];return base+(e?e.file:id+'.png')+'?v='+(/^(tree-|bush$|hedge$)/.test(id)?'pre265-veg-20261102a':(e&&e.runtimeVersion)||'resolution-20261024a');}
+  // A building's copy carries its wall's shade (tools/runtime-textures.cjs), so it has an address of its own.
+  const shaded=window.cityBuildingFacades||{};
+  function assetPath(id){const e=native[id]||entranceKit.assets[id];return base+(e?e.file:id+'.png')+'?v='+(/^(tree-|bush$|hedge$)/.test(id)?'veg-light-20261208a':(e&&e.runtimeVersion)||'resolution-20261024a')+(shaded[id]?'-shade1':'');}
   window.cityTextureAssetPath=assetPath;
   window.cityTextureAssetInfo=id=>native[id]||entranceKit.assets[id]||null;
   const trees = Object.keys(native).filter(id=>native[id].category==='tree');
@@ -42,7 +44,7 @@
     ...[2,3,4].map(w=>'road-bend-lines-'+w+'-square'),
     ...[3,6,9,12].map(m=>'shore-land-'+m),...['natural','canal'].flatMap(kind=>Array.from({length:15},(_,i)=>'shore-'+kind+'-'+(i+1)))];
   const files = [...new Set(Object.keys(window.cityPropViewAssets||{}).concat(buildingIds,lotAssets,Object.keys(entranceKit.assets),trees, surfaces.map(surfaceField),roadSurfaces,roadBorders,Object.keys(fields),streetAssets,
-    ['parking-bay','arrow-straight','sign-yield','sign-parking','crosswalk','utility-box','bush','hedge','hvac']))];
+    ['parking-bay','arrow-straight','sign-yield','sign-parking','crosswalk','utility-box','bush','hedge','hvac'],Object.keys(native).filter(id=>native[id].vegetation)))];
   // Seeds start with the serialized map grid (thousands of characters).
   // FNV-1a runs left to right, so randomAfter(prefix,suffix) continues from
   // the prefix's cached state: same result as random(prefix+suffix).
@@ -126,12 +128,13 @@
       const weight=k=>tally[place][k]*(lean.includes(k.split(' ')[0])?1.5:1);
       places[place]=Object.keys(tally[place]).sort().reduce((best,k)=>best===null||weight(k)>weight(best)?k:best,null);
     }
-    roofPlanCache={revision,buildings:BUILDINGS,places,lean,avoid};
+    roofPlanCache={revision,buildings:BUILDINGS,places,lean,avoid,fronts};
     return roofPlanCache;
   }
   // The shortlist narrowed by roof: the climate's roofs where the plot has
   // one; failing that, without the roofs the region avoids (clay tile in the
-  // north; dark flat roofs and slate on Californian shops and industry), where
+  // north; red tile in the Midwest and Northeast; dark flat roofs and slate on
+  // Californian shops and industry), where
   // anything else fits; then the place's roof among what is left. Never
   // empties the list.
   function roofAvoided(plan,roof,use){
@@ -147,6 +150,20 @@
     const placed=want?pool.filter(id=>roofs[id]===want):[];
     return placed.length?placed:pool;
   }
+  // Variety along a street (review of the 2026-12-01 bake: four identical
+  // houses in a row on 4004). The buildings already standing next to a plot:
+  // on the plots beside it in its row or column, two tiles off at most, that
+  // come before it on the map (row by row), so that the answer never depends
+  // on which plot is asked first.
+  function neighbourModels(b){
+    const fronts=roofPlan().fronts,out=new Set(),x0=b.col,x1=b.col+(b.w||1),y0=b.row,y1=b.row+(b.h||1);
+    for(const n of BUILDINGS){
+      if(!(n.row<b.row||n.row===b.row&&n.col<b.col))continue;
+      const u0=n.col,u1=n.col+(n.w||1),v0=n.row,v1=n.row+(n.h||1),gx=Math.max(u0-x1,x0-u1,0),gy=Math.max(v0-y1,y0-v1,0);
+      if(gx<=2&&Math.min(y1,v1)>Math.max(y0,v0)||gy<=2&&Math.min(x1,u1)>Math.max(x0,u0))out.add(buildingChoice(n,fronts[plotKey(n)]).id);
+    }
+    return out;
+  }
   function buildingChoice(b,front){
     const revision=window.citySceneryRevision(),key=[b.col,b.row,b.w||1,b.h||1,front].join(',');
     if(choiceRevision!==revision){choiceCache.clear();choiceRevision=revision;}
@@ -156,13 +173,18 @@
     // Fixed physical size per sprite. Only complete buildings that already
     // fit the lot are candidates; neither roof dimensions nor corners change.
     const seed=citySeed(),theme=seedTheme;
+    // A building its neighbour already shows is passed over while the list,
+    // as the roof rule left it, holds another.
+    const beside=all.length>1?neighbourModels(b):null,fresh=!!beside&&all.some(id=>!beside.has(id));
     const weights=all.map((id,i)=>{
+      if(fresh&&beside.has(id))return 0;
       const s=buildingSize(id),fill=occupiedArea(id)/(target[0]*target[1]);
       const aspect=Math.abs(Math.log((s.w/s.h)/(target[0]/target[1])));
       return (.004+Math.pow(fill,3))*Math.exp(-aspect*1.4)*(i%4===theme?2.5:1);
     });
     let at=randomAfter(seed,':building:'+b.col+','+b.row)*weights.reduce((a,b)=>a+b,0),id=all[all.length-1];
-    for(let i=0;i<all.length;i++){at-=weights[i];if(at<=0){id=all[i];break;}}
+    if(fresh)id=all.filter(v=>!beside.has(v)).pop();
+    for(let i=0;i<all.length;i++){at-=weights[i];if(weights[i]&&at<=0){id=all[i];break;}}
     const actual=family(id)||'commercial',plotPurpose=policy.compatible(wanted(id),actual)?wanted(id):actual;
     const result={id,rotate,target,purpose:plotPurpose,theme:plotPurpose.startsWith('residential')?'residential':plotPurpose,demand,artworkFallback,referenceDensity:context.referenceDensity};
     choiceCache.set(key,result);return result;
@@ -237,7 +259,10 @@
     const p=window.cityBuildingPlacement(b,front),palettes={
       commercial:['concrete-courtyard','concrete-courtyard','tiled-courtyard','parking-surface'],
       civic:['stone-paving','plaza-paving','stone-paving','park-grass'],
-      industrial:['gravel','gravel','concrete-courtyard','dirt-courtyard','parking-surface']};
+      // (A works yard of bare earth read as a patch of texture on a lawn, not
+      // as a yard; it is gravel now, in the same place in the list so that no
+      // other plot's surface moves. Review of the 2026-12-01 bake.)
+      industrial:['gravel','gravel','concrete-courtyard','gravel','parking-surface']};
     const climate=window.cityClimate?window.cityClimate().id:'temperate';
     if(climate==='mediterranean')palettes.industrial.push('sand');
     // Housing stands on its lawn (owner, 2026-12-01). What is paved is a
@@ -338,7 +363,12 @@
   // shops, offices or public buildings, which are paved to the kerb; the
   // choice is made for the whole side, never for one building. Corners and
   // the pavement at a bus stop stay paved, for crossings, shelters and
-  // waiting passengers. The strip takes STRIP_WALK[1] of the tile at the
+  // waiting passengers. Beside a junction a tile stays paved only where
+  // people cross: where the pavement straight across the road is a corner,
+  // so a side road's pavement arrives there. The long side of a T-junction
+  // keeps its strip opposite the side road's carriageway (owner,
+  // 2026-12-14; until then all of it was paved, within a tile of the
+  // junction). The strip takes STRIP_WALK[1] of the tile at the
   // kerb and the pavement starts STRIP_WALK[0] from the plot: 2.4 m of grass,
   // 2.4 m of pavement two slabs wide, 1.2 m to the plot.
   const STRIP_WALK=[.2,.4];
@@ -353,7 +383,11 @@
       return Object.keys(score).sort((a,b)=>score[b]-score[a])[0]||null;};
     // The one side a kerbside tile has its road on; none for a corner.
     const side=(c,r)=>{if(surfaceTypeAt(c,r)!==SURFACE_FOOTPATH)return null;const d=[[0,-1],[1,0],[0,1],[-1,0]].filter(q=>surfaceTypeAt(c+q[0],r+q[1])===SURFACE_ROAD);return d.length===1?d[0]:null;};
-    const stops=Object.values(typeof GRID_NODES==='undefined'||!GRID_NODES?{}:GRID_NODES);
+    const nodes=typeof GRID_NODES==='undefined'||!GRID_NODES?{}:GRID_NODES,stops=[],junctions=[];
+    Object.keys(nodes).forEach(id=>(isStop(id)?stops:junctions).push(nodes[id]));
+    const near=(list,x,y)=>list.some(q=>Math.abs(q[0]-x)<=1&&Math.abs(q[1]-y)<=1),road=(c,r)=>surfaceTypeAt(c,r)===SURFACE_ROAD;
+    const crossing=(x,y,s)=>{let k=1;while(k<=8&&road(x+s[0]*k,y+s[1]*k))k++;const c=x+s[0]*k,r=y+s[1]*k;
+      return surfaceTypeAt(c,r)===SURFACE_FOOTPATH&&[[0,-1],[1,0],[0,1],[-1,0]].filter(q=>road(c+q[0],r+q[1])).length>1;};
     for(let r=CITY_TILES.minRow;r<=CITY_TILES.maxRow;r++)for(let c=CITY_TILES.minCol;c<=CITY_TILES.maxCol;c++){
       const s=side(c,r);if(!s||done.has(c+','+r))continue;
       const along=[-s[1],s[0]],same=(x,y)=>{const q=side(x,y);return !!q&&q[0]===s[0]&&q[1]===s[1];},run=[[c,r]];
@@ -361,11 +395,43 @@
       let paved=0;
       for(const [x,y]of run){done.add(x+','+y);const u=use(x,y);if(u==='commercial'||u==='civic')paved++;}
       if(paved*2>run.length)continue;
-      for(const [x,y]of run)if(!stops.some(q=>Math.abs(q[0]-x)<=1&&Math.abs(q[1]-y)<=1))out.add(x+','+y);
+      for(const [x,y]of run)if(!near(stops,x,y)&&!(near(junctions,x,y)&&crossing(x,y,s)))out.add(x+','+y);
     }
     return out;
   }
   window.cityGrassStrips=()=>{window.cityFootwayMask();return grassStrips();};
+  // The same tiles for a planner, which needs no mask drawn (street trees, maps/city-climate.js).
+  window.cityGrassStripTiles=grassStrips;
+  // A block that is pavement all over read as a blank slab from above
+  // (review of the 2026-12-01 bake: 2002, 2005, 4004). Its inside is laid out
+  // as lawns with trees: every pavement tile with pavement all round it, in
+  // rectangles at least two tiles each way, cut along their length into beds
+  // of three to five tiles with a path across between them. The tiles round
+  // the edge stay paved, so the block is still walked all round and across.
+  // Drawing only: the map's footpath tiles are unchanged. In tiles.
+  let bedTiles,beds;
+  function plazaBeds(){
+    if(bedTiles===CITY_TILES)return beds;
+    bedTiles=CITY_TILES;beds=[];
+    if(!CITY_TILES||!CITY_TILES.surfaceType)return beds;
+    const foot=(c,r)=>surfaceTypeAt(c,r)===SURFACE_FOOTPATH,taken=new Set();
+    const inner=(c,r)=>{for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)if(!foot(c+dx,r+dy))return false;return !taken.has(c+','+r);};
+    const edge=.2,path=.6;
+    for(let r=CITY_TILES.minRow;r<=CITY_TILES.maxRow;r++)for(let c=CITY_TILES.minCol;c<=CITY_TILES.maxCol;c++){
+      if(!inner(c,r))continue;
+      let w=1,h=1;while(inner(c+w,r))w++;
+      for(;;h++){let whole=true;for(let i=0;i<w;i++)if(!inner(c+i,r+h))whole=false;if(!whole)break;}
+      for(let j=0;j<h;j++)for(let i=0;i<w;i++)taken.add((c+i)+','+(r+j));
+      if(w<2||h<2)continue;
+      const wide=w>=h,length=wide?w:h,count=Math.max(1,Math.round((length+1)/5)),tiles=length-(count-1);
+      for(let i=0,at=0;i<count;i++){
+        const size=Math.floor(tiles/count)+(i<tiles%count?1:0),from=at+(i?-(1-path)/2:edge),to=at+size+(i<count-1?(1-path)/2:-edge);at+=size+1;
+        beds.push(wide?{x:c+from,y:r+edge,w:to-from,h:h-2*edge}:{x:c+edge,y:r+from,w:w-2*edge,h:to-from});
+      }
+    }
+    return beds;
+  }
+  window.cityPlazaBeds=plazaBeds;
   function pavementMask(){
     const revision=window.citySceneryRevision();
     if(footwayTiles===CITY_TILES&&footwayRevision===revision)return footwayMask;
@@ -413,6 +479,8 @@
       for(const [dx,dy]of [[-1,-1],[1,-1],[-1,1],[1,1]])
         if(road(dx,dy)&&!road(dx,0)&&!road(0,dy)&&strip(dx,0)&&strip(0,dy))ctx.clearRect(dx<0?X:X+n-v,dy<0?Y:Y+n-v,v,v);
     }
+    // The lawns inside a block that is pavement all over.
+    plazaBeds().forEach(b=>ctx.clearRect(Math.round((b.x-x)*n),Math.round((b.y-y)*n),Math.round(b.w*n),Math.round(b.h*n)));
     // Where the pavement ends against the ground beside it, inside its own
     // tiles: the lines the grass grows over (drawPavementEdges). Each is
     // [x1,y1,x2,y2,nx,ny] in tiles, the normal pointing at the grass.
@@ -428,7 +496,11 @@
         const d=py<H&&walk(px,py)&&walk(px-1,py)?(paved(px-1,py)?1:0)-(paved(px,py)?1:0):0;
         if(d!==dir){if(dir)edges.push([x+px/n,y+from/n,x+px/n,y+py/n,dir,0]);from=py;dir=d;}
       }}
-    footwayMask={href:canvas.toDataURL(),edges,x:x*TILE,y:y*TILE,w:w*TILE,h:h*TILE};return footwayMask;
+    // Which slabs are paved all over (a slab is a fifth of a tile): where
+    // the pavement is a square (maps/city-wide-pavements.js).
+    const per=n/5,slabs={col:x,row:y,cols:w*5,rows:h*5,solid:new Uint8Array(w*5*h*5)};
+    for(let j=0;j<slabs.rows;j++)for(let i=0;i<slabs.cols;i++){let all=1;for(let py=j*per;all&&py<(j+1)*per;py+=per-1)for(let px=i*per;px<(i+1)*per;px+=per-1)if(!paved(px,py)){all=0;break;}slabs.solid[j*slabs.cols+i]=all;}
+    footwayMask={href:canvas.toDataURL(),edges,slabs,x:x*TILE,y:y*TILE,w:w*TILE,h:h*TILE};return footwayMask;
   }
   // Where a pavement meets grass (owner, 2026-11-30: a realistic transition,
   // not a blur, and nothing smart: a pavement nobody has edged for a while).
@@ -442,7 +514,7 @@
     // frontage: paving meets paving there, in a plain joint.
     const covers=[],cover=(x,y,w,h,grow)=>covers.push([(x-grow)/TILE,(y-grow)/TILE,(x+w+grow)/TILE,(y+h+grow)/TILE]),lane=(points,half)=>points.slice(1).forEach((q,i)=>{const a=points[i];cover(Math.min(a[0],q[0]),Math.min(a[1],q[1]),Math.abs(a[0]-q[0]),Math.abs(a[1]-q[1]),half);});
     if(window.citySiteDriveBodies)window.citySiteDriveBodies().forEach(a=>cover(a.x,a.y,a.w,a.h,TILE*.02));
-    if(window.citySitePavingPlan)Object.values(window.citySitePavingPlan().sites).forEach(s=>{if(s.frontage)cover(s.frontage.x,s.frontage.y,s.frontage.w,s.frontage.h,TILE*.02);});
+    if(window.citySitePavingPlan)Object.values(window.citySitePavingPlan().sites).forEach(s=>{if(s.frontage)cover(s.frontage.x,s.frontage.y,s.frontage.w,s.frontage.h,TILE*.02);(s.joins||[]).forEach(a=>cover(a.x,a.y,a.w,a.h,TILE*.02));});
     const scene=window.cityScenePlan(),access=window.cityBuildingAccessPlan();
     Object.values(scene.lots||{}).forEach(lot=>(lot.links||[]).forEach(a=>cover(a.x,a.y,a.w,a.h,TILE*.02)));
     (access.paths||[]).forEach(p=>lane((window.cityEntranceRoute?window.cityEntranceRoute(p):p.points).map(v=>[v[0]*TILE,v[1]*TILE]),TILE*.19));
@@ -551,14 +623,45 @@
     }
     parkingCache.set(key,null);return null;
   };
+  // Where a car park's lane meets the street. The pavement is the street's
+  // and carries on across the entrance, as it does across a drive: the
+  // asphalt (lane) ends where the lane reaches the pavement's tiles, and from
+  // there to the kerb (street) the entrance is the pavement's own paving.
+  // kerb: where it meets the road, and which way out. A lane that reaches
+  // the road over open ground, with no pavement, is asphalt all the way.
+  function carParkEntrance(plan){
+    const pts=plan.points,n=pts.length-1,cell=q=>[Math.floor(q[0]/TILE),Math.floor(q[1]/TILE)],foot=q=>surfaceTypeAt(...cell(q))===SURFACE_FOOTPATH;
+    let j=n;while(j>0&&foot(pts[j-1]))j--;
+    if(j===n||n<1)return {lane:pts,street:null,kerb:null};
+    // The edge of b's tile that the step from a to b crosses.
+    const edge=(a,b)=>{const c=cell(b),dx=Math.sign(b[0]-a[0]),dy=Math.sign(b[1]-a[1]);return dx?[(dx>0?c[0]:c[0]+1)*TILE,b[1]]:[b[0],(dy>0?c[1]:c[1]+1)*TILE];};
+    const out=[Math.sign(pts[n][0]-pts[n-1][0]),Math.sign(pts[n][1]-pts[n-1][1])],K=edge(pts[n-1],pts[n]),S=j>0?edge(pts[j-1],pts[j]):pts[0],c=cell(pts[n-1]);
+    return {lane:[...pts.slice(0,j),S],street:[S,...pts.slice(j,n),K],kerb:{at:K,out},paving:window.cityPavementMaterialAt(c[0],c[1])};
+  }
+  // For the drive crossings (maps/city-driveways.js): each car park's kerb.
+  window.cityCarParkEntrances=function(){
+    const access=window.cityBuildingAccessPlan(),list=[];
+    BUILDINGS.forEach(b=>{
+      const key=[b.col,b.row,b.w||1,b.h||1].join(','),front=access.fronts[key];if(window.cityLotSurface(b,front)!=='parking-surface')return;
+      const plan=window.cityParkingPlan(b,front),e=carParkEntrance(plan);if(e.kerb)list.push({key,width:plan.aisleWidth,kerb:e.kerb,paving:e.paving});
+    });
+    return list;
+  };
   function drawParkingLots(svg){
     const g=svgNS('g');g.setAttribute('class','city-parking-lots');
     const access=window.cityBuildingAccessPlan();
     BUILDINGS.forEach(b=>{
       const front=access.fronts[[b.col,b.row,b.w||1,b.h||1].join(',')];if(window.cityLotSurface(b,front)!=='parking-surface')return;
-      const plan=window.cityParkingPlan(b,front),drive=svgNS('path');
-      drive.setAttribute('d',plan.points.map((p,i)=>(i?'L':'M')+p.join(' ')).join(' '));drive.setAttribute('fill','none');drive.setAttribute('stroke','url(#city-asphalt-field)');
-      drive.setAttribute('stroke-width',plan.aisleWidth);drive.setAttribute('stroke-linejoin','miter');drive.setAttribute('stroke-linecap','butt');g.appendChild(drive);
+      const plan=window.cityParkingPlan(b,front),entrance=carParkEntrance(plan);
+      const lane=(points,paint,name)=>{
+        const drive=svgNS('path');drive.setAttribute('d',points.map((p,i)=>(i?'L':'M')+p.join(' ')).join(' '));drive.setAttribute('fill','none');drive.setAttribute('stroke',paint);
+        drive.setAttribute('stroke-width',plan.aisleWidth);drive.setAttribute('stroke-linejoin','miter');drive.setAttribute('stroke-linecap','butt');drive.setAttribute(name,b.col+','+b.row);
+        // Nothing of a plot is painted on the pavement (the drives' mask).
+        if(svg.querySelector('#city-off-footway-mask'))drive.setAttribute('mask','url(#city-off-footway-mask)');
+        g.appendChild(drive);
+      };
+      if(entrance.lane.length>1)lane(entrance.lane,'url(#city-asphalt-field)','data-city-car-park-lane');
+      if(entrance.street&&window.cityPavingFill)lane(entrance.street,window.cityPavingFill(svg,entrance.paving),'data-city-car-park-apron');
       plan.bays.forEach(bay=>{const cx=bay.x+bay.w/2,cy=bay.y+bay.h/2,el=image(g,'parking-bay',cx-plan.bayWidth/2,cy-plan.bayDepth/2,plan.bayWidth,plan.bayDepth);el.setAttribute('transform','rotate('+bay.angle+' '+cx+' '+cy+')');el.setAttribute('data-city-parking-bay','2.6m x 5.2m');});
     });svg.appendChild(g);
   }
@@ -775,6 +878,7 @@
         if(id!=='grass-field'||!climate)return;
         const overlay=node.cloneNode(false);overlay.setAttribute('fill','url(#city-climate-understory)');overlay.setAttribute('opacity',climate.blend);parent.appendChild(overlay);
       }
+      bushOutlines(defs);
       svg.appendChild(defs);
       if(!PERF.groundTexture){oldGround(svg);if(window.drawCityDriveways)window.drawCityDriveways(svg,true);return;}
       const buckets = {};
@@ -838,15 +942,21 @@
           p.setAttribute('mask','url(#city-footway-mask)');p.setAttribute('filter','url(#city-soft-paving)');p.setAttribute('data-city-footway','narrowed');
         }
         g.appendChild(p);grassOverlay(g,p,id);
+        // The asphalt's soft tone lies under the kerbs (maps/city-ground-wear.js).
+        if(id==='asphalt-field'&&window.drawCityRoadTone)window.drawCityRoadTone(g);
         // The region's water colour: a flat wash above the water, in the map
         // itself, so it tints the static water and the animated plane under
-        // the map alike and no animation frame paints it (the baked pictures
-        // carry it as translucent pixels over their water cut-out).
+        // the map alike and no animation frame paints it. A baked map
+        // draws the same wash live (maps/map-bake.js); its pictures are
+        // transparent over water.
         if(id==='water-field'&&climate&&climate.water){
           const wash=p.cloneNode(false);wash.setAttribute('fill',climate.water[0]);wash.setAttribute('fill-opacity',climate.water[1]);
           wash.setAttribute('data-city-water-tint',climate.id);wash.setAttribute('pointer-events','none');g.appendChild(wash);
         }
       });
+      // Patches, cracks, covers and the odd slab (maps/city-ground-wear.js).
+      if(window.drawCityRoadWear)window.drawCityRoadWear(g);
+      if(window.drawCityPavementWear)window.drawCityPavementWear(g);
       drawPavementEdges(g,grassOverlay);
       svg.appendChild(g);
       waterMotion.attach(svg,defs,g,waterPath);
@@ -877,7 +987,18 @@
           if([3,6,9,12].includes(exposed)){
             const eps=TILE*.01,id='city-shore-land-'+col+'-'+row,mask=svgNS('mask');Object.entries({id,maskUnits:'userSpaceOnUse',x:x-eps,y:y-eps,width:TILE+2*eps,height:TILE+2*eps,style:'mask-type:alpha'}).forEach(([k,v])=>mask.setAttribute(k,v));
             image(mask,'shore-land-'+exposed,x-eps,y-eps,TILE+2*eps,TILE+2*eps);defs.appendChild(mask);
-            const fill=svgNS('rect');Object.entries({x:x-eps,y:y-eps,width:TILE+2*eps,height:TILE+2*eps,fill:'url(#city-'+(kind==='canal'?'concrete-field':'grass-field')+')',mask:'url(#'+id+')'}).forEach(([k,v])=>fill.setAttribute(k,v));banks.appendChild(fill);if(kind!=='canal')grassOverlay(banks,fill,'grass-field');
+            // The land half of a tile the shore cuts across is what lies
+            // beside it: the pavement's own paving, else a plot's lawn, and
+            // bare concrete only against a road. (It was always concrete
+            // behind a quay wall: a pale triangle beside the pavement.)
+            const beside=directions.filter((d,i)=>exposed&1<<i).map(([dx,dy])=>[col+dx,row+dy]),paved=beside.find(q=>surfaceTypeAt(...q)===SURFACE_FOOTPATH);
+            const land=kind!=='canal'||!paved&&beside.some(q=>surfaceTypeAt(...q)===SURFACE_BUILDING)?'grass-field':paved?window.cityPavementMaterialAt(...paved):'concrete-field';
+            const fill=svgNS('rect');Object.entries({x:x-eps,y:y-eps,width:TILE+2*eps,height:TILE+2*eps,fill:'url(#city-'+land+')',mask:'url(#'+id+')'}).forEach(([k,v])=>fill.setAttribute(k,v));
+            if(paved&&kind==='canal'){
+              // A filter would clip to the masked rectangle's box, so the
+              // tone goes on through a group, as on the pavement itself.
+              const toned=svgNS('g');toned.setAttribute('filter','url(#city-soft-paving)');toned.setAttribute('data-city-shore-paving',col+','+row);toned.appendChild(fill);banks.appendChild(toned);
+            }else{banks.appendChild(fill);if(land==='grass-field')grassOverlay(banks,fill,'grass-field');}
           }
           const el=image(banks,'shore-'+kind+'-'+exposed,x,y,TILE,TILE);
           el.setAttribute('data-city-bank',kind);el.setAttribute('data-city-bank-cell',col+','+row);el.setAttribute('data-city-shore-mask',exposed);
@@ -907,12 +1028,86 @@
       if(window.drawCitySiteGround)window.drawCitySiteGround(svg,scene);
       if(window.drawCityDriveCrossings)window.drawCityDriveCrossings(svg);
       drawParkingLots(svg);
+      // The floors and tree pits of paved squares (maps/city-wide-pavements.js).
+      if(window.drawCityWidePavements)window.drawCityWidePavements(svg);
+      // House yards' fences, hedges and walls: under the street furniture and the planting.
+      if(window.drawCityLotFences)window.drawCityLotFences(svg);
       if(window.drawReferenceStreetDetails)window.drawReferenceStreetDetails(svg);
+      // Shadows lie under the vegetation (maps/city-light.js).
+      if(window.cityLightGround)window.cityLightGround(svg);
       if(PERF.trees&&window.cityVegetationPlan){
         const plants=svgNS('g');plants.setAttribute('class','city-climate-vegetation');plants.setAttribute('pointer-events','none');
-        scene.vegetation.slice().sort((a,b)=>(a.kind==='tree')-(b.kind==='tree')).forEach(p=>{const el=image(plants,p.asset,(p.x-p.w/2)*TILE,(p.y-p.h/2)*TILE,p.w*TILE,p.h*TILE);el.setAttribute('data-city-vegetation',p.kind);el.setAttribute('data-city-species',p.asset);});svg.appendChild(plants);
+        // Bushes, then trees from the north: a tree that stands is drawn over what is behind it.
+        const ground=p=>p.stands?p.stands[1]:p.y;
+        scene.vegetation.slice().sort((a,b)=>(a.kind==='tree')-(b.kind==='tree')||(a.kind==='tree'?ground(a)-ground(b):0)).forEach(p=>{
+          const id=p.asset==='bush'?shrubPicture(p.x*TILE,p.y*TILE,p.w):p.asset,el=image(plants,id,(p.x-p.w/2)*TILE,(p.y-p.h/2)*TILE,p.w*TILE,p.h*TILE);el.setAttribute('data-city-vegetation',p.kind);el.setAttribute('data-city-species',p.asset);
+          if(id!==p.asset)el.setAttribute('preserveAspectRatio','xMidYMid meet');
+          if(p.stands)el.setAttribute('data-city-stands',(p.stands[0]*TILE).toFixed(2)+','+(p.stands[1]*TILE).toFixed(2));
+          if(p.street){const at=p.stands||p.trunk||[p.x,p.y];el.setAttribute('data-city-street-tree',Math.floor(at[0])+','+Math.floor(at[1]));}
+          // Hangs over the carriageway: the bake puts it in the pictures above the vehicles.
+          if(p.over)el.setAttribute('data-city-over','tree');if(p.trunk)el.setAttribute('data-city-trunk',(p.trunk[0]*TILE).toFixed(2)+','+(p.trunk[1]*TILE).toFixed(2));varyPlant(el,id,p.x*TILE,p.y*TILE);});svg.appendChild(plants);
       }
     };
+
+    // A tree or a bush is one of a few pictures, drawn hundreds of times on a
+    // map (owner, 2026-12-08). Each is turned a little, narrowed a little one
+    // way and toned a little, by where it stands; half are mirrored about
+    // the line the light comes along (top left to bottom right), which
+    // changes the outline and leaves the lit side where it was. The turn
+    // stays small, so the painted light stays upper left like the
+    // buildings'. The picture never grows past its planned box, so every
+    // clearance of the planting holds. A hedge is a run, not a crown: it is
+    // toned only.
+    //
+    // A tree that stands (`cityTreeStands`: we see its side) is never turned
+    // or mirrored, only toned and narrowed a little across.
+    //
+    // A bush is small, so it repeats most (owner, 2026-12-09: "all circular").
+    // Its picture is one of its region's shrubs that is drawn at its size
+    // (`shrubPicture`; art-requests/shrubs-13), fitted into the bush's box
+    // and varied as a crown is. The old round bush is one of them. It alone
+    // is cut to one of a few lobed outlines (`bushOutlines`), narrowed by up
+    // to 45% along any line and given tones of its own, mostly darker and
+    // duller than the picture.
+    const PLANT_TURN=28,PLANT_SQUEEZE=.12,BUSH_SQUEEZE=.45,PLANT_TONES=['','','brightness(.93)','brightness(1.05) saturate(.93)','hue-rotate(7deg) brightness(.96)','hue-rotate(-4deg) saturate(.92)'];
+    const BUSH_TONES=['','brightness(.95) saturate(.88)','brightness(.86) saturate(.82)','brightness(.78) saturate(.8)','hue-rotate(-12deg) brightness(.88) saturate(.78)','hue-rotate(-20deg) brightness(.92) saturate(.68)','hue-rotate(10deg) brightness(.9) saturate(.9)','hue-rotate(16deg) brightness(.82) saturate(.85)'];
+    // Outlines a bush is cut to, in its picture's box: a round one bulged and
+    // dented by three waves, touching the box where it reaches furthest.
+    const BUSH_OUTLINES=10,BUSH_ROUND=.15;
+    function bushOutlines(defs){
+      for(let i=0;i<BUSH_OUTLINES;i++){
+        const u=k=>randomAfter('bush-outline',':'+i+':'+k),waves=[2,3,5].map((n,j)=>[n,[.26,.2,.1][j]*(.55+.45*u('a'+n)),u('p'+n)*Math.PI*2]);
+        const radius=t=>1+waves.reduce((a,[n,amp,phase])=>a+amp*Math.cos(n*t+phase),0),points=[];let most=0;
+        for(let j=0;j<36;j++){const t=j*Math.PI/18,r=radius(t);most=Math.max(most,r);points.push([r*Math.cos(t),r*Math.sin(t)]);}
+        const clip=svgNS('clipPath'),shape=svgNS('polygon');clip.setAttribute('id','city-bush-outline-'+i);clip.setAttribute('clipPathUnits','objectBoundingBox');
+        shape.setAttribute('points',points.map(p=>(.5+p[0]/most/2).toFixed(3)+','+(.5+p[1]/most/2).toFixed(3)).join(' '));clip.appendChild(shape);defs.appendChild(clip);
+      }
+    }
+    function shrubPicture(cx,cy,size){
+      const kinds=window.cityShrubKinds||{},list=(window.cityClimate&&window.cityClimate().shrubKinds||[]).filter(q=>kinds[q[0]]&&(q[0]==='bush'||native[q[0]]));
+      const fit=list.filter(q=>size*6>=kinds[q[0]][0]-1e-6&&size*6<=kinds[q[0]][1]+1e-6),from=fit.length?fit:list;
+      let n=randomAfter(citySeed(),':shrub:'+cx.toFixed(1)+','+cy.toFixed(1))*from.reduce((a,q)=>a+q[1],0);
+      for(const q of from){n-=q[1];if(n<=0)return q[0];}
+      return from.length?from[from.length-1][0]:'bush';
+    }
+    window.cityShrubPicture=shrubPicture;
+    function plantVariation(id,cx,cy){
+      const seed=citySeed(),key=':plant:'+id+':'+cx.toFixed(1)+','+cy.toFixed(1),u=k=>randomAfter(seed,key+k),stands=!!(window.cityTreeStands&&window.cityTreeStands(id)),crown=id!=='hedge'&&!stands,bush=id==='bush',tones=bush?BUSH_TONES:PLANT_TONES;
+      const squeeze=id!=='hedge'?1-(bush?BUSH_SQUEEZE:PLANT_SQUEEZE)*u(':squeeze'):1,across=stands||u(':axis')<.5;
+      return {turn:crown?(u(':turn')-.5)*PLANT_TURN:0,sx:across?squeeze:1,sy:across?1:squeeze,mirror:crown&&u(':mirror')<.5,tone:tones[Math.floor(u(':tone')*tones.length)],
+        // A bush only: the line it is narrowed along (degrees), and its outline (-1: the picture's own).
+        along:bush?u(':along')*180:null,squeeze,outline:bush&&u(':round')>=BUSH_ROUND?Math.floor(u(':outline')*BUSH_OUTLINES):-1};
+    }
+    window.cityPlantVariation=plantVariation;
+    // cx, cy: the middle of the picture, in map units. Only a square picture is mirrored: its box stays its box.
+    function varyPlant(el,id,cx,cy){
+      const v=plantVariation(id,cx,cy),mirror=v.mirror&&el.getAttribute('width')===el.getAttribute('height');
+      const narrow=v.along===null?'scale('+v.sx.toFixed(3)+' '+v.sy.toFixed(3)+')':'rotate('+v.along.toFixed(1)+') scale('+v.squeeze.toFixed(3)+' 1) rotate('+(-v.along).toFixed(1)+')';
+      if(v.turn||v.squeeze!==1||mirror)el.setAttribute('transform','translate('+cx+' '+cy+') rotate('+v.turn.toFixed(2)+') '+narrow+(mirror?' matrix(0 1 1 0 0 0)':'')+' translate('+(-cx)+' '+(-cy)+')');
+      if(v.outline>=0)el.setAttribute('clip-path','url(#city-bush-outline-'+v.outline+')');
+      if(v.tone)el.setAttribute('style','filter:'+v.tone);
+      return el;
+    }
 
     // A parked car is one of the cars that drive: its model and colour's
     // baked sheet (docs/CAR_SHEETS.md), the frame for the way it faces, with
@@ -937,15 +1132,22 @@
       p.objects.forEach(o=>{
         if(!window.cityVegetationVisible(o.id))return;
         if(o.car&&parkedCar(svg,o,b))return;
-        const el=image(svg,o.viewAsset||o.id,o.x+(o.viewOffsetX||0)*TILE,o.y+(o.viewOffsetY||0)*TILE,o.w,o.h);
+        const shrub=o.id==='bush'&&!o.angle?shrubPicture(o.x+o.w/2,o.y+o.h/2,Math.max(o.w,o.h)/TILE):null;
+        const el=image(svg,shrub||o.viewAsset||o.id,o.x+(o.viewOffsetX||0)*TILE,o.y+(o.viewOffsetY||0)*TILE,o.w,o.h);
         if(o.cameraMode)el.setAttribute('data-city-prop-camera',o.cameraMode);el.setAttribute('preserveAspectRatio','xMidYMid meet');
         el.setAttribute('data-city-lot-object',o.id);el.setAttribute('data-city-lot-role',o.role||'detail');
+        if(o.role==='annex')el.setAttribute('data-city-over','annex');
         if(o.angle)el.setAttribute('transform','rotate('+o.angle+' '+(o.x+o.w/2)+' '+(o.y+o.h/2)+')');el.setAttribute('data-city-lot',b.col+','+b.row);
+        if(shrub)varyPlant(el,shrub,o.x+o.w/2,o.y+o.h/2);
       });
       const el=image(svg,id,cx-iw/2,cy-ih/2,iw,ih);
       el.setAttribute('preserveAspectRatio','xMidYMid meet');el.setAttribute('data-city-building-texture',id);
       el.setAttribute('data-city-plot-purpose',p.purpose);el.setAttribute('data-city-demand-density',p.demandPerBuildingTile.toFixed(6));
       el.setAttribute('data-city-building',w+'x'+h);
+      // Buildings, their annexes and the map's own trees are baked into the
+      // pictures above the vehicles (maps/map-bake.js): a car at the top of a
+      // drive goes under the building's edge, not over it.
+      el.setAttribute('data-city-over','building');
       el.setAttribute('data-city-building-id',[b.col,b.row,w,h].join(','));
       el.setAttribute('transform','rotate('+p.angle+' '+cx+' '+cy+')');
       const entry=window.cityBuildingEntrance(p);
@@ -961,66 +1163,55 @@
       if(schematic()||!PERF.trees)return;
       if(!texturesEnabled()) return oldTree(svg,t);
       const c=cellCenter(t.col,t.row),id=window.cityClimateTree?window.cityClimateTree('existing:'+t.col+','+t.row):trees[((t.variant%4)+4)%4],s=window.cityPropSize(id);
-      image(svg,id,c.x-s.w*TILE/2,c.y-s.h*TILE/2,s.w*TILE,s.h*TILE).setAttribute('data-city-tree',id);
+      // The map's own trees were all one size: each is 80 to 100% of it, inside the box the planting keeps clear.
+      // A tree that stands is no taller than its tile: the tile north of it may be a road.
+      const stands=window.cityTreeStands&&window.cityTreeStands(id),k=Math.min(.8+.2*randomAfter(citySeed(),':tree-size:'+t.col+','+t.row),stands?.96/s.h:1);
+      const el=varyPlant(image(svg,id,c.x-s.w*k*TILE/2,c.y-s.h*k*TILE/2,s.w*k*TILE,s.h*k*TILE),id,c.x,c.y);el.setAttribute('data-city-tree',id);el.setAttribute('data-city-over','tree');
+      if(stands)el.setAttribute('data-city-stands',(c.x+(stands[0]-.5)*s.w*k*TILE).toFixed(2)+','+(c.y+(stands[1]-.5)*s.h*k*TILE).toFixed(2));
     };
 
+    // No sign beside a stop bar: from above, at 6 m a tile, a yield or STOP
+    // sign is a dozen pixels wide and says nothing (owner, 2026-12-14). The
+    // plain drawing keeps its own.
     const oldSigns=drawGiveWaySigns;
-    drawGiveWaySigns=function(svg){
-      if(!texturesEnabled())return oldSigns(svg);
-      const g=svgNS('g');g.setAttribute('pointer-events','none');window.cityYieldSignPlacements=[];
-      function clear(pos){
-        const c=Math.floor(pos.x/TILE),r=Math.floor(pos.y/TILE),st=surfaceTypeAt(c,r);
-        if(st===null||st===undefined||st===SURFACE_ROAD||st===SURFACE_WATER||st===SURFACE_BUILDING)return false;
-        if(BUILDINGS.some(b=>pos.x>b.col*TILE-7&&pos.x<(b.col+(b.w||1))*TILE+7&&pos.y>b.row*TILE-7&&pos.y<(b.row+(b.h||1))*TILE+7))return false;
-        if(TREES.some(t=>{const p=cellCenter(t.col,t.row);return Math.hypot(pos.x-p.x,pos.y-p.y)<TILE*.45;}))return false;
-        if(window.cityStreetArtworkPlan().corners.filter(c=>c.rounded).some(c=>{
-          const angle=c.angle*Math.PI/180,dx=pos.x-c.vertexX,dy=pos.y-c.vertexY;
-          const u=dx*Math.cos(angle)+dy*Math.sin(angle),v=-dx*Math.sin(angle)+dy*Math.cos(angle),radius=TILE*48/128;
-          return u>=-radius-7&&u<=7&&v>=-radius-7&&v<=7&&Math.hypot(u+radius,v+radius)>radius-7;
-        }))return false;
-        return true;
-      }
-      Object.values(GIVE_WAY_RULES||{}).forEach(rule=>(rule.approaches||[]).forEach(appr=>{
-        if(!appr.tiles||!appr.tiles.length||!APPROACH_UNIT[appr.side])return;
-        window.cityStreetArtworkPlan();if(window.cityIsBendApproach(appr.tiles))return;
-        const c=appr.tiles.reduce((s,t)=>s+t[0],0)/appr.tiles.length,r=appr.tiles.reduce((s,t)=>s+t[1],0)/appr.tiles.length;
-        const d=APPROACH_UNIT[appr.side],travel=[-d[0],-d[1]],prev=project(c+.5,r+.5),end=project(c+.5+travel[0],r+.5+travel[1]);
-        const cross=appr.tiles.map(t=>travel[0]===0?t[0]:t[1]),span=Math.max(...cross)-Math.min(...cross)+1;
-        let chosen;
-        for(const back of [0.65,0.95,1.25,1.55,1.85])for(const offset of [8,12,16,20]){
-          const setback=20+TILE*back,sideOffset=TILE*span/2+offset,pos=roadsideSignPos(prev,end,setback,sideOffset,false);
-          if(!chosen&&clear(pos))chosen={...pos,setback,sideOffset,side:appr.side};
-        }
-        if(!chosen)chosen={...roadsideSignPos(prev,end,20+TILE*.65,TILE*span/2+8,false),setback:20+TILE*.65,sideOffset:TILE*span/2+8,side:appr.side};
-        const view=window.cityPropView('sign-yield',Math.atan2(d[1],d[0])*180/Math.PI-90);
-        const sign=image(g,view.asset,chosen.x+(view.offsetX-view.w/2)*TILE,chosen.y+(view.offsetY-view.h/2)*TILE,view.w*TILE,view.h*TILE);
-        sign.setAttribute('data-city-road-sign','yield');sign.setAttribute('data-city-sign-facing',appr.side);sign.setAttribute('data-city-sign-texture',view.asset);sign.setAttribute('preserveAspectRatio','xMidYMid meet');
-        window.cityYieldSignPlacements.push({...chosen,clear:clear(chosen)});
-      }));svg.appendChild(g);
-    };
+    drawGiveWaySigns=function(svg){if(!texturesEnabled())return oldSigns(svg);window.cityYieldSignPlacements=[];};
     const oldYield=drawGiveWayLines,oldStopLines=drawTrafficLightStopLines;
+    // A stop bar runs from the edge line to the centre line. The game's bar
+    // spans its lanes' whole tiles: it lay over the gutter and the kerb at
+    // one end and over the yellow line at the other (owner, 2026-12-15).
+    // Beside a kerb it starts at the edge line (.134 of a tile, from the kerb
+    // pictures); beside more road, at the yellow line's near edge (1.66).
+    function trimStopBar(p1,p2){
+      const length=Math.hypot(p2.x-p1.x,p2.y-p1.y);if(!(length>TILE*.6))return [p1,p2];
+      const ux=(p2.x-p1.x)/length,uy=(p2.y-p1.y)/length;
+      const cut=(p,sign)=>{const c=Math.floor((p.x+sign*ux*TILE/2)/TILE),r=Math.floor((p.y+sign*uy*TILE/2)/TILE);
+        const by=surfaceTypeAt(c,r)===SURFACE_ROAD?1.66:.134*TILE;return {x:p.x-sign*ux*by,y:p.y-sign*uy*by};};
+      return [cut(p1,-1),cut(p2,1)];
+    }
     drawGiveWayLines=function(svg){
       if(!texturesEnabled())return oldYield(svg);
       const g=svgNS('g');g.setAttribute('pointer-events','none');
       Object.values(GIVE_WAY_RULES||{}).forEach(rule=>(rule.approaches||[]).forEach(appr=>{
         if(!appr.tiles||!appr.tiles.length||!APPROACH_UNIT[appr.side])return;
         window.cityStreetArtworkPlan();if(window.cityIsBendApproach(appr.tiles))return;
-        const [p1,p2]=stopLineEndpoints(appr.tiles,appr.side,CONTROL_LINE_FORWARD_TILES);
+        const [p1,p2]=trimStopBar.apply(null,stopLineEndpoints(appr.tiles,appr.side,CONTROL_LINE_FORWARD_TILES));
         const cx=(p1.x+p2.x)/2,cy=(p1.y+p2.y)/2,length=Math.hypot(p2.x-p1.x,p2.y-p1.y);
         const d=APPROACH_UNIT[appr.side],angle=Math.atan2(d[1],d[0])*180/Math.PI-90;
         const line=svgNS('g');line.setAttribute('transform','rotate('+angle+' '+cx+' '+cy+')');
         line.setAttribute('data-city-yield-side',appr.side);g.appendChild(line);
-        const pitch=TILE*.75/6,count=Math.max(1,Math.floor(length/pitch)),width=pitch*.7,height=TILE*.6/6;
-        for(let i=0;i<count;i++){
-          const x=cx+(i-(count-1)/2)*pitch;
-          image(line,'paint-yield-tooth',x-width/2,cy-height/2,width,height);
-        }
+        // A stop bar, as wide as the one at traffic lights: the American
+        // marking where a side road meets a main one. It was a row of
+        // give-way teeth, the European one (owner, 2026-12-14).
+        bitmapImage(line,bitmap.paint,cx-length/2,cy-3,length,6).setAttribute('data-city-stop-bar','');
       }));svg.appendChild(g);
     };
     drawTrafficLightStopLines=function(svg){
       oldStopLines(svg);if(!texturesEnabled())return;
       svg.lastElementChild.querySelectorAll('line').forEach(function(line){
-        if(line.getAttribute('stroke')==='#05080B')line.remove();else paintLine(line.parentNode,line,false);
+        if(line.getAttribute('stroke')==='#05080B')line.remove();else{line.setAttribute('stroke-width','6');
+          const ends=trimStopBar({x:+line.getAttribute('x1'),y:+line.getAttribute('y1')},{x:+line.getAttribute('x2'),y:+line.getAttribute('y2')});
+          line.setAttribute('x1',ends[0].x);line.setAttribute('y1',ends[0].y);line.setAttribute('x2',ends[1].x);line.setAttribute('y2',ends[1].y);
+          paintLine(line.parentNode,line,false);} // 6: as thick as the stop bar at a side road, about 45 cm of paint
       });
     };
     const oldCrossings=drawTrafficLightCrosswalks;
@@ -1046,7 +1237,10 @@
       const g=window.__trafficLightGroup;if(!g||!TRAFFIC_LIGHTS)return;
       const state=trafficLightState(simClockMinutes()),key='texture-us-mast-v6|'+state.phase+'|'+state.color;
       if(g.__signalKey===key&&g.__signalLights===TRAFFIC_LIGHTS)return;
-      g.__signalKey=key;g.__signalLights=TRAFFIC_LIGHTS;g.innerHTML='';
+      // Other signals, or the plain drawing was here: draw the masts afresh.
+      // Otherwise only the lights that changed are touched.
+      if(g.__signalLights!==TRAFFIC_LIGHTS||!String(g.__signalKey).startsWith('texture-us-mast-v6|')){g.innerHTML='';g.__signalHeads=null;}
+      g.__signalKey=key;g.__signalLights=TRAFFIC_LIGHTS;
       window.cityDrawTrafficSignals(g,state);
     };
 

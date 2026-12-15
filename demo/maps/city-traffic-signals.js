@@ -30,7 +30,7 @@
     const yaw=((Math.round((Math.atan2(v[1],v[0])*180/Math.PI-90)/90)*90)%360+360)%360;
     const id='us-signal-head-'+yaw,a=yaw*Math.PI/180,k=TILE/6;
     const mount={x:head.x+.132*Math.sin(a)*k,y:head.y-.132*Math.cos(a)*sin*k};
-    return {pole,head,yaw,id,box:boxAt(id,head,heights.head),poleBox:boxAt('us-signal-pole',pole),mount,headHeightMetres:heights.head,armHeightMetres:heights.tip};
+    return {pole,head,yaw,id,box:boxAt(id,head,heights.head),poleBox:boxAt('us-signal-pole',pole),mount,headHeightMetres:heights.head,armHeightMetres:heights.tip,poleHeightMetres:heights.pole};
   };
   function armShape(layout){
     const k=TILE/6,{pole,mount}=layout,points=[],left=[],right=[];
@@ -44,8 +44,10 @@
     });
     return 'M'+left.concat(right.reverse()).map(p=>p.join(' ')).join(' L')+' Z';
   }
-  window.cityDrawTrafficSignals=function(g,state){
-    const defs=node(g,'defs');
+  // Everything a signal is made of, drawn once: pole, arm, case, and the one
+  // bloom and one lit glass that a phase change then moves between the lenses.
+  function build(g){
+    const defs=node(g,'defs'),heads=[];
     const pattern=node(defs,'pattern',{id:'city-signal-steel',patternUnits:'userSpaceOnUse',width:TILE/6,height:TILE/6});
     image(pattern,'us-signal-steel',{x:0,y:0,w:TILE/6,h:TILE/6});
     lightPalette.forEach(({flare:color,glass},i)=>{
@@ -58,34 +60,47 @@
     });
     let index=0;
     Object.values(TRAFFIC_LIGHTS).forEach(rule=>[[1,rule.phase1],[2,rule.phase2]].forEach(([phase,approaches])=>{
-      const color=state.phase===phase?(state.color==='green'?'#4CAF50':'#F2B233'):'#D5473F';
-      const lens=color==='#D5473F'?0:color==='#F2B233'?1:2;
       approaches.forEach(appr=>appr.tiles.forEach(t=>{
         const layout=window.cityTrafficSignalLayout(appr,t),{poleBox,box,id}=layout,e=window.cityTextureAssetInfo(id);
         image(g,'us-signal-pole',poleBox,{'data-city-signal-support':'pole','data-city-signal-ground-x':layout.pole.x,'data-city-signal-ground-y':layout.pole.y,style:'filter:brightness(.82) saturate(.65)'});
         const arm=node(g,'path',{d:armShape(layout),fill:'url(#city-signal-steel)',stroke:'#4e5858','stroke-width':TILE*.025/6,'stroke-linejoin':'round','data-city-signal-support':'arm',style:'filter:brightness(.82) saturate(.65)'});
-        const cx=box.x+e.lensCentres[lens][0]*box.w,cy=box.y+e.lensCentres[lens][1]*box.h;
         // Start bloom at the visor rim plane, behind the bulging glass apex.
         const a=layout.yaw*Math.PI/180,depth=flareDepth*e.readabilityScale*TILE/6;
-        const fx=cx-depth*Math.sin(a),fy=cy+depth*Math.cos(a)*sin;
+        const at=e.lensCentres.map(c=>{const cx=box.x+c[0]*box.w,cy=box.y+c[1]*box.h;return {cx,cy,fx:cx-depth*Math.sin(a),fy:cy+depth*Math.cos(a)*sin};});
         // Smooth oval, drawn behind the housing; its bright focus sits just ahead of the lens.
         // The forward edge stays .432 tiles from the visor plane, as before.
         const v=APPROACH_UNIT[appr.side],facing=Math.atan2(v[1],v[0])*180/Math.PI;
-        node(g,'ellipse',{cx:TILE*.112,cy:0,rx:TILE*.32,ry:TILE*.25,
-          transform:'translate('+fx+' '+fy+') rotate('+facing+')',
-          fill:'url(#city-signal-flare-'+lens+')','pointer-events':'none',
-          'data-city-signal-flare':color,'data-city-signal-side':appr.side});
-        const marker=image(g,id,box,{'data-city-signal-top':appr.side,'data-city-signal':color,'data-city-signal-side':appr.side,'data-city-signal-view':layout.yaw});
+        const flare=node(g,'ellipse',{cx:TILE*.112,cy:0,rx:TILE*.32,ry:TILE*.25,'pointer-events':'none','data-city-signal-side':appr.side});
+        const marker=image(g,id,box,{'data-city-signal-top':appr.side,'data-city-signal-side':appr.side,'data-city-signal-view':layout.yaw});
         const maskId='city-signal-glass-'+index++,mask=node(defs,'mask',{id:maskId,maskUnits:'userSpaceOnUse',x:box.x,y:box.y,width:box.w,height:box.h,'mask-type':'alpha'});
-        image(mask,e.lensMask,box,{filter:'url(#city-signal-channel-'+lens+')'});
-        const glassId='city-signal-glass-shading-'+index,glass=node(defs,'radialGradient',{id:glassId,gradientUnits:'userSpaceOnUse',cx:cx-TILE*.008,cy:cy-TILE*.008,r:TILE*.047});
-        const tones=lightPalette[lens].glass;
-        [[0,tones[0]],[.28,tones[1]],[1,tones[2]]].forEach(([offset,tone])=>node(glass,'stop',{offset,'stop-color':tone}));
-        node(g,'rect',{x:box.x,y:box.y,width:box.w,height:box.h,fill:'url(#'+glassId+')',mask:'url(#'+maskId+')','pointer-events':'none','data-city-signal-glass':lens});
+        const lensMask=image(mask,e.lensMask,box);
+        const glassId='city-signal-glass-shading-'+index,glass=node(defs,'radialGradient',{id:glassId,gradientUnits:'userSpaceOnUse',r:TILE*.047});
+        const stops=[0,.28,1].map(offset=>node(glass,'stop',{offset}));
+        const rect=node(g,'rect',{x:box.x,y:box.y,width:box.w,height:box.h,fill:'url(#'+glassId+')',mask:'url(#'+maskId+')','pointer-events':'none'});
         // The higher mast arm occludes the suspended case and its mounting stem.
         g.appendChild(arm);
-        node(marker,'title').textContent=appr.side+' approach: '+(['red','amber','green'][lens]);
+        heads.push({phase,side:appr.side,facing,at,flare,marker,title:node(marker,'title'),lensMask,glass,stops,rect,lens:-1});
       }));
     }));
+    return heads;
+  }
+  // A phase change touches only the heads whose light changes, and on those
+  // only the bloom and the lit glass. Drawing the poles, arms and cases again
+  // made them blink on a phone (owner, 2026-12-09).
+  window.cityDrawTrafficSignals=function(g,state){
+    (g.__signalHeads||(g.__signalHeads=build(g))).forEach(h=>{
+      const color=state.phase===h.phase?(state.color==='green'?'#4CAF50':'#F2B233'):'#D5473F';
+      const lens=color==='#D5473F'?0:color==='#F2B233'?1:2;
+      if(h.lens===lens)return;
+      h.lens=lens;
+      const {cx,cy,fx,fy}=h.at[lens],set=(el,attrs)=>{for(const key in attrs)el.setAttribute(key,attrs[key]);};
+      set(h.flare,{transform:'translate('+fx+' '+fy+') rotate('+h.facing+')',fill:'url(#city-signal-flare-'+lens+')','data-city-signal-flare':color});
+      set(h.marker,{'data-city-signal':color});
+      set(h.lensMask,{filter:'url(#city-signal-channel-'+lens+')'});
+      set(h.glass,{cx:cx-TILE*.008,cy:cy-TILE*.008});
+      h.stops.forEach((stop,i)=>stop.setAttribute('stop-color',lightPalette[lens].glass[i]));
+      set(h.rect,{'data-city-signal-glass':lens});
+      h.title.textContent=h.side+' approach: '+(['red','amber','green'][lens]);
+    });
   };
 })();

@@ -1,4 +1,4 @@
-document.write('<script src="maps/schematic-mode.js?v=polish-20261214a"><\/script>');
+document.write('<script src="maps/schematic-mode.js?v=scenery-20261215m"><\/script>');
 document.write('<script src="maps/route-drag-pathfinder-gate.js?v=pan-20261020a"><\/script>');
 document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/script>');
 /* Two-level map camera: whole-map fit plus fixed-tile detail view.
@@ -8,6 +8,8 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
 
   const DETAIL_TILE_PX = 28;
   const ZOOM_SETTLE_MS = 200;
+  // The smallest scale a zoom preview may show the drawn stage at.
+  const PREVIEW_MIN_SCALE = 0.7;
   // Zoom-blend prototype flag: ?zoomblend=1 turns it on and remembers it
   // (the web demo reloads without the query), ?zoomblend=0 turns it off.
   // Read by maps/schematic-mode.js too (window.zoomBlendEnabled).
@@ -128,6 +130,15 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
     // The view rests on the aligned centre (alignedMid) until the player pans
     // or zooms about a point, and follows it as panels change size.
     let followCentre = false;
+    // Where a resting view was when the player took it over (by panning or
+    // zooming about a point): the panning limits still reach it, so a view
+    // panned while a side panel was open stays put when the panel closes
+    // (review of #461).
+    let manualReach = null;
+    function leaveRest() {
+      if (followCentre && camera) manualReach = boxCenter(camera);
+      followCentre = false;
+    }
     let fitCenter = null;
     let pan = null;
     let suppressClick = false;
@@ -187,9 +198,15 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
       @keyframes map-touch-ring-fade { from { opacity:.95; } to { opacity:0; } }
       @media (prefers-reduced-motion:reduce) { .map-touch-ring { animation-name:map-touch-ring-fade; } }
       #mapWrap.map-stage { overflow:clip; }
+      /* Every layer of the stage is the compositor's to move. The labels
+         and the route being edited had no layer of their own: they were
+         painted into one screen-sized layer with the GUI panels above them,
+         and each move of a pan painted that layer again, panels and all.
+         On the test phone the panels blinked while the map was panned
+         (owner, 2026-12-14). */
       #mapWrap.map-stage > svg[viewBox] {
         position:absolute!important; left:0!important; top:0!important;
-        transform-origin:0 0;
+        transform-origin:0 0; will-change:transform;
       }
       /* cursor is inherited: switching it on #map restyles every element in
          the map (~3000), which made finishing a route or starting a pan slow
@@ -267,6 +284,10 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
     // when the map or a panel resizes.
     const PANEL_SELECTORS = ["#layoutTopHud", "#layoutRightRail", "#layoutBottomFloat"];
     const FULL_SPAN = 0.9;  // share of the map's side a panel must cover to move its centre
+    // How deep such a panel may be before it moves the centre, as a share of
+    // the map's width (side panels) or height (top and bottom): a slim column
+    // or bar leaves the map centred in the window (owner, 2026-12-15).
+    const SLIM_SHARE = 0.12;
     let panelInsets = null, wrapSize = null;
     // A panel that changes size moves the camera's free area, so the view is
     // applied again: the camera was placed with the panel's old size, and a
@@ -282,31 +303,55 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
     // forced a style/layout pass on every pointer move.
     function wrapWidth() { if (!wrapSize || !panelObserver) wrapSize = {w:mapWrap.clientWidth, h:mapWrap.clientHeight}; return wrapSize.w; }
     function wrapHeight() { wrapWidth(); return wrapSize.h; }
+    // The side panels that open over the map (information, flows, settings,
+    // developer) move its centre too, but are no limit to panning: they come
+    // and go, and the player pans to see under them. Where one covers the
+    // whole map (a phone) there is no free area to centre in, so it is left out.
+    const ALIGN_ONLY_SELECTOR = "#mapWrap .info-panel, #mapWrap .developer-panel";
     function measurePanelInsets() {
       const wrap = mapWrap.getBoundingClientRect();
-      const insets = { left:0, top:0, right:0, bottom:0, align:{ left:0, top:0, right:0, bottom:0 } };
-      PANEL_SELECTORS.forEach(function(selector) {
-        const el = document.querySelector(selector);
-        if (!el) return;
+      const insets = { left:0, top:0, right:0, bottom:0, align:{ left:0, top:0, right:0, bottom:0 },
+        alignStable:{ left:0, top:0, right:0, bottom:0 } };
+      function measure(el, alignOnly) {
         // Panels may be created after this script; observe each once found.
         if (panelObserver) panelObserver.observe(el);
         const r = el.getBoundingClientRect();
         if (!(r.width > 0) || !(r.height > 0) || r.right <= wrap.left || r.left >= wrap.right ||
             r.bottom <= wrap.top || r.top >= wrap.bottom) return;
+        const across = (Math.min(r.right, wrap.right) - Math.max(r.left, wrap.left)) / wrap.width;
+        const down = (Math.min(r.bottom, wrap.bottom) - Math.max(r.top, wrap.top)) / wrap.height;
+        if (alignOnly && across >= FULL_SPAN && down >= FULL_SPAN) return;
         const depth = { left:r.right - wrap.left, top:r.bottom - wrap.top,
           right:wrap.right - r.left, bottom:wrap.bottom - r.top };
-        const side = Object.keys(depth).reduce(function(a, b) { return depth[b] < depth[a] ? b : a; });
-        insets[side] = Math.max(insets[side], Math.max(0, depth[side]));
-        // A panel along the whole of its side (the full-height rail beside
-        // the map, or a full-width bar on a portrait screen) moves the centre
-        // the map is aligned on to the middle of the area left free (owner
-        // bucket list, 2026-12-14). Smaller panels do not: the map stays
-        // centred in the window (DECISIONS.md 2026-11-28).
-        const along = side === "left" || side === "right" ?
-          (Math.min(r.bottom, wrap.bottom) - Math.max(r.top, wrap.top)) / wrap.height :
-          (Math.min(r.right, wrap.right) - Math.max(r.left, wrap.left)) / wrap.width;
-        if (along >= FULL_SPAN) insets.align[side] = Math.max(insets.align[side], Math.max(0, depth[side]));
+        const shallowest = function(sides) { return sides.reduce(function(a, b) { return depth[b] < depth[a] ? b : a; }); };
+        const side = shallowest(Object.keys(depth));
+        if (!alignOnly) insets[side] = Math.max(insets[side], Math.max(0, depth[side]));
+        // A panel along the whole of its side (a side panel beside the map,
+        // or a full-width bar on a portrait screen) moves the centre the map
+        // is aligned on toward the middle of the area left free (owner bucket
+        // list, 2026-12-14). Smaller panels do not: the map stays centred in
+        // the window (DECISIONS.md 2026-11-28). And only by what it has beyond
+        // a slim panel's depth (owner, 2026-12-15: the slim column should not
+        // move it), so the map moves smoothly as a panel grows, never in a
+        // jump at a threshold.
+        // Its side for this is the shallowest of those it runs the whole
+        // length of: a tall side panel in a short window may reach further
+        // from its side than from the top (review of #461).
+        const full = Object.keys(depth).filter(function(k) {
+          return (k === "left" || k === "right" ? down : across) >= FULL_SPAN;
+        });
+        if (!full.length) return;
+        const edge = shallowest(full);
+        const slim = SLIM_SHARE * (edge === "left" || edge === "right" ? wrap.width : wrap.height);
+        const by = Math.max(0, depth[edge] - slim);
+        insets.align[edge] = Math.max(insets.align[edge], by);
+        if (!alignOnly) insets.alignStable[edge] = Math.max(insets.alignStable[edge], by);
+      }
+      PANEL_SELECTORS.forEach(function(selector) {
+        const el = document.querySelector(selector);
+        if (el) measure(el, false);
       });
+      document.querySelectorAll(ALIGN_ONLY_SELECTOR).forEach(function(el) { measure(el, true); });
       return insets;
     }
     function currentPanelInsets() {
@@ -319,8 +364,10 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
 
     // Where the map's centre rests for a view w map units wide: the middle of
     // the area the full-length panels leave free.
-    function alignedMid(fit, w) {
-      const mid = boxCenter(fit), a = currentPanelInsets().align;
+    // stable: by the panels that stay (the HUD, rail and bottom bar) alone,
+    // without the side panels that open and close.
+    function alignedMid(fit, w, stable) {
+      const insets = currentPanelInsets(), mid = boxCenter(fit), a = stable ? insets.alignStable : insets.align;
       // The whole-map view stays as it was: centred in the window.
       if (!a || mode === "fit") return mid;
       const u = wrapWidth() > 0 ? w / wrapWidth() : 0;
@@ -340,11 +387,22 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
       // the limit both ways. A map that fits clear of the panels stays centred.
       const insets = currentPanelInsets();
       const u = wrapWidth() > 0 ? w / wrapWidth() : 0;
-      const mid = alignedMid(fit, w);
+      const mid = alignedMid(fit, w, true);
       const loX = fit.x + w/2 - insets.left*u, hiX = fit.x + fit.w - w/2 + insets.right*u;
       const loY = fit.y + h/2 - insets.top*u, hiY = fit.y + fit.h - h/2 + insets.bottom*u;
       const rx = Math.max(0, mid.x - loX, hiX - mid.x), ry = Math.max(0, mid.y - loY, hiY - mid.y);
-      return { x:clamp(center.x, mid.x - rx, mid.x + rx), y:clamp(center.y, mid.y - ry, mid.y + ry) };
+      // An open side panel does not move these limits; they only reach as
+      // far as the resting centre it makes, for a resting view, and as far
+      // as where the player took a view over (manualReach). The locked
+      // schematic always rests on it. Opening or
+      // closing one never moves a view the player panned (review of #461).
+      let loCx = mid.x - rx, hiCx = mid.x + rx, loCy = mid.y - ry, hiCy = mid.y + ry;
+      [followCentre || schematicLocked() ? alignedMid(fit, w) : null, manualReach].forEach(function(p) {
+        if (!p) return;
+        loCx = Math.min(loCx, p.x); hiCx = Math.max(hiCx, p.x);
+        loCy = Math.min(loCy, p.y); hiCy = Math.max(hiCy, p.y);
+      });
+      return { x:clamp(center.x, loCx, hiCx), y:clamp(center.y, loCy, hiCy) };
     }
 
     function detailBox(center) {
@@ -368,6 +426,8 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
     function setLayersViewBox(value) {
       if (svg.getAttribute("viewBox") !== value) svg.setAttribute("viewBox", value);
       if (dynamicSvg.getAttribute("viewBox") !== value) dynamicSvg.setAttribute("viewBox", value);
+      const top = document.getElementById("mapDynamicTop");
+      if (top && top.getAttribute("viewBox") !== value) top.setAttribute("viewBox", value);
     }
 
     // Every map layer is a direct <svg viewBox> child of #mapWrap; the
@@ -391,6 +451,14 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
       // button at once. The settled zoom redraws the stage sharply.
       if (preview && stage && Math.abs(k / stage.k - 1) > 1e-6) {
         const s = k / stage.k;
+        // Zoomed out, the preview shows more of every layer at the size it
+        // was drawn for: at half the scale four screens of each, and a phone
+        // has memory for about ten screens of layers in all. Past this the
+        // stage is redrawn now, in the middle of the gesture, and the
+        // preview goes on from there (owner's phone, 2026-12-14: the
+        // backdrop through the map on a quick zoom out, and layers that
+        // blinked for as long as such a preview stayed).
+        if (s < PREVIEW_MIN_SCALE) return false;
         const transform = "translate(" + (-(box.x - stage.x) * k).toFixed(2) + "px," +
           (-(box.y - stage.y) * k).toFixed(2) + "px) scale(" + s.toFixed(5) + ")";
         stageLayers().forEach(function(layer) {
@@ -522,12 +590,12 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
       if (openingZoomPending && PANEL_SELECTORS.every(function(selector) { return document.querySelector(selector); })) {
         openingZoomPending = false;
         const opening = openingView();
-        if (opening) { realisticZoom = opening.zoom; detailCenter = opening.center; openedAt = opening.zoom; followCentre = !!opening.aligned; }
+        if (opening) { realisticZoom = opening.zoom; detailCenter = opening.center; openedAt = opening.zoom; followCentre = !!opening.aligned; manualReach = null; }
       }
       let center = detailCenter;
       if (!center || followCentre) {
         const fit = fitBox(), w = detailWidthUnits();
-        if (fit && w > 0) { center = alignedMid(fit, w); followCentre = true; }
+        if (fit && w > 0) { center = alignedMid(fit, w); if (!followCentre) manualReach = null; followCentre = true; }
       }
       if (!center) {
         const shown = currentDisplayedBox() || fitBox();
@@ -750,7 +818,7 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
       }
       const anchor = mapPoint(clientX, clientY);
       const displayedZoom = TILE * wrapWidth() / (DETAIL_TILE_PX * camera.w);
-      if (anchor && pointerAnchored) followCentre = false;
+      if (anchor && pointerAnchored) leaveRest();
       if (anchor) detailCenter = {
         x:anchor.x + (boxCenter(camera).x-anchor.x) * displayedZoom/cameraZoom(next),
         y:anchor.y + (boxCenter(camera).y-anchor.y) * displayedZoom/cameraZoom(next)
@@ -826,6 +894,12 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
       updateButton();
     }
     mapWrap.addEventListener("pointerdown", function(event) {
+      // A first finger down means no other finger is on the screen. A
+      // release that never arrived would otherwise hold the zoom preview
+      // (settleZoom waits for every held pointer) until the page is left.
+      if (event.isPrimary && event.pointerType === "touch" && (touches.size || heldPointers.size)) {
+        touches.clear(); heldPointers.clear(); pinch = null; pinching = false;
+      }
       if (!overControls(event.target)) {
         cancelSnap();
         if (!pinching) showPendingZoom();
@@ -854,7 +928,7 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
       const ratio = TILE * wrapWidth() / (DETAIL_TILE_PX * camera.w) / cameraZoom();
       const center = boxCenter(camera);
       detailCenter = {x:pinch.anchor.x+(center.x-at.x)*ratio, y:pinch.anchor.y+(center.y-at.y)*ratio};
-      followCentre = false;
+      leaveRest();
       queueZoomFrame();
     }, {capture:true, passive:false});
     function endTouch(event) {
@@ -974,10 +1048,10 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
         x:pan.center.x - dx*pan.inverse.a - dy*pan.inverse.c,
         y:pan.center.y - dx*pan.inverse.b - dy*pan.inverse.d
       };
+      leaveRest();
       const fixed = clampCenter(center, camera.w, camera.h);
       camera = { x:fixed.x - camera.w / 2, y:fixed.y - camera.h / 2, w:camera.w, h:camera.h };
       detailCenter = fixed;
-      followCentre = false;
       applyBox(camera, zoomPreviewing);
     }, true);
 
@@ -1032,7 +1106,7 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
         openedAt = null;
         cancelZoomWork(); touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null;
         camera = null;
-        detailCenter = null; followCentre = false;
+        detailCenter = null; followCentre = false; manualReach = null;
         fitCenter = null;
         pan = null;
         const result = originalResetAllForView.apply(this, arguments);
@@ -1060,7 +1134,7 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
         openedAt = null;
         cancelZoomWork(); touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null;
         camera = null;
-        detailCenter = null; followCentre = false;
+        detailCenter = null; followCentre = false; manualReach = null;
         fitCenter = null;
         pan = null;
         const result = await originalLoadLevelForView.apply(this, arguments);

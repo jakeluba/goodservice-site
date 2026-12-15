@@ -70,7 +70,7 @@ function tierModeRequested() {
   if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return false;
   try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
 }
-document.write('<script src="maps/bus-visual-experiments.js?v=opening-20261215a"><\/script>');
+document.write('<script src="maps/bus-visual-experiments.js?v=slim-20261215e"><\/script>');
 document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/route-undo.js?v=fixedstep-20261213a"><\/script>');
 document.write('<script src="maps/lesson-traps.js?v=scoring18-20261211a"><\/script>');
@@ -84,28 +84,34 @@ document.write('<script src="maps/theme-tunes.js?v=themes-20261215a"><\/script>'
 document.write('<script src="maps/crowd-recordings.js?v=crowd-20261214b"><\/script>');
 document.write('<script src="maps/game-audio.js?v=audio-20261215e"><\/script>');
 document.write('<script src="maps/citaro-bus-data.js?v=arms-20261022a"><\/script>');
-document.write('<script src="maps/map-bake-data.js?v=bake-20261201a"><\/script>');
-document.write('<script src="maps/map-bake.js?v=bake-20261201a"><\/script>');
+document.write('<script src="maps/map-bake-data.js?v=over-20261210c"><\/script>');
+document.write('<script src="maps/map-bake.js?v=shadowswap-20261215b"><\/script>');
+document.write('<script src="maps/vehicle-shadows.js?v=over-20261210c"><\/script>');
 document.write('<script src="maps/citaro-bus-tints.js?v=tints-20261108a"><\/script>');
 document.write('<script src="maps/citaro-bus.js?v=zoomblend-20261214a"><\/script>');
-document.write('<script src="maps/city-native-assets.js?v=flat-20261130a"><\/script>');
+document.write('<script src="maps/city-native-assets.js?v=stop-20261214c"><\/script>');
 document.write('<script src="maps/city-entrance-assets.js?v=props-20261022b"><\/script>');
-document.write('<script src="maps/city-whole-building-assets.js?v=roofs-20261201a"><\/script>');
-document.write('<script src="maps/city-climate.js?v=works-20261201a"><\/script>');
+document.write('<script src="maps/city-whole-building-assets.js?v=review-20261206a"><\/script>');
+document.write('<script src="maps/city-climate.js?v=wide-20261214d"><\/script>');
 document.write('<script src="maps/city-surface-policy.js?v=city-20261020a"><\/script>');
 document.write('<script src="maps/city-building-calibration.js?v=roofs-20261201a"><\/script>');
 document.write('<script src="maps/city-building-views.js?v=roofs-20261201a"><\/script>');
 document.write('<script src="maps/city-building-areas.js?v=roofs-20261201a"><\/script>');
 document.write('<script src="maps/city-scenery.js?v=noside-20261123a"><\/script>');
-document.write('<script src="maps/city-fallback-palette.js?v=pre265-veg-20261102a"><\/script>');
-document.write('<script src="maps/city-prop-views.js?v=resolution-20261024a"><\/script>');
+document.write('<script src="maps/city-fallback-palette.js?v=plants-20261209a"><\/script>');
+document.write('<script src="maps/city-prop-views.js?v=stop-20261214c"><\/script>');
 document.write('<script src="maps/city-building-roofs.js?v=merge-20261202a"><\/script>');
-document.write('<script src="maps/city-textures.js?v=retry-20261202b"><\/script>');
-document.write('<script src="maps/city-traffic-signals.js?v=resolution-20261024a"><\/script>');
-document.write('<script src="maps/city-lot-details.js?v=parking-20261130a"><\/script>');
-document.write('<script src="maps/city-street-art.js?v=noside-20261123a"><\/script>');
+document.write('<script src="maps/city-building-facades.js?v=light-20261209b"><\/script>');
+document.write('<script src="maps/city-textures.js?v=stop-20261215c"><\/script>');
+document.write('<script src="maps/city-traffic-signals.js?v=signals-20261209a"><\/script>');
+document.write('<script src="maps/city-lot-details.js?v=light-20261209b"><\/script>');
+document.write('<script src="maps/city-street-art.js?v=marks-20261214g"><\/script>');
+document.write('<script src="maps/city-ground-wear.js?v=wear-20261214a"><\/script>');
 document.write('<script src="maps/city-building-access.js?v=housing-20261201a"><\/script>');
-document.write('<script src="maps/city-driveways.js?v=housing-20261201a"><\/script>');
+document.write('<script src="maps/city-driveways.js?v=review-20261206a"><\/script>');
+document.write('<script src="maps/city-wide-pavements.js?v=wide-20261214d"><\/script>');
+document.write('<script src="maps/city-lot-fences.js?v=light-20261209b"><\/script>');
+document.write('<script src="maps/city-light.js?v=over-20261211a"><\/script>');
 
 window.addEventListener("load", function() {
   const svg = document.getElementById("map");
@@ -223,7 +229,7 @@ window.addEventListener("load", function() {
   // avoids forcing a style recalc of the half-built map once per stop.
   function mapTextFontSize(txt) {
     const svg = txt.ownerSVGElement;
-    if (svg && txt.isConnected && ["map", "mapDynamic", "mapLabels"].includes(svg.id)) {
+    if (svg && txt.isConnected && ["map", "mapDynamic", "mapDynamicTop", "mapLabels"].includes(svg.id)) {
       const size = parseFloat(svg.style.getPropertyValue("--map-text-user-size"));
       return size > 0 ? size : 9;
     }

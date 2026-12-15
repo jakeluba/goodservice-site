@@ -128,6 +128,7 @@
       #mapSchematicTransit{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;z-index:1;shape-rendering:geometricPrecision}
       #mapWrap.schematic-mode #mapSchematicTransit{display:block}
       #mapWrap.schematic-mode #mapDynamic{z-index:2;filter:none!important}
+      #mapWrap.schematic-mode #mapDynamicTop{z-index:2}
       .schematic-route-casing,.schematic-route-line{fill:none!important;vector-effect:non-scaling-stroke;stroke-linecap:butt!important;stroke-linejoin:miter!important;opacity:1!important}
       .schematic-route-casing{stroke:var(--bg,#111310)!important;stroke-width:var(--schematic-casing-w,7px)!important}
       .schematic-route-line{stroke-width:var(--schematic-line-w,4.5px)!important}
@@ -151,7 +152,7 @@
       #mapWrap.schematic-mode #mapDynamic circle.waiting-passenger-dot{stroke:none!important;stroke-width:0!important}
       /* No traffic lights either (owner, 2026-12-08): renderMap leaves out
          the signs, road markings and crosswalks in this view. */
-      #mapWrap.schematic-mode #mapDynamic .schematic-traffic-context{display:none!important}
+      #mapWrap.schematic-mode .schematic-traffic-context{display:none!important}
       /* No private cars in schematic view (owner, 2026-11-24): the view is a
          diagram of the network, and traffic shows in how the buses move. */
       #mapWrap.schematic-mode #mapDynamic .private-cars{display:none!important}
