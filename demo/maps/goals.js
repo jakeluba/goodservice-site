@@ -30,3 +30,21 @@ function goalTier(mapId, par, travelTime, matched) {
   return shown >= lines.silver ? "silver" : shown >= lines.pass ? "pass" : null;
 }
 const GOAL_TIER_RANK = { pass: 1, silver: 2, gold: 3 };
+
+// Close to the pass line (owner's bucket list, item 12): within
+// NEAR_PASS_POINTS of it and short of it, the status line says how far, in
+// a sentence, instead of a standing "pass at 95.0%" beside the score. Five
+// points: one route swapped or one bus moved from a good network typically
+// costs a few points (the near-pass networks of tools/panel-shots.cjs, one
+// route away from the planner's, score 91-93% on 2003 and 4004), so a
+// player within five is an edit or two from the line, and the number is
+// something to aim at. Further away it needs a different network, which a
+// percentage left does not tell. Same flooring as the shown percentage, so
+// "left" is exactly pass minus what the score shows.
+const NEAR_PASS_POINTS = 5;
+function nearPassText(mapId, par, travelTime) {
+  if (!(par > 0 && travelTime > 0)) return "";
+  const shown = Math.floor(1000 * par / travelTime + 1e-9) / 10, pass = goalLines(mapId).pass;
+  if (shown >= pass || shown < pass - NEAR_PASS_POINTS) return "";
+  return "Only " + (Math.round(10 * (pass - shown)) / 10).toFixed(1) + "% left to pass.";
+}

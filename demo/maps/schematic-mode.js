@@ -142,6 +142,8 @@
       .schematic-route-arrow-edge{fill:none!important}
       .schematic-stop{fill:${SCHEMATIC_STOP_ROAD_FILL}!important;fill-opacity:1!important;stroke-dasharray:none!important;vector-effect:non-scaling-stroke;shape-rendering:geometricPrecision}
       .schematic-stop-active{stroke-width:var(--schematic-stop-active-w,${SCHEMATIC_STOP_ACTIVE_STROKE_PX}px)!important}
+      .schematic-stop-direction{fill:none;stroke-linecap:square;stroke-linejoin:miter;shape-rendering:geometricPrecision}
+      .schematic-stop-direction-inactive{stroke-opacity:.62}
       .schematic-stop-inactive{stroke-opacity:.62;stroke-width:var(--schematic-stop-inactive-w,${SCHEMATIC_STOP_INACTIVE_STROKE_PX}px)!important}
       #mapWrap.schematic-mode .schematic-bus-body,#mapWrap.schematic-mode .schematic-bus-frame{stroke:none!important;opacity:1!important;shape-rendering:geometricPrecision}
       #mapWrap.schematic-mode #mapDynamic .schematic-passenger-dot{opacity:1!important;shape-rendering:geometricPrecision}
@@ -285,12 +287,17 @@
       const lk = levelKey();
       if (stopGeometry.key !== lk) stopGeometry = { key: lk, map: new Map() };
       stopIds.forEach(function(nodeId) {
-        let fp, orient, place;
+        let fp, orient, place, angle;
         try {
           // Fixed for a level: cached, since the blend redraws every frame.
           let g = stopGeometry.map.get(nodeId);
-          if (!g) { g = { fp: stopFootprintRect(nodeId), orient: stopOrientation(nodeId) }; stopGeometry.map.set(nodeId, g); }
-          fp = g.fp; orient = g.orient;
+          if (!g) {
+            const travel = typeof stopTravelDirection === "function" ? stopTravelDirection(nodeId) : null;
+            g = { fp: stopFootprintRect(nodeId), orient: stopOrientation(nodeId),
+              angle: travel && (travel[0] || travel[1]) ? Math.atan2(travel[1], travel[0]) * 180 / Math.PI : null };
+            stopGeometry.map.set(nodeId, g);
+          }
+          fp = g.fp; orient = g.orient; angle = g.angle;
           place = STOP_TO_PLACE[nodeId];
         } catch (_) { return; }
         if (!fp) return;
@@ -303,9 +310,27 @@
         rect.setAttribute("width", w.toFixed(1));
         rect.setAttribute("height", h.toFixed(1));
         rect.setAttribute("rx", corner.toFixed(1));
-        rect.setAttribute("stroke", (PLACE_COLORS && PLACE_COLORS[place]) || "#ddb44f");
+        const colour = (PLACE_COLORS && PLACE_COLORS[place]) || "#ddb44f";
+        rect.setAttribute("stroke", colour);
         rect.setAttribute("pointer-events", "none");
+        rect.setAttribute("data-stop-id", nodeId);
         fragment.appendChild(rect);
+        // The lane's direction (owner, bucket list 14: "stop chevrons on
+        // schematic view too"): the realistic marker's chevron (drawStopNode),
+        // scaled with the marker, ahead of its centre in the direction of
+        // travel; in the place colour, inactive stops as muted as their edge.
+        if (angle !== null) {
+          const k = markShort / drawnShort, along = (orient === "h" ? w : h) / 5;
+          const chev = document.createElementNS(NS, "polyline");
+          chev.setAttribute("class", "schematic-stop-direction" + (active.has(nodeId) ? "" : " schematic-stop-direction-inactive"));
+          chev.setAttribute("points", "-3,-5 3,0 -3,5");
+          chev.setAttribute("stroke", colour);
+          chev.setAttribute("stroke-width", "2");
+          chev.setAttribute("pointer-events", "none");
+          chev.setAttribute("data-stop-id", nodeId);
+          chev.setAttribute("transform", "translate(" + fp.cx.toFixed(1) + "," + fp.cy.toFixed(1) + ") rotate(" + angle.toFixed(0) + ") translate(" + along.toFixed(1) + ",0) scale(" + k.toFixed(3) + ")");
+          fragment.appendChild(chev);
+        }
       });
     }
 
@@ -1127,10 +1152,33 @@
       return SCHEMATIC_ROUTE_LINE_PX * Math.max(sizeFactor(scale), SIZE_MIN_LINE) / Math.max(.01, scale);
     };
     window.schematicModeSetRouteDimmed = function(routeId, dimmed) {
-      if (!enabled) return;
+      if (!shown()) return;
       overlay.querySelectorAll('[data-route-id="' + routeId + '"]').forEach(function(el) {
         el.classList.toggle("route-edit-old-route", dimmed);
       });
+    };
+
+    // A route drag (maps/route-drag-edit.js) previews its candidate in the
+    // look the map shows (owner, bucket list 9): the schematic one in the
+    // schematic view and at the blend's schematic end (from the switch, as
+    // the buses and labels), the realistic one otherwise.
+    window.schematicDragLook = function() { return enabled || (blending() && blendT >= BLEND_SWITCH_T); };
+    // What the preview needs to look like a committed schematic route: the
+    // line and casing widths in screen px as drawn now (in the blend they
+    // live on this layer, not #mapWrap), and copies of the stop marks it
+    // passes, drawn over it as committed routes run under their stops.
+    window.schematicDragStyle = function() {
+      const cs = getComputedStyle(overlay);
+      const v = function(name) { return (cs.getPropertyValue(name) || "").trim(); };
+      return { line: v("--schematic-line-w"), casing: v("--schematic-casing-w"),
+        stopActive: v("--schematic-stop-active-w"), stopInactive: v("--schematic-stop-inactive-w") };
+    };
+    window.schematicStopMarks = function(stopIds) {
+      const want = new Set(stopIds || []), out = [];
+      overlay.querySelectorAll(".schematic-stop[data-stop-id],.schematic-stop-direction[data-stop-id]").forEach(function(el) {
+        if (want.has(el.getAttribute("data-stop-id"))) out.push(el.cloneNode(true));
+      });
+      return out;
     };
 
     updateButton(); syncOverlayViewBox(); apply();

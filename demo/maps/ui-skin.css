@@ -137,6 +137,13 @@ h1{margin:0!important;color:var(--text)!important;font-family:var(--display)!imp
 /* Reduce motion: steady highlight, cleared by the same short JS timeout. */
 @media (prefers-reduced-motion:reduce){.bus-glyph.bus-returned{animation:none;filter:drop-shadow(0 0 4px var(--accent))}}
 .bus-glyph::before,.bus-glyph::after{content:none!important}
+/* What the strip counts, in one word after the pictograms ("bus free",
+   "buses free", "returning"); gold while a bus is free, as are the routes'
+   + buttons (layout-shell.css): owner's bucket list, item 13. A returning
+   bus is a grey pictogram, as on the map. */
+.fleet-icons:not([data-caption=""])[data-caption]::after{content:attr(data-caption);margin-left:7px;font:500 var(--ui-small-text-size,13px)/1 var(--sans);color:var(--muted);white-space:nowrap}
+.fleet-icons.fleet-free::after{color:var(--accent)}
+.bus-glyph.bus-returning{filter:grayscale(1) brightness(.75);opacity:.55}
 @media (orientation:portrait){.fleet-icons{padding-right:2px}.bus-glyph{width:19px;height:16px;flex-basis:19px}.bus-glyph+.bus-glyph{margin-left:-5px}}
 
 

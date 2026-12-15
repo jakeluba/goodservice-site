@@ -283,8 +283,8 @@
 <!-- Statically linked (render-blocking) so the real skin is what actually
      paints first, instead of being attached to the DOM well after window
      "load" the way it was before -- see the :root comment above. -->
-<link rel="stylesheet" href="maps/ui-skin.css">
-<link rel="stylesheet" href="maps/layout-shell.css?v=counter-20261210b">
+<link rel="stylesheet" href="maps/ui-skin.css?v=panels-20261214a">
+<link rel="stylesheet" href="maps/layout-shell.css?v=panels-20261214a">
 </head>
 <body>
 <div id="app">
@@ -390,9 +390,9 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=bakeground-20261214c"></script>
+<script src="maps/index.js?v=merge-20261215a"></script>
 <script src="maps/progress.js?v=order-20261213g"></script>
-<script src="maps/goals.js?v=silver-20261208a"></script>
+<script src="maps/goals.js?v=panels-20261214a"></script>
 <script>
 
 // =====================================================================
@@ -3553,6 +3553,12 @@ function cumTime(route, stop) {
 }
 function minimumLayover(route) { return route.baseCycleTime * LAYOVER_RATIO; }
 function physicalMinRoundTrip(route) { return route.baseCycleTime + minimumLayover(route); }
+// The wait between a route's buses, for the route controls: "20 min", or
+// "7.5 min" at 8 an hour (the one frequency that does not divide the hour).
+function routeHeadwayText(frequency) {
+  const h = 60 / frequency;
+  return (Number.isInteger(h) ? String(h) : h.toFixed(1)) + " min";
+}
 function spareTimeMinutes(route, buses, frequency) {
   if (buses < 1 || frequency < 1) return 0;
   // Spare means schedule time beyond BOTH the physical lap and the
@@ -8013,7 +8019,7 @@ function removeFinishedRetiringBuses() {
   if (returned && typeof renderControls === "function") {
     renderControls();
     // Highlight the newly available bus, without touching fleet or simulation state.
-    const glyphs = document.querySelectorAll("#remainingLabel .bus-glyph");
+    const glyphs = document.querySelectorAll("#remainingLabel .bus-glyph:not(.bus-returning)");
     const newest = glyphs[glyphs.length - 1];
     if (newest) {
       newest.classList.add("bus-returned");
@@ -11052,21 +11058,32 @@ function drawNetworkLayers(svg) {
   requestAnimationFrame(syncMapTextScreenSize);
 }
 
+// The fleet strip (UI_STYLE_GUIDE.md §9): one bus pictogram per free bus,
+// then a grey one per bus still returning (it can be given a route with +
+// already), and a one-word caption, so the strip says what it counts (owner's
+// bucket list, item 13: nobody noticed the free buses). While a bus is free
+// the strip and every route's + are in the accent colour (maps/ui-skin.css,
+// maps/layout-shell.css), pointing at where it goes.
 function renderFleetAvailability() {
   const freeBuses = freeFleetCount();
+  const returning = typeof retiringBusCount === "function" ? retiringBusCount() : 0;
   const remainingFleet = document.getElementById("remainingLabel");
   remainingFleet.textContent = "";
   remainingFleet.classList.add("fleet-icons");
-  remainingFleet.classList.toggle("fleet-empty", freeBuses === 0);
-  remainingFleet.setAttribute("aria-label", freeBuses + " of " + budget + " buses free");
-  remainingFleet.title = freeBuses + " / " + budget + " buses free";
-  for (let fleetIndex = 0; fleetIndex < freeBuses; fleetIndex++) {
+  remainingFleet.classList.toggle("fleet-empty", freeBuses === 0 && returning === 0);
+  remainingFleet.classList.toggle("fleet-free", freeBuses > 0);
+  remainingFleet.setAttribute("data-caption", freeBuses > 0 ? (freeBuses === 1 ? "bus free" : "buses free") : returning > 0 ? "returning" : "");
+  const label = freeBuses + " of " + budget + " buses free" + (returning ? ", " + returning + " returning" : "");
+  remainingFleet.setAttribute("aria-label", label);
+  remainingFleet.title = label;
+  for (let fleetIndex = 0; fleetIndex < freeBuses + returning; fleetIndex++) {
     const busGlyph = document.createElement("span");
-    busGlyph.className = "bus-glyph";
+    busGlyph.className = "bus-glyph" + (fleetIndex >= freeBuses ? " bus-returning" : "");
     busGlyph.setAttribute("aria-hidden", "true");
     busGlyph.style.zIndex = String(fleetIndex + 1);
     remainingFleet.appendChild(busGlyph);
   }
+  if (document.body && document.body.classList) document.body.classList.toggle("fleet-has-free", freeBuses > 0);
   return freeBuses;
 }
 
@@ -11272,7 +11289,10 @@ function setScorePercent(par, travelTime) {
   el.title = "Travel-time efficiency: planner's best " + par.toFixed(2) +
     " min / yours " + travelTime.toFixed(2) + " min";
   el.style.display = "inline";
-  if (best) best.textContent = "\u00b7 best " + par.toFixed(2);
+  // No "best" beside the minutes (owner's bucket list, item 12): the
+  // percentage already says how far from the planner's best, and its title
+  // gives the planner's minutes.
+  if (best) best.textContent = "";
   if (chip) chip.setAttribute("data-percent", "");
 }
 // While the full search runs, the preview's estimate takes the score slot,
@@ -11290,7 +11310,7 @@ function setProvisionalScore(par, preview, bound) {
     // improve stay live (ScoreCounter). It never shows "100%" mid-search.
     if (!chip.hasAttribute("data-percent")) { el.style.display = "inline"; chip.setAttribute("data-percent", ""); }
     const best = document.getElementById("scoreBest");
-    if (best) best.textContent = "\u00b7 best " + par.toFixed(2);
+    if (best) best.textContent = "";
     ScoreCounter.percent(el, par, preview, preview * (1 - (Number.isFinite(bound) ? bound : 1)));
     el.title = "Best timetable so far: planner's best " + par.toFixed(2) + " min / " + preview.toFixed(2) + " min";
     ScoreCounter.minutes(num, preview);
@@ -11323,8 +11343,9 @@ function setScoreTier(mapId, tier, shown) {
   if (!el) return;
   el.className = "score-tier" + (tier ? " tier-" + tier : "");
   if (shown === false || typeof goalLines !== "function") { el.textContent = ""; return; }
-  el.textContent = tier ? "\u00b7 " + tier.charAt(0).toUpperCase() + tier.slice(1)
-    : "\u00b7 pass at " + goalLines(mapId).pass.toFixed(1) + "%";
+  // Short of the pass line the row says nothing: the status line says how
+  // far, once the player is close (nearPassText, maps/goals.js; item 12).
+  el.textContent = tier ? "\u00b7 " + tier.charAt(0).toUpperCase() + tier.slice(1) : "";
 }
 function currentMapId() {
   const lv = sessionLevelPicks[currentLevelIndex];
@@ -11452,31 +11473,48 @@ const freeBuses = renderFleetAvailability();
     const routeFrequency = r.buses > 0 ? fMax(r.route, r.buses) : 0;
     const freq = document.createElement("div");
     freq.className = "chip-freq";
-    // Always render both slots: frequency and spare/round time.
-    // In particular, an unallocated route keeps 0/hr in the frequency slot.
+    // Always render both slots: how often the route runs, and its spare or
+    // loop time. The first is the wait between buses, "every 20 min" (what
+    // a passenger feels; the old "3/hr" named no unit: owner's bucket list
+    // 2026-12, item 5); an unallocated route says "no buses". The second is
+    // "N min spare per loop" with buses (item 4), or "N min per loop" for an
+    // empty route: what one loop takes, so what a bus would need.
     const mainLine = document.createElement("div");
+    mainLine.setAttribute("data-per-hour", String(routeFrequency));
     const prefix = document.createElement("span");
     prefix.className = "chip-route-prefix";
     prefix.textContent = n + ". ";
     mainLine.appendChild(prefix);
+    if (routeFrequency > 0) {
+      const every = document.createElement("span");
+      every.className = "route-time-kind";
+      every.textContent = "every ";
+      mainLine.appendChild(every);
+    }
     const value = document.createElement("span");
-    value.textContent = routeFrequency + "/hr";
+    value.className = "route-time-value";
+    value.textContent = routeFrequency > 0 ? routeHeadwayText(routeFrequency) : (r.buses > 0 ? "\u2014" : "no buses");
     mainLine.appendChild(value);
+    mainLine.title = routeFrequency > 0
+      ? "A bus every " + routeHeadwayText(routeFrequency) + " (" + routeFrequency + " an hour)."
+      : (r.buses > 0 ? "No timetable fits this route with its buses." : "No buses on this route yet.");
     freq.appendChild(mainLine);
     const timeLine = document.createElement("div");
     timeLine.className = "chip-spare";
     let timeValue = "";
     let timeKind = "";
     if (r.buses > 0 && routeFrequency > 0) {
-      timeValue = Math.floor(spareTimeMinutes(r.route, r.buses, routeFrequency)) + "m";
-      timeKind = "spare";
-      freq.title = "Spare time excludes the minimum wait at the timing stops.";
+      const spare = Math.floor(spareTimeMinutes(r.route, r.buses, routeFrequency));
+      timeValue = spare + " min";
+      timeKind = "spare per loop";
+      timeLine.title = "Each loop has " + spare + " min more than its buses need to drive it and wait the minimum at the timing stops.";
     } else if (r.buses > 0) {
       timeLine.textContent = "—";
     } else {
       const minRoundTime = r.route.baseCycleTime + minimumLayover(r.route);
-      timeValue = Math.ceil(minRoundTime) + "m";
-      timeKind = "round";
+      timeValue = Math.ceil(minRoundTime) + " min";
+      timeKind = "per loop";
+      timeLine.title = "One loop takes " + Math.ceil(minRoundTime) + " min, with the minimum wait at the timing stops.";
     }
     if (timeKind) {
       const number = document.createElement("span");
@@ -11484,7 +11522,13 @@ const freeBuses = renderFleetAvailability();
       number.textContent = timeValue + " ";
       const kind = document.createElement("span");
       kind.className = "route-time-kind";
-      kind.textContent = timeKind;
+      // "spare" and "per loop" as two parts, so the narrow desktop column
+      // breaks the descriptor there and nowhere else.
+      timeKind.split(/(?= per loop$)/).forEach(function(part) {
+        const piece = document.createElement("span");
+        piece.textContent = part;
+        kind.appendChild(piece);
+      });
       timeLine.appendChild(number);
       timeLine.appendChild(kind);
     }
@@ -11747,12 +11791,14 @@ const freeBuses = renderFleetAvailability();
         levelComplete = true;
       } else {
         scoreChip.className = "score-chip " + (meetsPar ? "ok" : "wait");
-        // Below the best, the score row already says how far ("17.15 min ·
-        // best 16.41" under the percentage), so the line stays empty.
+        // Below the best, the percentage already says how far. Close to the
+        // pass line (and short of it), the line says how far from passing
+        // ("Only 2.1% left to pass."); otherwise it stays empty.
+        const nearPass = !meetsPar && typeof nearPassText === "function" ? nearPassText(currentMapId(), par, val) : "";
         statusLine.textContent = meetsPar
           ? (globallyCertified ? "You matched the planner's proven optimum -- nice work!"
                                : "You matched the planner's best -- nice work!")
-          : "";
+          : nearPass;
         if (hasPlatformConflict) statusLine.textContent = (statusLine.textContent ? statusLine.textContent + " " : "") +
           platformConflictMessage(result) +
           " Included overlap delay: " + Number(result.platformDelay||0).toFixed(2) + " min/passenger.";
@@ -14994,7 +15040,7 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/network-replace.js?v=fixedstep-20261213a"></script>
 <script src="maps/search-worker.js?v=worker-20261213a"></script>
 <script src="maps/network-search.js?v=restore-20261130a"></script>
-<script src="maps/timetable-overlay.js?v=rows-20261130a"></script>
+<script src="maps/timetable-overlay.js?v=boards-20261215b"></script>
 <script>
 // Keep the fixed-height game inside the actually visible mobile viewport.
 // visualViewport tracks browser/system UI appearing and disappearing; the

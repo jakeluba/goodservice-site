@@ -432,10 +432,21 @@
   // still drives the search; this only changes where the marker is drawn.
   function closestPointOnPath(point, tileSeq) {
     if (!point || !tileSeq || tileSeq.length < 2) return null;
-    let best = null, bestDist = Infinity;
+    const segments = [];
     for (let i = 0; i < tileSeq.length - 1; i++) {
       const p1 = cellCenter(tileSeq[i][0], tileSeq[i][1]);
       const p2 = cellCenter(tileSeq[i + 1][0], tileSeq[i + 1][1]);
+      segments.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
+    }
+    return closestPointOnSegments(point, segments);
+  }
+  // The same projection onto drawn segments ({x1, y1, x2, y2}): the schematic
+  // preview's lanes, which are not the tile centres (review of #452).
+  function closestPointOnSegments(point, segments) {
+    if (!point || !segments || !segments.length) return null;
+    let best = null, bestDist = Infinity;
+    for (let i = 0; i < segments.length; i++) {
+      const p1 = { x: segments[i].x1, y: segments[i].y1 }, p2 = { x: segments[i].x2, y: segments[i].y2 };
       const vx = p2.x - p1.x, vy = p2.y - p1.y;
       const len2 = vx * vx + vy * vy;
       let t = len2 > 0 ? ((point.x - p1.x) * vx + (point.y - p1.y) * vy) / len2 : 0;
@@ -617,27 +628,132 @@
     // showing. Only this call's own elements exist in `overlay` at this
     // point (rebuildOverlay() clears it before every appendPreviewPath
     // call), so this can't catch anything left over from a previous frame.
-    function appendPreviewPath(tileSeq, color) {
-      if (!tileSeq || tileSeq.length < 2) return;
-      for (let i = 0; i < tileSeq.length - 1; i++) {
-        const p1 = cellCenter(tileSeq[i][0], tileSeq[i][1]);
-        const p2 = cellCenter(tileSeq[i + 1][0], tileSeq[i + 1][1]);
+    //
+    // In the schematic look (the schematic view, and the zoom blend's
+    // schematic end: schematicDragLook) the candidate also lies where the
+    // committed route would be drawn there: on its lane among the other
+    // routes (routeSeparatedGeometry, the committed lines' own layout; the
+    // schematic lanes are far wider apart than the realistic ones, and a
+    // preview down the street's middle read as another route), at the
+    // committed lines' widths, and under the stops it passes (owner,
+    // bucket list 9: "dragging in schematic view should look similar to
+    // realistic view").
+    function schematicLook() {
+      if (typeof window.schematicDragLook === "function") return !!window.schematicDragLook();
+      return typeof window.schematicModeEnabled === "function" && !!window.schematicModeEnabled();
+    }
+    function laneSegments(tileSeq, routeId) {
+      if (typeof routeSeparatedGeometry !== "function" || typeof routes === "undefined") return null;
+      try {
+        const edges = [];
+        for (let i = 0; i < tileSeq.length - 1; i++) edges.push({ u: tileSeq[i], v: tileSeq[i + 1] });
+        const preview = { route: { edges: edges } };
+        const set = routes.filter(function(r) { return r.visible !== false && r.route; }).map(function(r) {
+          return String(r.id) === String(routeId) ? preview : r;
+        });
+        if (set.indexOf(preview) < 0) set.push(preview);
+        const item = routeSeparatedGeometry(set).find(function(it) { return it.route === preview; });
+        return item && item.segments && item.segments.length ? item.segments : null;
+      } catch (_) { return null; }
+    }
+    // Returns the lane segments it drew the candidate on, or null when it
+    // drew it through the tile centres.
+    function appendPreviewPath(tileSeq, color, routeId) {
+      if (!tileSeq || tileSeq.length < 2) return null;
+      const schematic = schematicLook();
+      let segments = schematic && routeId !== undefined ? laneSegments(tileSeq, routeId) : null;
+      const lanes = segments;
+      if (!segments) {
+        segments = [];
+        for (let i = 0; i < tileSeq.length - 1; i++) {
+          const p1 = cellCenter(tileSeq[i][0], tileSeq[i][1]);
+          const p2 = cellCenter(tileSeq[i + 1][0], tileSeq[i + 1][1]);
+          segments.push({ x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y });
+        }
+      }
+      segments.forEach(function(seg) {
         const line = document.createElementNS(NS, "line");
         line.setAttribute("class", "route-line");
-        line.setAttribute("x1", p1.x.toFixed(1)); line.setAttribute("y1", p1.y.toFixed(1));
-        line.setAttribute("x2", p2.x.toFixed(1)); line.setAttribute("y2", p2.y.toFixed(1));
+        line.setAttribute("x1", seg.x1.toFixed(1)); line.setAttribute("y1", seg.y1.toFixed(1));
+        line.setAttribute("x2", seg.x2.toFixed(1)); line.setAttribute("y2", seg.y2.toFixed(1));
         line.setAttribute("stroke", color);
         overlay.appendChild(line);
-      }
+      });
       if (typeof window.roundRenderedRouteTurns === "function") window.roundRenderedRouteTurns(overlay);
-      if (typeof window.schematicModeEnabled === "function" && window.schematicModeEnabled()) {
+      // The corners the rounding replaced with arcs (maps/index.js keeps them
+      // on each path it draws), for the target ring (review of #452).
+      if (lanes) {
+        lanes.turns = [];
+        Array.from(overlay.querySelectorAll(".route-line")).forEach(function(el) {
+          (el.__routeTurns || []).forEach(function(t) { lanes.turns.push(t); });
+        });
+      }
+      if (schematic) {
+        const widths = typeof window.schematicDragStyle === "function" ? window.schematicDragStyle() : null;
         Array.from(overlay.querySelectorAll(".route-line")).forEach(function(el) {
           const casing = el.cloneNode(true);
           casing.setAttribute("class", "schematic-route-casing");
           overlay.insertBefore(casing, el);
           el.setAttribute("class", "schematic-route-line");
+          if (widths && el.style) {
+            if (widths.casing) casing.style.setProperty("--schematic-casing-w", widths.casing);
+            if (widths.line) el.style.setProperty("--schematic-line-w", widths.line);
+          }
         });
+        if (typeof window.schematicStopMarks === "function") {
+          const stops = [];
+          tileSeq.forEach(function(t) { const s = stopNameAt(t); if (s && stops.indexOf(s) < 0) stops.push(s); });
+          window.schematicStopMarks(stops).forEach(function(el) {
+            if (widths && el.style) {
+              if (widths.stopActive) el.style.setProperty("--schematic-stop-active-w", widths.stopActive);
+              if (widths.stopInactive) el.style.setProperty("--schematic-stop-inactive-w", widths.stopInactive);
+            }
+            overlay.appendChild(el);
+          });
+        }
       }
+      return lanes;
+    }
+    // The candidate, and where the target ring goes: the point of the line as
+    // drawn nearest the pointer (on its lane in the schematic look).
+    function appendPreviewWithMarker(tileSeq, color, routeId, mousePoint) {
+      const lanes = appendPreviewPath(tileSeq, color, routeId);
+      return lanes ? closestPointOnSegments(mousePoint, roundedSegments(lanes, lanes.turns)) : closestPointOnPath(mousePoint, tileSeq);
+    }
+    // The lane segments as drawn after the rounding: each rounded corner's two
+    // legs end where its arc starts and ends, and the arc itself is added as
+    // short chords (ARC_STEPS per quarter turn: under 0.1 unit from the arc).
+    const ARC_STEPS = 12;
+    function roundedSegments(segments, turns) {
+      if (!turns || !turns.length) return segments;
+      const near = function(x, y, p) { return Math.hypot(x - p.x, y - p.y) < 1; };
+      const out = segments.map(function(sg) { return { x1: sg.x1, y1: sg.y1, x2: sg.x2, y2: sg.y2 }; });
+      turns.forEach(function(t) {
+        let cut = false;
+        out.forEach(function(sg) {
+          const len = Math.hypot(sg.x2 - sg.x1, sg.y2 - sg.y1);
+          if (!(len > 0)) return;
+          const ux = (sg.x2 - sg.x1) / len, uy = (sg.y2 - sg.y1) / len;
+          if (near(sg.x2, sg.y2, t.corner) && ux * t.inX + uy * t.inY > .99) { sg.x2 = t.before.x; sg.y2 = t.before.y; cut = true; }
+          if (near(sg.x1, sg.y1, t.corner) && ux * t.outX + uy * t.outY > .99) { sg.x1 = t.after.x; sg.y1 = t.after.y; cut = true; }
+        });
+        if (!cut) return;
+        // The arc's centre is a radius from both ends, inside the turn.
+        const cx = t.before.x + t.outX * t.radius, cy = t.before.y + t.outY * t.radius;
+        const a0 = Math.atan2(t.before.y - cy, t.before.x - cx);
+        let da = Math.atan2(t.after.y - cy, t.after.x - cx) - a0;
+        while (da > Math.PI) da -= 2 * Math.PI;
+        while (da < -Math.PI) da += 2 * Math.PI;
+        const steps = Math.max(2, Math.ceil(ARC_STEPS * Math.abs(da) / (Math.PI / 2)));
+        let px = t.before.x, py = t.before.y;
+        for (let i = 1; i <= steps; i++) {
+          const a = a0 + da * i / steps;
+          const x = i === steps ? t.after.x : cx + t.radius * Math.cos(a), y = i === steps ? t.after.y : cy + t.radius * Math.sin(a);
+          out.push({ x1: px, y1: py, x2: x, y2: y });
+          px = x; py = y;
+        }
+      });
+      return out;
     }
 
     // Three-state target marker: while a search is still in flight the
@@ -809,9 +925,8 @@
           });
         }
         appendOriginMarker(drag.originTile, drag.route.color);
-        if (drag.candidate) appendPreviewPath(drag.candidate.tileSeq, drag.route.color);
+        const markerPos = drag.candidate ? appendPreviewWithMarker(drag.candidate.tileSeq, drag.route.color, drag.route.id, drag.mousePoint) : null;
         const state = drag.candidate ? "valid" : drag.pending ? "pending" : "invalid";
-        const markerPos = drag.candidate ? closestPointOnPath(drag.mousePoint, drag.candidate.tileSeq) : null;
         appendTargetMarker(drag.target, state, drag.route.color, markerPos);
         return;
       }
@@ -1257,6 +1372,7 @@
       window.__routeDragEditOverlayTestApi = {
         overlay: overlay,
         appendPreviewPath: appendPreviewPath,
+        appendPreviewWithMarker: appendPreviewWithMarker,
         overlayStyleText: style.textContent
       };
     }

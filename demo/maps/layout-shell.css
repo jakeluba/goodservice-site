@@ -345,8 +345,18 @@
 }
 #layoutRailRoutes .chip-spare .route-time-kind {
   display:block;font:400 var(--ui-small-text-size)/1.2 var(--sans);
-  color:var(--muted);white-space:nowrap;
+  color:var(--muted);white-space:normal;
 }
+/* How often: "every" above the wait between buses, in the route's primary
+   text (owner's bucket list, item 5). */
+#layoutRailRoutes .chip-freq>div:first-child {flex-direction:column!important;max-height:none!important}
+#layoutRailRoutes .chip-spare {max-height:none!important}
+#layoutRailRoutes .chip-spare .route-time-kind>span {display:block;white-space:normal}
+#layoutRailRoutes .chip-freq>div:first-child {margin-bottom:6px!important}
+#layoutRailRoutes .chip-freq>div:first-child .route-time-kind {
+  display:block;font:400 var(--ui-small-text-size)/1.2 var(--sans);color:var(--muted);
+}
+#layoutRailRoutes .chip-freq>div:first-child .route-time-value {display:block;white-space:nowrap}
 #layoutRailRoutes .chip>.count {
   flex:0 0 auto!important;height:27px!important;min-height:27px!important;
 }
@@ -436,6 +446,12 @@
 }
 #layoutRailRoutes .chip>button:disabled {
   opacity:.35!important;cursor:not-allowed!important;
+}
+/* A bus is free: every route's + in the accent colour, so the player sees
+   where it goes (owner's bucket list, item 13; renderFleetAvailability). */
+body.fleet-has-free #layoutRailRoutes .chip>button:nth-of-type(2):not(:disabled) {
+  color:var(--accent)!important;
+  border-color:color-mix(in srgb,var(--accent) 60%,transparent)!important;
 }
 #layoutRailRoutes .chip>button.route-add-unavailable:not(:disabled) {
   color:var(--muted)!important;
@@ -600,8 +616,11 @@
     width:auto!important;min-width:0!important;max-width:none!important;
     margin:0!important;min-height:0!important;
   }
-  #layoutRailRoutes .chip-spare {flex-direction:column!important;gap:0}
+  /* One line each in the phone's route row: "every 20 min", "1 min spare per loop". */
+  #layoutRailRoutes .chip-freq>div:first-child,
+  #layoutRailRoutes .chip-spare {flex-direction:row!important;flex-wrap:wrap;justify-content:center;gap:0 .3em}
   #layoutRailRoutes .chip-spare .route-time-kind {font-size:11px}
+  #layoutRailRoutes .chip-spare .route-time-kind>span {display:inline}
   #layoutRailRoutes .chip>.chip-route-number {margin:0 auto!important}
   #layoutRailRoutes .chip>button:nth-of-type(1) {order:2}
   #layoutRailRoutes .chip>.count {order:3;width:28px!important;min-width:28px!important}

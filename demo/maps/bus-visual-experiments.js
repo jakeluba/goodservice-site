@@ -12,9 +12,9 @@ document.write('<script src="maps/private-car-traffic.js?v=fixedstep-20261214b">
 
 document.write('<script src="maps/passenger-arrival-process.js?v=starting-traffic-20261109a"><\/script>');
 document.write('<script src="maps/passenger-stop-layout.js?v=zoomblend-20261214a"><\/script>');
-document.write('<script src="maps/passenger-patience.js?v=patience-20261212c"><\/script>');
+document.write('<script src="maps/passenger-patience.js?v=polish-20261214a"><\/script>');
 document.write('<script src="maps/view-mode-policy.js?v=zoomblend-20261214a"><\/script>');
-document.write('<script src="maps/map-view-controls.js?v=bakeground-20261214c"><\/script>');
+document.write('<script src="maps/map-view-controls.js?v=polish-20261215b"><\/script>');
 document.write('<script src="maps/map-labels.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/schematic-label-layout.js?v=zoomblend-20261214a"><\/script>');
 document.write('<script src="maps/route-draw-feedback.js?v=tap-latency-20261213b"><\/script>');
@@ -207,6 +207,29 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
         width:130px!important;
         height:74px!important;
       }
+      /* What the chart shows (owner's bucket list, item 22): the two ends
+         of the travel-time axis, and one line of legend. Secondary text. */
+      .solution-axis-ends {
+        display:flex;
+        justify-content:space-between;
+        gap:8px;
+        margin:2px 2px 0;
+        color:var(--muted);
+        font-family:var(--sans);
+        font-size:11px;
+        line-height:1.25;
+        font-variant-numeric:tabular-nums;
+      }
+      .solution-axis-ends span:last-child { text-align:right; }
+      .solution-axis-note {
+        flex:1 1 auto;
+        margin:0 2px;
+        color:var(--muted);
+        font-family:var(--sans);
+        font-size:11.5px;
+        line-height:1.35;
+      }
+      .solution-axis-note .key-gold { color:var(--accent); }
       .solution-axis-caption {
         min-height:14px;
         margin-top:3px;
@@ -241,6 +264,8 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
       // The disclosure row above is titled "Solution space" (maps/layout-
       // shell.js); the chart itself only carries its solution count.
       '<div class="solution-axis-head">' +
+        '<p class="solution-axis-note">Each dot is a network, placed by its average trip: faster to the left. ' +
+          'Grey: networks the planner scored. <span class="key-gold">Gold</span>: yours; the ring is the one on the map.</p>' +
         '<div class="solution-axis-total"></div>' +
       '</div>' +
       '<div class="solution-axis-track" title="Across: travel time (log scale). Up and down: similar networks sit close together.">' +
@@ -248,6 +273,8 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
         '<div class="solution-axis-known"></div>' +
         '<div class="solution-axis-found"></div>' +
       '</div>' +
+      // The axis's two ends: its scale is the average trip, log scale.
+      '<div class="solution-axis-ends" aria-hidden="true"><span class="solution-axis-lo"></span><span class="solution-axis-hi"></span></div>' +
       '<div class="solution-axis-caption"></div>';
 
     // Keep the axis visible even before the first player attempt. The tried-
@@ -258,6 +285,7 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
     const foundHost = axis.querySelector(".solution-axis-found");
     const totalEl = axis.querySelector(".solution-axis-total");
     const captionEl = axis.querySelector(".solution-axis-caption");
+    const loEl = axis.querySelector(".solution-axis-lo"), hiEl = axis.querySelector(".solution-axis-hi");
     const trackEl = axis.querySelector(".solution-axis-track");
     const popover = document.createElement("div");
     popover.className = "solution-axis-popover";
@@ -823,6 +851,12 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
       // the same 0%/100% edge as any other out-of-range score.
       const domain = axisDomain(solverSlots.concat(foundSlots));
       const lo = domain[0], hi = domain[1];
+      // The two ends of the axis, in minutes of average trip: exactly the
+      // domain the dots are placed on (pctFor), so a dot at the right end is
+      // at the right label's time (review of #454: the slowest network's
+      // time misplaced the scale when the domain is padded).
+      loEl.textContent = Number.isFinite(lo) && lo > 0 ? lo.toFixed(1) + " min \u00b7 faster" : "faster";
+      hiEl.textContent = Number.isFinite(hi) && hi > 0 ? "slower \u00b7 " + hi.toFixed(1) + " min" : "slower";
       axis.style.setProperty("--solution-known-size", knownDotSize(solverSlots.length) + "px");
 
       // Similarity path: the map's solver networks in their stored order, with
