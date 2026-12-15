@@ -1,6 +1,7 @@
 /* Budget devices: <= 4 GB reported memory, or <= 4 cores when memory is not
-   reported. They simulate and draw at a fixed 20 Hz step (FIXED_STEP_MS);
-   maps/private-car-sprites.js picks the lite car sheets by the same test.
+   reported. They simulate and draw at a fixed 20 Hz step (FIXED_STEP_MS).
+   (Until 2026-12-11 they also got the lite car sheets; now every device
+   gets the full ones.)
 
    There used to be a "Lite graphics" switch here (a flat map without
    textures or trees). The baked map scenery made it unnecessary and it was

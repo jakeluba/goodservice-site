@@ -427,7 +427,6 @@
 #layoutRailRoutes .chip>button:nth-of-type(2) {order:3} /* + */
 #layoutRailRoutes .chip>.count {order:4}
 #layoutRailRoutes .chip>button:nth-of-type(1) {order:5} /* - */
-#layoutRailRoutes .chip>.route-eye-btn {order:6}
 
 /* Only real actions carry outlined squares, shared with tool buttons. */
 #layoutRailRoutes .chip>button {
@@ -457,15 +456,6 @@ body.fleet-has-free #layoutRailRoutes .chip>button:nth-of-type(2):not(:disabled)
   color:var(--muted)!important;
   opacity:.35!important;
   cursor:pointer!important;
-}
-#layoutRailRoutes .chip>.route-eye-btn {
-  margin-top:7px!important;
-  font-size:0!important;
-  border-color:transparent!important;background:transparent!important;
-  color:var(--muted)!important;
-}
-#layoutRailRoutes .chip>.route-eye-btn:hover {
-  background:var(--surface-hi)!important;color:var(--text)!important;
 }
 #layoutRailRoutes .chip>.route-delete {
   color:var(--bad)!important;
@@ -625,7 +615,6 @@ body.fleet-has-free #layoutRailRoutes .chip>button:nth-of-type(2):not(:disabled)
   #layoutRailRoutes .chip>button:nth-of-type(1) {order:2}
   #layoutRailRoutes .chip>.count {order:3;width:28px!important;min-width:28px!important}
   #layoutRailRoutes .chip>button:nth-of-type(2) {order:4;margin-top:0!important}
-  #layoutRailRoutes .chip>.route-eye-btn {order:5;margin-top:0!important}
   #mapWrap .info-panel,#mapWrap .developer-panel {
     left:max(8px,env(safe-area-inset-left))!important;
     right:max(8px,env(safe-area-inset-right))!important;

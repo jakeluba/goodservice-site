@@ -1,6 +1,6 @@
 document.write('<script src="maps/schematic-mode.js?v=polish-20261214a"><\/script>');
 document.write('<script src="maps/route-drag-pathfinder-gate.js?v=pan-20261020a"><\/script>');
-document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/script>');
+document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/script>');
 /* Two-level map camera: whole-map fit plus fixed-tile detail view.
    View-only: no route, timetable, simulation, passenger, or solver state changes. */
 (function() {
@@ -40,7 +40,8 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
     let mode = "fit";
     // Bound scenery coverage at the overview and raster enlargement at close-up.
     const RASTER_ZOOM_BUDGET = 2; // Reuse existing textures above 200%; avoid quadratic memory growth.
-    const REALISTIC_ZOOMS = [0.5, 0.6666666667, 0.8, 1, 1.25, 1.5, 2, 2.5, 3, 4];
+    // Up to 200% (owner, 2026-12-11: "After that pixels become too large").
+    const REALISTIC_ZOOMS = [0.5, 0.6666666667, 0.8, 1, 1.25, 1.5, 2];
     let realisticZoom = 1;
     // Zoom-blend prototype (?zoomblend=1, off by default; docs/measurements/
     // zoom-blend/NOTES.md). The zoom here is absolute: 28 * zoom / TILE CSS px
@@ -124,6 +125,9 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
     let pinching = false;
     let camera = null;
     let detailCenter = null;
+    // The view rests on the aligned centre (alignedMid) until the player pans
+    // or zooms about a point, and follows it as panels change size.
+    let followCentre = false;
     let fitCenter = null;
     let pan = null;
     let suppressClick = false;
@@ -136,6 +140,9 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
       if (!camera || !(wrapWidth() > 0) || !(wrapHeight() > 0)) return NaN;
       return Math.min(wrapWidth() / camera.w, wrapHeight() / camera.h);
     };
+    // The zoom as the zoom steps count it (1 = 100%, DETAIL_TILE_PX screen
+    // px a tile; the fit view of a large map is below the smallest step).
+    window.mapZoom = function() { return window.mapScreenScale() * Number(TILE) / DETAIL_TILE_PX; };
     // The camera as a viewBox string; in detail view the layers' own viewBox
     // is the whole stage (see applyBox), not the camera.
     window.mapViewBox = function() {
@@ -259,6 +266,7 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
     // top-left score panel is "top", the side rail "right"). Cached; refreshed
     // when the map or a panel resizes.
     const PANEL_SELECTORS = ["#layoutTopHud", "#layoutRightRail", "#layoutBottomFloat"];
+    const FULL_SPAN = 0.9;  // share of the map's side a panel must cover to move its centre
     let panelInsets = null, wrapSize = null;
     // A panel that changes size moves the camera's free area, so the view is
     // applied again: the camera was placed with the panel's old size, and a
@@ -276,7 +284,7 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
     function wrapHeight() { wrapWidth(); return wrapSize.h; }
     function measurePanelInsets() {
       const wrap = mapWrap.getBoundingClientRect();
-      const insets = { left:0, top:0, right:0, bottom:0 };
+      const insets = { left:0, top:0, right:0, bottom:0, align:{ left:0, top:0, right:0, bottom:0 } };
       PANEL_SELECTORS.forEach(function(selector) {
         const el = document.querySelector(selector);
         if (!el) return;
@@ -289,6 +297,15 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
           right:wrap.right - r.left, bottom:wrap.bottom - r.top };
         const side = Object.keys(depth).reduce(function(a, b) { return depth[b] < depth[a] ? b : a; });
         insets[side] = Math.max(insets[side], Math.max(0, depth[side]));
+        // A panel along the whole of its side (the full-height rail beside
+        // the map, or a full-width bar on a portrait screen) moves the centre
+        // the map is aligned on to the middle of the area left free (owner
+        // bucket list, 2026-12-14). Smaller panels do not: the map stays
+        // centred in the window (DECISIONS.md 2026-11-28).
+        const along = side === "left" || side === "right" ?
+          (Math.min(r.bottom, wrap.bottom) - Math.max(r.top, wrap.top)) / wrap.height :
+          (Math.min(r.right, wrap.right) - Math.max(r.left, wrap.left)) / wrap.width;
+        if (along >= FULL_SPAN) insets.align[side] = Math.max(insets.align[side], Math.max(0, depth[side]));
       });
       return insets;
     }
@@ -300,6 +317,20 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
       return insets;
     }
 
+    // Where the map's centre rests for a view w map units wide: the middle of
+    // the area the full-length panels leave free.
+    function alignedMid(fit, w) {
+      const mid = boxCenter(fit), a = currentPanelInsets().align;
+      // The whole-map view stays as it was: centred in the window.
+      if (!a || mode === "fit") return mid;
+      const u = wrapWidth() > 0 ? w / wrapWidth() : 0;
+      return { x:mid.x + (a.right - a.left) / 2 * u, y:mid.y + (a.bottom - a.top) / 2 * u };
+    }
+    function detailWidthUnits() {
+      let tileUnits;
+      try { tileUnits = Number(TILE); } catch (err) { tileUnits = NaN; }
+      return tileUnits > 0 ? wrapWidth() * tileUnits / (DETAIL_TILE_PX * cameraZoom()) : NaN;
+    }
     function clampCenter(center, w, h) {
       const fit = fitBox();
       if (!fit) return center;
@@ -309,7 +340,7 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
       // the limit both ways. A map that fits clear of the panels stays centred.
       const insets = currentPanelInsets();
       const u = wrapWidth() > 0 ? w / wrapWidth() : 0;
-      const mid = boxCenter(fit);
+      const mid = alignedMid(fit, w);
       const loX = fit.x + w/2 - insets.left*u, hiX = fit.x + fit.w - w/2 + insets.right*u;
       const loY = fit.y + h/2 - insets.top*u, hiY = fit.y + fit.h - h/2 + insets.bottom*u;
       const rx = Math.max(0, mid.x - loX, hiX - mid.x), ry = Math.max(0, mid.y - loY, hiY - mid.y);
@@ -463,7 +494,7 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
         control.title = "Zoom " + direction + " (" + percent + "%)";
         control.setAttribute("aria-label", "Zoom " + direction + ". Realistic map zoom: " + percent + "%.");
         control.hidden = false;
-        control.disabled = !detail || (i === 0 ? realisticZoom >= 4 : realisticZoom <= minZoom() * 1.0001);
+        control.disabled = !detail || (i === 0 ? realisticZoom >= REALISTIC_ZOOMS[REALISTIC_ZOOMS.length-1] : realisticZoom <= minZoom() * 1.0001);
         control.setAttribute("aria-disabled", String(control.disabled));
       });
 
@@ -480,7 +511,7 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
       if (mode === "fit") {
         const fit = fitBox();
         if (!fit) return;
-        const center = clampCenter(fitCenter || boxCenter(fit), fit.w, fit.h);
+        const center = clampCenter(fitCenter || alignedMid(fit, fit.w), fit.w, fit.h);
         camera = {x:center.x-fit.w/2,y:center.y-fit.h/2,w:fit.w,h:fit.h};
         applyBox(camera);
         updateButton();
@@ -491,9 +522,13 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
       if (openingZoomPending && PANEL_SELECTORS.every(function(selector) { return document.querySelector(selector); })) {
         openingZoomPending = false;
         const opening = openingView();
-        if (opening) { realisticZoom = opening.zoom; detailCenter = opening.center; openedAt = opening.zoom; }
+        if (opening) { realisticZoom = opening.zoom; detailCenter = opening.center; openedAt = opening.zoom; followCentre = !!opening.aligned; }
       }
       let center = detailCenter;
+      if (!center || followCentre) {
+        const fit = fitBox(), w = detailWidthUnits();
+        if (fit && w > 0) { center = alignedMid(fit, w); followCentre = true; }
+      }
       if (!center) {
         const shown = currentDisplayedBox() || fitBox();
         if (!shown) return;
@@ -501,7 +536,7 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
       }
       // Schematic (past the blend's switch) is centred on the map and cannot
       // be panned (owner, 2026-12-14).
-      if (schematicLocked()) { const fit = fitBox(); if (fit) center = boxCenter(fit); }
+      if (schematicLocked()) { const fit = fitBox(); if (fit) center = alignedMid(fit, detailWidthUnits()); }
       const box = detailBox(center);
       if (!box) return;
       camera = box;
@@ -553,7 +588,8 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
       if (mode === "detail" && camera) detailCenter = boxCenter(camera);
       mode = next;
       if (mode === "fit") fitCenter = null;
-      if (mode === "detail" && !detailCenter) {
+      // From an unpanned whole-map view, applyView rests on the aligned centre.
+      if (mode === "detail" && !detailCenter && fitCenter) {
         const shown = currentDisplayedBox() || fitBox();
         if (shown) detailCenter = boxCenter(shown);
       }
@@ -592,7 +628,7 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
         // Either the usual centre of the map, or the stops centred in the free
         // area, whichever shows them all.
         const center = clampCenter(centred || !fit ? { x:mid.x - (insets.left - insets.right) / 2 * u,
-                                                       y:mid.y - (insets.top - insets.bottom) / 2 * u } : boxCenter(fit), w, h);
+                                                       y:mid.y - (insets.top - insets.bottom) / 2 * u } : alignedMid(fit, w), w, h);
         const left = center.x - w / 2, top = center.y - h / 2;
         const clear = points.every(function(p) {
           const sx = wrapRect.left + (p.x - left) / u, sy = wrapRect.top + (p.y - top) / u;
@@ -602,7 +638,9 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
             return sx > r.left - margin && sx < r.right + margin && sy > r.top - margin && sy < r.bottom + margin;
           });
         });
-        return { zoom:zoom, center:center, clear:clear };
+        // The plain view rests on the aligned centre, so it can follow that
+        // centre as the panels change size (review of #458).
+        return { zoom:zoom, center:center, clear:clear, aligned:!centred && !!fit };
       }
       const floor = Math.min(widthPx, heightPx) < 500 ? 0.8 : REALISTIC_ZOOMS[0];
       const steps = REALISTIC_ZOOMS.filter(function(z) { return z <= 1 + 1e-9 && z >= floor - 1e-9; }).reverse();
@@ -701,15 +739,18 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
       const next = clamp(value, minZoom(), REALISTIC_ZOOMS[REALISTIC_ZOOMS.length-1]);
       if (!Number.isFinite(next) || next === realisticZoom) return;
       // Several events may arrive before a frame: anchor against the displayed box.
-      // Buttons and keys zoom about the window's centre, where the panning
-      // limits are centred (DECISIONS.md 2026-11-28).
+      // Buttons and keys zoom about the centre the panning limits are
+      // centred on: the window's, moved off any full-length panel
+      // (DECISIONS.md 2026-11-28, 2026-12-15).
+      const pointerAnchored = Number.isFinite(clientX);
       if (!Number.isFinite(clientX)) {
-        const r = mapWrap.getBoundingClientRect();
-        clientX = r.left + r.width / 2;
-        clientY = r.top + r.height / 2;
+        const r = mapWrap.getBoundingClientRect(), a = currentPanelInsets().align || { left:0, top:0, right:0, bottom:0 };
+        clientX = r.left + (r.width + a.left - a.right) / 2;
+        clientY = r.top + (r.height + a.top - a.bottom) / 2;
       }
       const anchor = mapPoint(clientX, clientY);
       const displayedZoom = TILE * wrapWidth() / (DETAIL_TILE_PX * camera.w);
+      if (anchor && pointerAnchored) followCentre = false;
       if (anchor) detailCenter = {
         x:anchor.x + (boxCenter(camera).x-anchor.x) * displayedZoom/cameraZoom(next),
         y:anchor.y + (boxCenter(camera).y-anchor.y) * displayedZoom/cameraZoom(next)
@@ -813,6 +854,7 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
       const ratio = TILE * wrapWidth() / (DETAIL_TILE_PX * camera.w) / cameraZoom();
       const center = boxCenter(camera);
       detailCenter = {x:pinch.anchor.x+(center.x-at.x)*ratio, y:pinch.anchor.y+(center.y-at.y)*ratio};
+      followCentre = false;
       queueZoomFrame();
     }, {capture:true, passive:false});
     function endTouch(event) {
@@ -935,6 +977,7 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
       const fixed = clampCenter(center, camera.w, camera.h);
       camera = { x:fixed.x - camera.w / 2, y:fixed.y - camera.h / 2, w:camera.w, h:camera.h };
       detailCenter = fixed;
+      followCentre = false;
       applyBox(camera, zoomPreviewing);
     }, true);
 
@@ -989,7 +1032,7 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
         openedAt = null;
         cancelZoomWork(); touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null;
         camera = null;
-        detailCenter = null;
+        detailCenter = null; followCentre = false;
         fitCenter = null;
         pan = null;
         const result = originalResetAllForView.apply(this, arguments);
@@ -1017,7 +1060,7 @@ document.write('<script src="maps/route-drag-edit.js?v=polish-20261215b"><\/scri
         openedAt = null;
         cancelZoomWork(); touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null;
         camera = null;
-        detailCenter = null;
+        detailCenter = null; followCentre = false;
         fitCenter = null;
         pan = null;
         const result = await originalLoadLevelForView.apply(this, arguments);

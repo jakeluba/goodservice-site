@@ -237,8 +237,6 @@
   .chip button { width: 19px; height: 19px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-weight: 700; cursor: pointer; font-size: 12px; line-height: 1; padding: 0; }
   .chip button:disabled { opacity: 0.3; cursor: not-allowed; }
   .chip .count { font-family: var(--mono); width: 14px; text-align: center; font-size: 11px; }
-  .chip .route-eye-btn { font-size: 13px; color: var(--text); background: none; border: none; padding: 0 2px; width: 21px; }
-  .chip .route-eye-btn.off { color: var(--muted); opacity: 0.45; }
   .dwell-next-slot { font-family: var(--mono); font-size: 5.6px; font-weight: 700; text-anchor: middle; pointer-events: none; }
   .dwell-last-dep { fill: var(--muted); font-weight: 400; }
   .score-unit { font-family: var(--mono); font-size: 13px; color: var(--muted); }
@@ -283,8 +281,8 @@
 <!-- Statically linked (render-blocking) so the real skin is what actually
      paints first, instead of being attached to the DOM well after window
      "load" the way it was before -- see the :root comment above. -->
-<link rel="stylesheet" href="maps/ui-skin.css?v=panels-20261214a">
-<link rel="stylesheet" href="maps/layout-shell.css?v=panels-20261214a">
+<link rel="stylesheet" href="maps/ui-skin.css?v=noeye-20261215a">
+<link rel="stylesheet" href="maps/layout-shell.css?v=noeye-20261215a">
 </head>
 <body>
 <div id="app">
@@ -390,7 +388,7 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=merge-20261215a"></script>
+<script src="maps/index.js?v=muted-20261215a"></script>
 <script src="maps/progress.js?v=order-20261213g"></script>
 <script src="maps/goals.js?v=panels-20261214a"></script>
 <script>
@@ -5631,6 +5629,42 @@ function syncEmphasisedRoute() {
   setEmphasisedRoute(routeControlsHoverId !== null ? routeControlsHoverId : routeControlsFocusId);
 }
 
+// The route drawn over the others where they meet: the last one pointed at,
+// on the map or in the routes panel. It stays in front once the pointer
+// leaves (owner bucket list 7, which also removed the show/hide button).
+let frontRouteId = null;
+function setFrontRoute(routeId) {
+  if (routeId === frontRouteId) return;
+  frontRouteId = routeId;
+  raiseFrontRoute(document);
+}
+// A schematic route's dark casing and its line move as one kind, so the pair
+// stays together and the casing still masks the routes beneath it (review
+// of #458).
+function frontRouteKind(el) {
+  const kind = el.classList[0];
+  return kind === "schematic-route-casing" ? "schematic-route-line" : kind;
+}
+// Moves the front route's drawn pieces to the top of their own kind in
+// each layer, in place: its line above the other lines but still under the
+// stops and arrows drawn after them. Redraws call it again.
+function raiseFrontRoute(root) {
+  if (frontRouteId === null || !root || !root.querySelectorAll) return;
+  const id = String(frontRouteId);
+  root.querySelectorAll('[data-route-id="' + id + '"]').forEach(function(el) {
+    const parent = el.parentNode;
+    if (!parent || el.namespaceURI !== "http://www.w3.org/2000/svg" || !el.classList) return;
+    const kind = frontRouteKind(el);
+    let last = null;
+    for (let c = parent.lastElementChild; c; c = c.previousElementSibling) {
+      if (c.classList && frontRouteKind(c) === kind && c.getAttribute("data-route-id") !== null) { last = c; break; }
+    }
+    if (last && last !== el) parent.insertBefore(el, last.nextSibling);
+  });
+}
+window.setFrontRoute = setFrontRoute;
+window.raiseFrontRoute = raiseFrontRoute;
+
 function realisticRouteDisplayColour(colour, routeId) {
   const schematic = typeof window.schematicModeEnabled === "function" && window.schematicModeEnabled();
   // Only a real #rrggbb colour can be blended; anything else is passed
@@ -6052,6 +6086,7 @@ async function loadLevel(idx) {
   currentLevelIndex = idx;
   levelComplete = false;
   if (window.GoodServiceProgress) window.GoodServiceProgress.recordLevel(idx);
+  if (window.GoodServiceAudio && window.GoodServiceAudio.visit) window.GoodServiceAudio.visit();  // a new visit: its tier stings start again
 
   GRAPH = lv.graph;
   ALL_STOPS = Object.keys(GRAPH.nodeTypes).filter(function(n){ return GRAPH.nodeTypes[n] === "stop"; });
@@ -7015,6 +7050,7 @@ function refuseDraw(svgEl, message, col, row) {
   // never shown to players.
   const reason = Object.keys(DRAW_REFUSAL).find(function(k) { return DRAW_REFUSAL[k] === message; }) || "other";
   if (typeof window !== "undefined" && window.GoodServicePlaytestLog) window.GoodServicePlaytestLog.countRefusal(reason);
+  if (typeof window !== "undefined" && window.GoodServiceAudio) window.GoodServiceAudio.refuse();  // maps/game-audio.js
   if (col != null && showRefusalAt(col, row, message)) return;
   flashInvalid(svgEl);
   showBlockedActionHint(message);
@@ -7150,6 +7186,7 @@ function commitDrawnRoute(built) {
   if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   chooseDisplayDwellPoint(built);
   if (window.GoodServiceUndo) GoodServiceUndo.record("draw");  // maps/route-undo.js
+  if (window.GoodServiceAudio) GoodServiceAudio.draw();  // maps/game-audio.js
   const entry = { id: nextRouteUiId++, color: draftRouteColor(), route: built, buses: 0, visible: true };
   routes.push(entry);
   drawing = null;
@@ -7461,6 +7498,7 @@ function routeDisplayNumber(routeId) {
 }
 // Explain only actionable, non-obvious blockers; don't change game rules.
 function showBlockedActionHint(message, routeId) {
+  if (typeof window !== "undefined" && window.GoodServiceAudio) window.GoodServiceAudio.refuse();  // maps/game-audio.js
   let pop = document.getElementById("blockedActionHint");
   if (!pop) {
     pop = document.createElement("div");
@@ -8057,6 +8095,7 @@ function changeBuses(routeId, delta) {
     return;
   }
   if (window.GoodServiceUndo) GoodServiceUndo.record(delta > 0 ? "busAdd" : "busRemove", r);  // maps/route-undo.js
+  if (window.GoodServiceAudio) GoodServiceAudio[delta > 0 ? "busAdd" : "busRemove"]();  // maps/game-audio.js
   r.buses = newVal;
   // Hand the removed bus to RETIRING_ROUTES now, before render() reads the
   // fleet: otherwise it would briefly show as free until the next frame.
@@ -11428,9 +11467,9 @@ const freeBuses = renderFleetAvailability();
     chip.className = "chip";
     chipByRouteId[r.id] = chip;
     // Pointing at, pressing or focusing a route's controls lights its line.
-    chip.addEventListener("pointerenter", function() { routeControlsHoverId = r.id; syncEmphasisedRoute(); });
+    chip.addEventListener("pointerenter", function() { routeControlsHoverId = r.id; syncEmphasisedRoute(); setFrontRoute(r.id); });
     chip.addEventListener("pointerleave", function() { if (routeControlsHoverId === r.id) { routeControlsHoverId = null; syncEmphasisedRoute(); } });
-    chip.addEventListener("focusin", function() { routeControlsFocusId = r.id; syncEmphasisedRoute(); });
+    chip.addEventListener("focusin", function() { routeControlsFocusId = r.id; syncEmphasisedRoute(); setFrontRoute(r.id); });
     chip.addEventListener("focusout", function(e) {
       // Focus moving between this route's own buttons keeps it.
       if (e.relatedTarget && chip.contains(e.relatedTarget)) return;
@@ -11576,19 +11615,6 @@ const freeBuses = renderFleetAvailability();
     plus.disabled = parCheckInProgress;
     plus.onclick = (function(rid){ return function(){ changeBuses(rid, 1); }; })(r.id);
     chip.appendChild(plus);
-    const eye = document.createElement("button");
-    eye.className = "route-eye-btn" + (r.visible === false ? " off" : "");
-    eye.innerHTML = '<svg class="route-eye-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-      '<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/>' +
-      '<circle cx="12" cy="12" r="3"/>' +
-      '<path class="route-eye-slash" d="M4 4L20 20"/>' +
-      '</svg>';
-    eye.title = r.visible === false ? "Show route marking" : "Hide route marking";
-    eye.setAttribute("aria-label", eye.title);
-    eye.setAttribute("aria-pressed", r.visible === false ? "false" : "true");
-    eye.id = "routeEye-" + r.id;
-    eye.onclick = (function(rid){ return function(){ toggleRouteVisibility(rid); }; })(r.id);
-    chip.appendChild(eye);
     list.appendChild(chip);
   });
   // A route just added is scrolled into view (playtest 2026-11-20): with
@@ -11821,6 +11847,8 @@ const freeBuses = renderFleetAvailability();
         const savedLv = sessionLevelPicks[currentLevelIndex];
         window.GoodServiceProgress.recordScore(currentLevelIndex, savedLv && savedLv.mapId, val, levelComplete, LEVEL_POOLS.length, tier);
       }
+      // The tier's sting, once per better tier on this visit (maps/game-audio.js).
+      if (window.GoodServiceAudio && !cachedScoreIsCurrent) window.GoodServiceAudio.tier(tier);
     }
   }
   if (drawingStatus) {
@@ -13897,6 +13925,7 @@ function updateBusPhysicsFinish(job) {
         // call the other one "serving"/"boarding," not dwelling, even
         // though they share this one boolean for the physics freeze.
         bs.dwelling = true;
+        if (window.GoodServiceAudio) GoodServiceAudio.stop(r, stop.nid);  // maps/game-audio.js: display only
 
         // Both designated layover points follow the scored timetable.  The
         // optimizer picks a finite whole-minute-compatible split of the route's
@@ -15051,7 +15080,7 @@ requestAnimationFrame(nextAnimationFrame);
 
 </script>
 <script src="maps/playtest-log.js?v=lessons-20261208a"></script>
-<script src="maps/developer-mode.js?v=playtest-20261206a"></script>
+<script src="maps/developer-mode.js?v=merge-20261215a"></script>
 <script src="maps/network-replace.js?v=fixedstep-20261213a"></script>
 <script src="maps/search-worker.js?v=worker-20261213a"></script>
 <script src="maps/network-search.js?v=restore-20261130a"></script>
@@ -15083,6 +15112,5 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/action-feedback.js"></script>
 <script src="maps/lesson-card.js?v=lessons-20261208a"></script>
 <script src="maps/menu.js?v=order-20261213k"></script>
-<script src="maps/audio.js?v=audio-20261212b"></script>
 </body>
 </html>

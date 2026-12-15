@@ -5,16 +5,16 @@ document.write('<script src="maps/graphics-quality.js?v=budget-20261130a"><\/scr
 document.write('<script src="maps/private-car-data.js?v=cars-20261025a"><\/script>');
 if(location.protocol==='file:')document.write('<script src="assets/cars/offline-atlases.js?v=cars-20261025a"><\/script>');
 document.write('<script src="maps/private-car-sheets.js?v=sheets-20261105a"><\/script>');
-document.write('<script src="maps/private-car-sprites.js?v=tier-20261201b"><\/script>');
+document.write('<script src="maps/private-car-sprites.js?v=tier-20261211a"><\/script>');
 document.write('<script src="maps/private-car-art.js?v=lean-20261201a"><\/script>');
 
-document.write('<script src="maps/private-car-traffic.js?v=fixedstep-20261214b"><\/script>');
+document.write('<script src="maps/private-car-traffic.js?v=merge-20261215a"><\/script>');
 
-document.write('<script src="maps/passenger-arrival-process.js?v=starting-traffic-20261109a"><\/script>');
+document.write('<script src="maps/passenger-arrival-process.js?v=merge-20261215a"><\/script>');
 document.write('<script src="maps/passenger-stop-layout.js?v=zoomblend-20261214a"><\/script>');
 document.write('<script src="maps/passenger-patience.js?v=polish-20261214a"><\/script>');
 document.write('<script src="maps/view-mode-policy.js?v=zoomblend-20261214a"><\/script>');
-document.write('<script src="maps/map-view-controls.js?v=polish-20261215b"><\/script>');
+document.write('<script src="maps/map-view-controls.js?v=opening-20261215a"><\/script>');
 document.write('<script src="maps/map-labels.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/schematic-label-layout.js?v=zoomblend-20261214a"><\/script>');
 document.write('<script src="maps/route-draw-feedback.js?v=tap-latency-20261213b"><\/script>');
