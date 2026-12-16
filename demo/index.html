@@ -393,7 +393,7 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=slim-20261215e"></script>
+<script src="maps/index.js?v=follow-20261216b"></script>
 <script src="maps/progress.js?v=order-20261213g"></script>
 <script src="maps/goals.js?v=panels-20261214a"></script>
 <script>
@@ -8615,7 +8615,11 @@ function forecastDrivingMinutes(gp, from, to) {
   forecastDriveTimesCache.set(gp,{cells:cells,n:cells.length,times:times});
   }
   function at(d) {
-    const laps=Math.floor(d/gp.totalLength), local=mod(d,gp.totalLength);
+    // The lap and the place within it from one split: mod() of a point a
+    // hair short of a lap's end rounds to 0 while floor() still counts no
+    // lap, which lost a whole lap (the departure boards blinked between two
+    // trips past a stop just beyond the route's seam; owner, 2026-12-16).
+    const laps=Math.floor(d/gp.totalLength), local=Math.min(gp.totalLength,Math.max(0,d-laps*gp.totalLength));
     const i=segmentIndexAt(cd,cd.length-2,local);
     return laps*times[times.length-1]+times[i]+(times[i+1]-times[i])*(local-cd[i])/(cd[i+1]-cd[i]);
   }
@@ -14564,6 +14568,9 @@ function animate() {
         const artAngle = nativeBus ? window.cityBusSprites.residualAngle(viewAngle, nativeFrame) : viewAngle;
         bus.setAttribute("transform", "translate("+artAnchor.x.toFixed(1)+","+artAnchor.y.toFixed(1)+") rotate("+artAngle.toFixed(nativeBus ? 3 : 1)+")");
         if (busShadows) window.cityVehicleShadows.place("buses", bs, pos.x, pos.y, bs.angle, VEHICLE_LENGTH, VEHICLE_WIDTH, BUS_SHADOW_METRES);
+        // Where the bus is drawn, for the camera that follows it
+        // (maps/bus-follow.js): appearance only.
+        bs.drawnAt = { x:pos.x, y:pos.y };
 
         // Computed unconditionally (not inside the needsRebuild branch
         // below) -- the debug overlay further down uses these on EVERY
