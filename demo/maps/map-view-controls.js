@@ -1,6 +1,6 @@
 document.write('<script src="maps/schematic-mode.js?v=scenery-20261215m"><\/script>');
 document.write('<script src="maps/route-drag-pathfinder-gate.js?v=pan-20261020a"><\/script>');
-document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/script>');
+document.write('<script src="maps/route-drag-edit.js?v=follow-20261216b"><\/script>');
 /* Two-level map camera: whole-map fit plus fixed-tile detail view.
    View-only: no route, timetable, simulation, passenger, or solver state changes. */
 (function() {
@@ -138,6 +138,68 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
     function leaveRest() {
       if (followCentre && camera) manualReach = boxCenter(camera);
       followCentre = false;
+    }
+    // Following a moving point, a bus (maps/bus-follow.js; owner's bucket
+    // list 2026-12, item 18): each frame the camera puts it where the
+    // resting centre would be, in the area the panels leave free. A pan, a
+    // level load, a reset or the whole-map view stops it; a zoom keeps it,
+    // about the point. Far from the point (on starting, after a pinch) the
+    // camera glides there instead of jumping.
+    let follow = null, followFrame = 0;
+    function stopFollow() {
+      if (!follow) return;
+      const done = follow.onStop;
+      follow = null;
+      if (followFrame) cancelAnimationFrame(followFrame);
+      followFrame = 0;
+      if (done) try { done(); } catch (err) {}
+    }
+    function followStep() {
+      followFrame = 0;
+      if (!follow) return;
+      if (mode !== "detail" || schematicLocked()) { stopFollow(); return; }
+      let point = null;
+      try { point = follow.get(); } catch (err) { point = null; }
+      if (!point) { stopFollow(); return; }
+      const fit = fitBox();
+      if (camera && fit && !pan && !pinching && wrapWidth() > 0) {
+        const mid = alignedMid(fit, camera.w), fc = boxCenter(fit);
+        const target = clampCenter({ x:point.x + mid.x - fc.x, y:point.y + mid.y - fc.y }, camera.w, camera.h);
+        // The pan limits leave an open side panel out (a panned view keeps
+        // its place when one opens), so near the map's edge they can stop
+        // the camera with the bus behind the panel. Reach past them just
+        // enough to keep the bus 40 px inside the area the panels leave
+        // free (review of #467).
+        const ins = currentPanelInsets(), u = camera.w / wrapWidth(), m = 40 * u;
+        const cover = function(side) { return Math.max(ins[side] || 0, ins.cover ? ins.cover[side] : 0) * u; };
+        const box = { lo:target.x - camera.w / 2 + cover("left") + m, hi:target.x + camera.w / 2 - cover("right") - m,
+          top:target.y - camera.h / 2 + cover("top") + m, bot:target.y + camera.h / 2 - cover("bottom") - m };
+        const clampedX = target.x, clampedY = target.y;
+        if (box.lo <= box.hi) { if (point.x < box.lo) target.x -= box.lo - point.x; else if (point.x > box.hi) target.x += point.x - box.hi; }
+        if (box.top <= box.bot) { if (point.y < box.top) target.y -= box.top - point.y; else if (point.y > box.bot) target.y += point.y - box.bot; }
+        const now = boxCenter(camera), px = wrapWidth() / camera.w;
+        const far = Math.hypot(target.x - now.x, target.y - now.y) * px > 40;
+        const next = far ? { x:now.x + (target.x - now.x) * 0.2, y:now.y + (target.y - now.y) * 0.2 } : target;
+        if (Math.abs(next.x - now.x) * px > 0.05 || Math.abs(next.y - now.y) * px > 0.05) {
+          camera = { x:next.x - camera.w / 2, y:next.y - camera.h / 2, w:camera.w, h:camera.h };
+          detailCenter = next;
+          // Past the pan limits, the view stays reachable once following
+          // stops, as a view the player panned there would.
+          if (target.x !== clampedX || target.y !== clampedY) manualReach = { x:next.x, y:next.y };
+          applyBox(camera, zoomPreviewing);
+        }
+      }
+      followFrame = requestAnimationFrame(followStep);
+    }
+    function startFollow(get, onStop) {
+      stopFollow();
+      if (typeof get !== "function") return false;
+      if (mode !== "detail") setMode("detail");
+      if (mode !== "detail" || schematicLocked()) return false;
+      leaveRest();
+      follow = { get:get, onStop:onStop };
+      followStep();
+      return !!follow;
     }
     let fitCenter = null;
     let pan = null;
@@ -311,7 +373,7 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
     function measurePanelInsets() {
       const wrap = mapWrap.getBoundingClientRect();
       const insets = { left:0, top:0, right:0, bottom:0, align:{ left:0, top:0, right:0, bottom:0 },
-        alignStable:{ left:0, top:0, right:0, bottom:0 } };
+        alignStable:{ left:0, top:0, right:0, bottom:0 }, cover:{ left:0, top:0, right:0, bottom:0 } };
       function measure(el, alignOnly) {
         // Panels may be created after this script; observe each once found.
         if (panelObserver) panelObserver.observe(el);
@@ -345,6 +407,9 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
         const slim = SLIM_SHARE * (edge === "left" || edge === "right" ? wrap.width : wrap.height);
         const by = Math.max(0, depth[edge] - slim);
         insets.align[edge] = Math.max(insets.align[edge], by);
+        // How far it covers the map from that side, slim or not (following a
+        // bus keeps it out from under; review of #467).
+        insets.cover[edge] = Math.max(insets.cover[edge], Math.max(0, depth[edge]));
         if (!alignOnly) insets.alignStable[edge] = Math.max(insets.alignStable[edge], by);
       }
       PANEL_SELECTORS.forEach(function(selector) {
@@ -648,6 +713,14 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
       };
     }
 
+    // For maps/bus-follow.js: get() gives the point in map units, or null
+    // once it is gone; onStop runs however following ends.
+    window.mapCameraFollow = {
+      start: startFollow,
+      stop: stopFollow,
+      active: function() { return !!follow; },
+    };
+
     function setMode(next) {
       if (next === mode) return;
       flushZoom();
@@ -655,7 +728,7 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
       if (pan) finishPan({pointerId:pan.pointerId});
       if (mode === "detail" && camera) detailCenter = boxCenter(camera);
       mode = next;
-      if (mode === "fit") fitCenter = null;
+      if (mode === "fit") { fitCenter = null; stopFollow(); }
       // From an unpanned whole-map view, applyView rests on the aligned centre.
       if (mode === "detail" && !detailCenter && fitCenter) {
         const shown = currentDisplayedBox() || fitBox();
@@ -1049,6 +1122,7 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
         y:pan.center.y - dx*pan.inverse.b - dy*pan.inverse.d
       };
       leaveRest();
+      stopFollow();
       const fixed = clampCenter(center, camera.w, camera.h);
       camera = { x:fixed.x - camera.w / 2, y:fixed.y - camera.h / 2, w:camera.w, h:camera.h };
       detailCenter = fixed;
@@ -1106,7 +1180,7 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
         openedAt = null;
         cancelZoomWork(); touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null;
         camera = null;
-        detailCenter = null; followCentre = false; manualReach = null;
+        detailCenter = null; followCentre = false; manualReach = null; stopFollow();
         fitCenter = null;
         pan = null;
         const result = originalResetAllForView.apply(this, arguments);
@@ -1134,7 +1208,7 @@ document.write('<script src="maps/route-drag-edit.js?v=front-20261215a"><\/scrip
         openedAt = null;
         cancelZoomWork(); touches.clear(); heldPointers.clear(); pinch = null; pinching = false; gestureZoom = null;
         camera = null;
-        detailCenter = null; followCentre = false; manualReach = null;
+        detailCenter = null; followCentre = false; manualReach = null; stopFollow();
         fitCenter = null;
         pan = null;
         const result = await originalLoadLevelForView.apply(this, arguments);

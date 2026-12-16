@@ -48,8 +48,9 @@
    markers of course.")
 
    Nothing plays before the player's first tap or key; the context is
-   suspended while the page is hidden; Settings > Game > Sound turns it all
-   off. Display only: nothing here is scored or simulated.
+   suspended while the page is hidden; Settings > Game has a Music and an
+   Effects volume (owner, 2026-12-15), and with both at 0 nothing plays.
+   Display only: nothing here is scored or simulated.
    GoodServiceAudio.played lists the last cues, for the browser check. */
 (function() {
   "use strict";
@@ -67,7 +68,7 @@
   // Each part of the sound, with its own developer switch (owner, 2026-12-09:
   // "a switch for each sound component"). All on by default.
   const PART_NAMES = {
-    pad: ["Chord pad", "The soft held chords under the drift and glide sections (off by default: its sound now pulls the buses away)."],
+    pad: ["Chord pad", "The soft held chords under the drift and glide sections."],
     drums: ["Drum machine", "Kick, snare and hats, in the busier sections."],
     bass: ["Bass", "A round synth bass on the chord's root."],
     keys: ["Keys", "Organ stabs, arpeggios or held chords, a new pattern each section."],
@@ -98,31 +99,36 @@
     { name: "Bbmaj7", mood: 2, notes: [46, 53, 57, 62] }
   ];
   const CLIMATE = { temperate: { key: 0, bright: 1, bpm: 84 }, mediterranean: { key: 2, bright: 1.25, bpm: 92 }, boreal: { key: -2, bright: 0.8, bpm: 76 } };
-  let ctx = null, master = null, lift = null, echo = null, padSwell = null, noise = null, padBus = null, padFilter = null, padVoices = [];
+  let ctx = null, master = null, lift = null, ceiling = null, meter = null, echo = null, fxEcho = null, musicBus = null, fxBus = null, fxDepth = 0, padSwell = null, noise = null, padBus = null, padFilter = null, padVoices = [];
   let gestured = false, lastRefuse = -1, lastDraw = -1, tickTimer = null, lastTier = null, mapKey = null, tierKey = null;
   let chord = CHORDS[0], tension = 0, tensionAt = 0, moodTarget = 0, crowdOverdue = 0;
   let climate = CLIMATE.temperate, firstSeen = new Map(), crowds = new Map();
   const played = [];
 
-  // An explicit Sound choice wins; with none, a player who turned the
-  // earlier audio off (maps/audio.js saved it as `audioMuted`) keeps it off
-  // (review of goodservice-site #16).
-  function enabled() {
+  // Sound plays while either volume is above 0 (the two sliders, below).
+  function enabled() { return musicVolume() > 0 || effectsVolume() > 0; }
+  // An earlier Sound switch turned off (`sound` false), or the earlier
+  // audio's (maps/audio.js's `audioMuted`; review of goodservice-site #16),
+  // starts both volumes at 0 until one is set.
+  function oldOff() {
     try {
       const P = window.GoodServiceProgress;
       const v = P && P.setting(SETTING);
-      if (v === true || v === false) return v;
-      return !(P && P.setting("audioMuted") === true);
-    } catch (e) { return true; }
+      if (v === true || v === false) return !v;
+      return !!(P && P.setting("audioMuted") === true);
+    } catch (e) { return false; }
   }
+  // Effects play into fxBus: while fx() runs, tone(), kick() and hat() go there.
+  function fx(fn) { fxDepth++; try { fn(); } finally { fxDepth--; } }
+  function outBus(isFx) { return isFx || fxDepth > 0 ? fxBus : musicBus; }
   function option(k) {
     try { const o = window.GoodServiceProgress && GoodServiceProgress.setting(OPTIONS); if (o && typeof o === "object" && k in o) return !!o[k]; } catch (e) {}
     return OPTION_DEFAULTS[k];
   }
-  // The pad is off by default (owner, 2026-12-09: "that background
-  // buzzing, maybe we could play that as a vehicle acceleration sound"):
-  // its detuned voices are now the buses' engines ("engines").
-  const PART_DEFAULTS = { pad: false };
+  // The pad was off by default from 2026-12-09 (owner: "that background
+  // buzzing, maybe we could play that as a vehicle acceleration sound") and
+  // is on again (owner, 2026-12-15: "I think the chord pad is good after all").
+  const PART_DEFAULTS = {};
   function part(k) {
     try { const o = window.GoodServiceProgress && GoodServiceProgress.setting(PARTS_SETTING); if (o && typeof o === "object" && k in o) return !!o[k]; } catch (e) {}
     return k in PART_DEFAULTS ? PART_DEFAULTS[k] : true;
@@ -155,20 +161,37 @@
     // general volume seems low ... leave the cars and lift everything
     // else"); the cars are trimmed by as much (CAR_TRIM), so they stay put.
     master = ctx.createGain(); master.gain.value = 0.9;
-    lift = ctx.createGain(); lift.gain.value = LIFT * volumeGain();
-    master.connect(comp); comp.connect(lift); lift.connect(ctx.destination);
+    lift = ctx.createGain(); lift.gain.value = LIFT;
+    master.connect(comp); comp.connect(lift);
+    // The guard (below): a soft ceiling on the way out, and a meter before it.
+    ceiling = ctx.createWaveShaper(); ceiling.curve = ceilingCurve();
+    // One meter per channel: an analyser mixes its input down to mono, where
+    // one loud side halves and opposite sides cancel (review of #466).
+    const split = ctx.createChannelSplitter(2);
+    meter = [0, 1].map(function(ch) { const a = ctx.createAnalyser(); a.fftSize = 2048; split.connect(a, ch); return a; });
+    lift.connect(ceiling); ceiling.connect(ctx.destination); lift.connect(split);
+    // Two volumes into it: the music (band, pad, score phrases) and the
+    // effects (engines, crowds, doors, edit cues).
+    musicBus = ctx.createGain(); fxBus = ctx.createGain();
+    musicBus.connect(master); fxBus.connect(master);
+    applyVolume();
     loadSynth();
     loadCrowdRecordings();
-    // A short tape echo: cues send to it; each repeat a little darker.
-    echo = ctx.createDelay(1); echo.delayTime.value = 0.21;
-    const fb = ctx.createGain(), dark = ctx.createBiquadFilter(), wet = ctx.createGain();
-    fb.gain.value = 0.28; dark.type = "lowpass"; dark.frequency.value = 2200; wet.gain.value = 0.5;
-    echo.connect(dark); dark.connect(fb); fb.connect(echo); dark.connect(wet); wet.connect(master);
+    // A short tape echo: cues send to it; each repeat a little darker. One
+    // for each volume.
+    echo = tapeEcho(musicBus); fxEcho = tapeEcho(fxBus);
     readClimate();
     startBed();
     tensionAt = now();
     startBand();
     resume();
+  }
+  function tapeEcho(dest) {
+    const e = ctx.createDelay(1); e.delayTime.value = 0.21;
+    const fb = ctx.createGain(), dark = ctx.createBiquadFilter(), wet = ctx.createGain();
+    fb.gain.value = 0.28; dark.type = "lowpass"; dark.frequency.value = 2200; wet.gain.value = 0.5;
+    e.connect(dark); dark.connect(fb); fb.connect(e); dark.connect(wet); wet.connect(dest);
+    return e;
   }
   function resume() { if (ctx && enabled() && document.visibilityState !== "hidden" && ctx.state === "suspended") ctx.resume().catch(function() {}); }
   function suspend() { if (ctx && ctx.state === "running") ctx.suspend().catch(function() {}); }
@@ -200,7 +223,7 @@
         padVoices.push({ osc: o, side: side });
       });
     });
-    padFilter.connect(padSwell); padSwell.connect(padBus); padBus.connect(master); lfo.start();
+    padFilter.connect(padSwell); padSwell.connect(padBus); padBus.connect(musicBus); lfo.start();
   }
   // The next chord: one sharing two or more notes with this one, chosen by
   // how close its mood is to the tension.
@@ -397,7 +420,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       c.audioWorklet.addModule(url).then(function() {
         if (ctx !== c) return;
         synth = new AudioWorkletNode(c, "good-service-engines", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
-        synth.connect(master);
+        synth.connect(fxBus);
       }).catch(function() {});
     } catch (e) {}
   }
@@ -468,7 +491,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   function nodeVoice(pan, kind, st) {
     const t = now(), g = ctx.createGain(), lp = ctx.createBiquadFilter(), out = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
     lp.type = "lowpass"; lp.Q.value = 2; lp.frequency.value = 200; g.gain.value = 0;
-    if (out) { out.pan.value = pan; out.connect(master); }
+    if (out) { out.pan.value = pan; out.connect(fxBus); }
     const oct = engineOctave();
     const oscs = [["triangle", -1, 1], ["triangle", 1, 1]].map(function(d) {
       const o = ctx.createOscillator(), vg = ctx.createGain();
@@ -487,7 +510,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       pulseLfo.connect(depth); depth.connect(pulse.gain); pulseLfo.start(t);
       lp.connect(pulse); pulse.connect(g);
     } else lp.connect(g);
-    g.connect(out || master);
+    g.connect(out || fxBus);
     return { g: g, lp: lp, out: out, oscs: oscs, pulseLfo: pulseLfo, quietSince: null, kind: kind || "bus", peak: ENGINE_PEAK, oct: oct };
   }
   function engineDrive(voice, st, pan, scale) {
@@ -579,7 +602,6 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       if (!voice) {
         voice = engineVoice(at.pan, kind, p.st); voice.at = at; engineVoices.set(p.obj, voice); free--;
         note(kind === "car" ? "engine-car" : "engine");
-        if (p.say) devSay("now", p.say());
       }
       keep.add(p.obj); voice.audible = audible;
       const d0 = performance.now();
@@ -603,8 +625,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
         (r.busStates || []).forEach(function(bs) {
           if (bs.retiring || !Number.isFinite(bs.dist)) return;
           const st = engineState(r.route && r.route.gridPath, bs, bs.dwelling || bs.transition, "bus");
-          if (st.moving || engineVoices.has(bs)) buses.push({ obj: bs, st: st, say: function() {
-            return "Route " + routeNumber(r) + " bus moving" + (bs.lastDepartureStopNid ? " from " + stopName(bs.lastDepartureStopNid) : "") + ": engine"; } });
+          if (st.moving || engineVoices.has(bs)) buses.push({ obj: bs, st: st });
         });
       });
     } catch (e) {}
@@ -778,7 +799,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       const hz = (window.GOOD_SERVICE_CROWD && window.GOOD_SERVICE_CROWD.wallHz) || 400;
       for (let k = 0; k < CROWD_WALL_STAGES; k++) { const f = c.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = hz; f.Q.value = Math.SQRT1_2; node.connect(f); node = f; }
     } else { const f = c.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = CROWD_HUM_LOWPASS_HZ; f.Q.value = 0.5; node.connect(f); node = f; }
-    node.connect(master);
+    node.connect(fxBus);
     return head;
   }
   // The phrases between a take's pauses, with a little of each pause round
@@ -945,9 +966,89 @@ registerProcessor("good-service-engines", GoodServiceEngines);
 
   // Called often: schedules the band ahead, keeps the levels to the parts
   // and the section, and reads the waiting crowd.
+  // ---- The guard ---------------------------------------------------------------
+  // Owner, 2026-12-15: once, opening Levels right after a reload on map 2.4,
+  // the sound (heard as the chord pad, rising and falling) was "louder than
+  // anything, and too loud to listen on headphones" until the page was closed;
+  // it did not happen again and its cause is not known. Two safeguards, so it
+  // can never be that loud again, and a record of what played if it recurs:
+  // - a soft ceiling on the output: straight up to CEILING_KNEE (the loudest
+  //   normal play measured, at 100 % volumes and zoomed in, peaked at 0.26),
+  //   then rounding off towards CEILING_MAX;
+  // - every 250 ms the output's level: over RUNAWAY_RMS (eight times the
+  //   loudest normal average) twice running, it is muted at once, everything
+  //   that holds a sound of its own (engine and crowd voices, the engines'
+  //   synthesiser, the echoes, the pad) is started afresh, and it comes back
+  //   over a second. A second runaway within RUNAWAY_AGAIN_S keeps it muted
+  //   until the page is reloaded. What played is kept (`audioIncident` in
+  //   localStorage, GoodServiceAudio.incident()) and shown in developer mode.
+  const CEILING_KNEE = 0.5, CEILING_MAX = 0.7, RUNAWAY_RMS = 0.2, RUNAWAY_AGAIN_S = 30;
+  let loudChecks = 0, lastRunaway = -1e9, guardMuted = false, incident = null;
+  function ceilingCurve() {
+    const n = 4097, c = new Float32Array(n), room = CEILING_MAX - CEILING_KNEE;
+    for (let i = 0; i < n; i++) {
+      const x = i * 2 / (n - 1) - 1, a = Math.abs(x);
+      c[i] = a <= CEILING_KNEE ? x : Math.sign(x) * (CEILING_KNEE + room * Math.tanh((a - CEILING_KNEE) / room));
+    }
+    return c;
+  }
+  // The louder channel's RMS.
+  function outputRms() {
+    if (!meter) return 0;
+    let top = 0;
+    meter.forEach(function(m) {
+      const a = new Float32Array(m.fftSize);
+      m.getFloatTimeDomainData(a);
+      let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * a[i];
+      const r = Math.sqrt(s / a.length);
+      top = Math.max(top, isFinite(r) ? r : Infinity);
+    });
+    return top;
+  }
+  function guard() {
+    if (!meter || guardMuted || !ctx || ctx.state !== "running") return;
+    const r = outputRms();
+    loudChecks = r > RUNAWAY_RMS ? loudChecks + 1 : 0;
+    if (loudChecks < 2) return;
+    loudChecks = 0;
+    const t = now(), again = t - lastRunaway < RUNAWAY_AGAIN_S;
+    lastRunaway = t;
+    master.gain.cancelScheduledValues(t); master.gain.setValueAtTime(0, t);
+    incident = snapshot(r, again);
+    try { localStorage.setItem("goodService.audioIncident", JSON.stringify(incident)); } catch (e) {}
+    try { console.warn("Good Service sound: a runaway was muted", incident); } catch (e) {}
+    afresh();
+    if (again) { guardMuted = true; return; }
+    master.gain.setValueAtTime(0, t + 0.3); master.gain.linearRampToValueAtTime(0.9, t + 1.3);
+  }
+  // What was playing when it ran away.
+  function snapshot(r, again) {
+    const out = { at: new Date().toISOString(), rms: r, again: again, build: AUDIO_BUILD, map: mapKeyNow(), sampleRate: ctx.sampleRate, baseLatency: ctx.baseLatency,
+      volumes: { music: musicVolume(), effects: effectsVolume() }, section: section && section.name, tension: tension, chord: chord && chord.name,
+      pad: padBus ? { bus: padBus.gain.value, swell: padSwell.gain.value, notes: padVoices.map(function(v) { return v.osc.frequency.value; }) } : null,
+      synth: !!synth, engines: [], crowds: [] };
+    engineVoices.forEach(function(v) { out.engines.push({ kind: v.kind, synth: !!v.synth, level: v.level, t: v.t ? v.t.slice() : null }); });
+    crowdVoices.forEach(function(v, stop) { out.crowds.push({ stop: stop, level: v.level, n: v.n }); });
+    return out;
+  }
+  function afresh() {
+    engineVoices.forEach(function(v, key) { engineFree(key, v); });
+    crowdClear();
+    if (synth) {
+      try { synth.disconnect(); } catch (e) {}
+      try { synth = new AudioWorkletNode(ctx, "good-service-engines", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] }); synth.connect(fxBus); } catch (e) { synth = null; }
+    }
+    [echo, fxEcho].forEach(function(e) { try { e.disconnect(); } catch (x) {} });
+    echo = tapeEcho(musicBus); fxEcho = tapeEcho(fxBus);
+    try { padBus.disconnect(); } catch (e) {}
+    padVoices.forEach(function(v) { try { v.osc.stop(); } catch (e) {} });
+    padVoices = []; padBus = null; padSwell = null; padFilter = null;
+    startBed();
+  }
   function update() {
     if (!ctx) return;
-    devTidy();
+    guard();
+    devShow();
     schedule();
     levels();
     engines();
@@ -1122,13 +1223,12 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     const own = named && list.find(function(r) { return r.id === named; }) || (list.length && rank >= 0 ? list[rank % list.length] : null);
     theme = pickNo ? buildTheme(list[pickNo - 1]) : own ? buildTheme(own) : null;
     themeBar = 0;
-    if (theme) devSay("news", "Theme of this map: " + tuneName(theme.rag));
   }
   // A chord held for two bars from now (a score, the trouble healed).
   function holdChord(c, glide) { setChord(c, glide); chordHeldUntil = now() + barS() * 2; }
   function startBand() {
     drumBus = ctx.createBiquadFilter(); drumBus.type = "lowpass"; drumBus.frequency.value = 5200; drumBus.Q.value = 0.5;
-    const dg = ctx.createGain(); dg.gain.value = 0.8; drumBus.connect(dg); dg.connect(master);
+    const dg = ctx.createGain(); dg.gain.value = 0.8; drumBus.connect(dg); dg.connect(musicBus);
     const len = ctx.sampleRate; noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = noise.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     retime(); seqOrigin = now() + 0.2; nextStep = 0;
@@ -1148,10 +1248,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       section.octave = top > 86 ? -12 : 0;
       lastRagAt = now();
       note("rag-" + ragNow.id);
-      devSay("news", "Tune: " + tuneName(ragNow) + ", " + section.len + " bars");
       return;
     }
-    devSay("now", "Band: " + name + " section, " + section.len + " bars" + (name === "hush" ? " (silence)" : ""));
     if (Math.random() < 0.7 || name === "drift") groove = pick(GROOVES);
     if (Math.random() < 0.7) bassline = pick(BASSLINES);
     keyStyle = pick(KEY_STYLES);
@@ -1229,7 +1327,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       // A bad bar must not stall the band: it is counted (barErrors, for the
       // checks) and a new section starts, so no bar repeats on and on.
       if (nextStep % 16 === 0) try { bar(at); } catch (e) { barErrors++; try { startSection("drift"); section.barIndex = sectionBar++; plan = varyBar(0); } catch (e2) {} }
-      if (at >= t - 0.02 && ready()) try { step(nextStep % 16, at); } catch (e) {}
+      if (at >= t - 0.02 && ready() && musicVolume() > 0) try { step(nextStep % 16, at); } catch (e) {}
       nextStep++;
     }
   }
@@ -1396,9 +1494,10 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   }
 
   // ---- Voices ----------------------------------------------------------------
-  function panner(pan) {
-    if (!ctx.createStereoPanner) return master;
-    const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan || 0)); p.connect(master); return p;
+  function panner(pan, isFx) {
+    const dest = outBus(isFx);
+    if (!ctx.createStereoPanner) return dest;
+    const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan || 0)); p.connect(dest); return p;
   }
   // One note: two voices a few cents apart, a slight tape wobble, a filter
   // that closes as it fades; opt: bright, detune, wobble, attack, echo, pan,
@@ -1429,13 +1528,14 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     g.gain.exponentialRampToValueAtTime(peak, t + (opt.attack || 0.006));
     g.gain.exponentialRampToValueAtTime(0.0001, t + len);
     filt.connect(g); g.connect(out);
-    if (echo && opt.echo !== 0) { const s = ctx.createGain(); s.gain.value = opt.echo || 0.35; g.connect(s); s.connect(echo); }
+    const e = fxDepth > 0 ? fxEcho : echo;
+    if (e && opt.echo !== 0) { const s = ctx.createGain(); s.gain.value = opt.echo || 0.35; g.connect(s); s.connect(e); }
   }
   function kick(at, peak, dest) {
     const t = now() + at, o = ctx.createOscillator(), g = ctx.createGain();
     o.type = "sine"; o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(48, t + 0.16);
     g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
-    o.connect(g); g.connect(dest || master); o.start(t); o.stop(t + 0.25);
+    o.connect(g); g.connect(dest || outBus()); o.start(t); o.stop(t + 0.25);
   }
   function hat(at, peak, dest) {
     const t = now() + at, n = Math.floor(ctx.sampleRate * 0.05), buf = ctx.createBuffer(1, n, ctx.sampleRate), d = buf.getChannelData(0);
@@ -1443,7 +1543,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     const s = ctx.createBufferSource(), hp = ctx.createBiquadFilter(), g = ctx.createGain();
     s.buffer = buf; hp.type = "highpass"; hp.frequency.value = 7000;
     g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
-    s.connect(hp); hp.connect(g); g.connect(dest || master); s.start(t);
+    s.connect(hp); hp.connect(g); g.connect(dest || outBus()); s.start(t);
   }
   // ---- A bus's doors ---------------------------------------------------------
   // The doors of a European city bus (owner, 2026-12-12: "drop the bus's
@@ -1533,7 +1633,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // wobble, falling a fourth; some of it to the tape echo.
   function doorKnock(t, dur, body, peak, out, top, weight) {
     const g = ctx.createGain(); g.gain.value = 1; g.connect(out);
-    if (echo) { const e = ctx.createGain(); e.gain.value = DOOR_ECHO; g.connect(e); e.connect(echo); }
+    if (fxEcho) { const e = ctx.createGain(); e.gain.value = DOOR_ECHO; g.connect(e); e.connect(fxEcho); }
     if (noise) {
       const n = ctx.createBufferSource(), lp = ctx.createBiquadFilter(), pk = ctx.createBiquadFilter(), ng = ctx.createGain();
       n.buffer = noise; n.loop = true; lp.type = "lowpass"; lp.frequency.value = Math.min(top || 2500, DOOR_TOP) * climate.bright; lp.Q.value = 0.7;
@@ -1544,7 +1644,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     }
     const bd = Math.min(dur, 0.25), kg = ctx.createGain(), wob = ctx.createOscillator(), wd = ctx.createGain();
     wob.frequency.value = 5.2; wd.gain.value = 5; wob.connect(wd);
-    kg.gain.value = 0; kg.gain.setValueAtTime(peak * (weight || 0.25) * DOOR_BODY / 2, t);  // two voices kg.gain.exponentialRampToValueAtTime(0.0001, t + bd);
+    kg.gain.value = 0; kg.gain.setValueAtTime(peak * (weight || 0.25) * DOOR_BODY / 2, t);  // two voices
+    kg.gain.exponentialRampToValueAtTime(0.0001, t + bd);
     [-7, 7].forEach(function(c) {
       const k = ctx.createOscillator();
       k.type = "sine"; k.detune.value = c; wd.connect(k.detune);
@@ -1566,7 +1667,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   function doorsOpen(where) {
     const z = doorGain(where);
     if (!(z > 1e-3)) return;
-    const t = now() + 0.02, out = panner(where.pan), A = DOOR_AIR * z, K = DOOR_KNOCK * z;
+    const t = now() + 0.02, out = panner(where.pan, true), A = DOOR_AIR * z, K = DOOR_KNOCK * z;
     doorRush(t, 0.45, A * 0.5, out, 0.7);
     doorKnock(t + 0.15, 0.25, doorNote("R"), K * 0.5, out, 3000, 0.4);
     doorHiss(t + 0.4, 0.55, A * 0.4, out, 0.7);
@@ -1576,7 +1677,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   function doorsClose(where) {
     const z = doorGain(where);
     if (!(z > 1e-3)) return;
-    const t = now() + 0.02, out = panner(where.pan), A = DOOR_AIR * z, K = DOOR_KNOCK * z;
+    const t = now() + 0.02, out = panner(where.pan, true), A = DOOR_AIR * z, K = DOOR_KNOCK * z;
     doorKnock(t, 0.05, doorNote("3", 1), K * 0.45, out, 11000, 0.1);
     doorNoise(t + 0.03, 0.3, "highpass", 1200, 0.7, A * 0.5, 0.01, out, 0.7);
     doorKnock(t + 0.3, 0.25, doorNote("5"), K * 0.55, out, 700, 0.5);
@@ -1611,7 +1712,6 @@ registerProcessor("good-service-engines", GoodServiceEngines);
             leaveInMs: dwelling ? (bs.dwellIsPrimary ? bs.dwellDepartureAtMs : bs.dwellUntil) - gameClockMs() : 0 };
           if (!heard(where)) return;
           note("doors-close");
-          devSay("now", "Route " + routeNumber(r) + " bus" + (bs.dwellStopNid ? " at " + stopName(bs.dwellStopNid) : "") + ": boarding done, doors close");
           try { doorsClose(where); } catch (e) {}
         });
       });
@@ -1688,37 +1788,59 @@ registerProcessor("good-service-engines", GoodServiceEngines);
 
   // ---- Cues ---------------------------------------------------------------
   // A cue that answers a button press stands in for its tick.
-  const CUE_WHY = {
-    draw: "Route closed: rising chord", busAdd: "Bus added: up-step", busRemove: "Bus removed: down-step",
-    refuse: "Not allowed: low two-note refusal",
-    "tier-pass": "Score passes: short phrase", "tier-silver": "Silver score: phrase", "tier-gold": "Gold score: phrase with drums"
-  };
+  const SCORE_PHRASE = { "tier-pass": "the pass phrase, then home to the major chord", "tier-silver": "the silver phrase, then home to the major chord", "tier-gold": "the gold phrase with drums, then home to the major chord" };
   function cue(name, play, kind) {
     if (tickTimer) { clearTimeout(tickTimer); tickTimer = null; }
-    if (!ready() || !part(kind || "edits")) return;
+    if (!ready() || !part(kind || "edits") || !((kind === "score" ? musicVolume() : effectsVolume()) > 0)) return;
     note(name);
-    devSay("news", CUE_WHY[name] || name);
-    try { play(); } catch (e) {}
+    // The score phrases are music; the rest are effects.
+    if (kind === "score") musicNews = { text: SCORE_PHRASE[name] || name, until: now() + 3 };
+    try { if (kind === "score") play(); else fx(play); } catch (e) {}
   }
   function routeNumber(r) {
     try { const n = Number(routeNumberOf(r)); if (n > 0) return n; } catch (e) {}
     try { return Math.max(1, routes.indexOf(r) + 1); } catch (e) { return 1; }
   }
   let lastStop = {};
-  // ---- What each sound means (developer mode) -------------------------------
-  // Owner, 2026-12-09: "Could you add a describing text next to each one
-  // when it appears, only in developer mode. And other sound events that
-  // don't have a marker please describe in the status bar." Each sound is
-  // described in a line under the status line: "news" (edits, scores, the
-  // band) on the first line, the frequent ones (stops, buses pulling
-  // away, the tutorial pulse) on the second, so they do not push news out.
+  // ---- What the music is doing (developer mode) -----------------------------
+  // Owner, 2026-12-09: a line describing each sound under the status line,
+  // in developer mode. Owner, 2026-12-15: "ignore effects, describe only
+  // music state. Also write what mood is influencing the music at that
+  // moment." Two lines, kept up to date in update(): what the band plays,
+  // and the mood with what sets it.
   function devMode() { try { return typeof showDebugTimes !== "undefined" && !!showDebugTimes; } catch (e) { return false; } }
   function stopName(nid) { try { return typeof compactStopId === "function" ? compactStopId(nid) : nid; } catch (e) { return nid; } }
-  const devLines = { news: "", now: "" };
-  function devSay(slot, text) {
-    if (!devMode() || !text) return;
-    devLines[slot] = text;
+  let musicNews = null;  // the last score phrase: { text, until }
+  const CHORD_MOOD = ["major", "minor", "dark"];
+  function moodWord(t) { return t < 0.3 ? "calm" : t < 0.6 ? "uneasy" : "tense"; }
+  function musicText() {
+    if (!(musicVolume() > 0)) return "off (Music volume 0)";
+    if (!section) return "not started";
+    const bar = Math.min(section.len, (section.barIndex || 0) + 1) + " of " + section.len;
+    if (musicNews && now() < musicNews.until) return musicNews.text;
+    if (section.name === "rag" && ragNow) return tuneName(ragNow) + ", at its own tempo, bar " + bar;
+    if (section.name === "hush") return "a rest, bar " + bar + " (silence)";
+    let text = section.name + " section, bar " + bar;
+    if (plan && plan.theme !== null && plan.theme !== undefined && theme) text += ", the map's theme " + tuneName(theme.rag) + " slowed down";
+    else if (chord) text += ", chord " + chord.name + (CHORD_MOOD[chord.mood] ? " (" + CHORD_MOOD[chord.mood] + ")" : "");
+    return text;
+  }
+  function moodText() {
+    const t = level(), aim = moodTarget, word = moodWord(t);
+    let worst = null;
+    crowds.forEach(function(c, stop) { if (c.served && c.u > 1 && (!worst || c.u > worst.u)) worst = { stop: stop, u: c.u }; });
+    const set = crowdOverdue > 0.005
+      ? "waiting passengers are " + crowdOverdue.toFixed(1) + " headways past their buses in all" + (worst ? ", the longest " + worst.u.toFixed(1) + " headways at " + stopName(worst.stop) : "")
+      : "no one waits longer than their bus's headway";
+    const does = word === "calm" ? "major chords, in time; the map's tune can play"
+      : word === "uneasy" ? "towards minor chords, detuned and off the beat; no map's tune"
+      : "minor and borrowed chords, detuned, loose, drum hits dropping";
+    const way = Math.abs(aim - t) < 0.02 ? "" : aim > t ? ", getting worse" : ", easing";
+    return word + " (" + t.toFixed(2) + way + "): " + set + ". So: " + does + ".";
+  }
+  function devShow() {
     let el = document.getElementById("soundStatus");
+    if (!devMode()) { if (el) el.hidden = true; return; }
     const status = document.getElementById("statusLine");
     if (!el) {
       el = document.createElement("div"); el.id = "soundStatus"; el.setAttribute("aria-live", "off");
@@ -1728,14 +1850,14 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     if (status && status.parentNode && el.previousElementSibling !== status) status.parentNode.insertBefore(el, status.nextSibling);
     el.hidden = false;
     el.textContent = "";
-    [["Sound", devLines.news], ["Now", devLines.now]].forEach(function(l) {
-      if (!l[1]) return;
+    const rows = [["Music", musicText()], ["Mood", moodText()]];
+    if (incident) rows.push(["Guard", (guardMuted ? "muted until a reload" : "muted for a moment") + ": the output ran away (" + incident.rms.toFixed(2) + " RMS) at " + incident.at.slice(11, 19) + "; saved as goodService.audioIncident"]);
+    rows.forEach(function(l) {
       const row = document.createElement("div"), b = document.createElement("b");
       b.textContent = l[0] + ": "; b.style.color = "var(--text)"; b.style.fontWeight = "600";
       row.appendChild(b); row.appendChild(document.createTextNode(l[1])); el.appendChild(row);
     });
   }
-  function devTidy() { const el = document.getElementById("soundStatus"); if (el && !devMode()) el.hidden = true; }
 
   const api = {
     played: played,
@@ -1748,9 +1870,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       if (t - (lastStop[key] || -1e9) < 0.5) return;
       lastStop[key] = t;
       let where = CENTRE; try { where = stopNid ? placeOfPoint(stopPoint(stopNid)) : CENTRE; } catch (e) {}
-      if (!heard(where) || !part("stops")) return;
+      if (!heard(where) || !part("stops") || !(effectsVolume() > 0)) return;
       note("stop");
-      devSay("now", "Route " + routeNumber(r) + " bus at " + stopName(stopNid) + ": doors open");
       try { doorsOpen(where); } catch (e) {}
     },
     draw: function() {
@@ -1824,6 +1945,25 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       return out;
     },
     tension: function() { return level(); },
+    // The guard: the last runaway it muted (or the one kept from an earlier
+    // visit), its output level now, and a test runaway for the check.
+    incident: function() { if (incident) return incident; try { return JSON.parse(localStorage.getItem("goodService.audioIncident") || "null"); } catch (e) { return null; } },
+    guard: function() { return { rms: outputRms(), muted: guardMuted, gain: master ? master.gain.value : null, knee: CEILING_KNEE, max: CEILING_MAX,
+      curve: ceiling ? [0.25, 0.5, 0.75, 1].map(function(x) { const c = ceiling.curve; return c[Math.round((x + 1) / 2 * (c.length - 1))]; }) : null }; },
+    // kind: "left" (one channel only) or "opposite" (the channels in opposite phase); a mono one otherwise.
+    runawayTest: function(amp, kind) {
+      if (!ctx) return;
+      const o = ctx.createOscillator(), g = ctx.createGain(); g.gain.value = amp; o.connect(g);
+      let out = g;
+      if (kind === "left" || kind === "opposite") {
+        const m = ctx.createChannelMerger(2), inv = ctx.createGain(); inv.gain.value = -1;
+        g.connect(m, 0, 0);
+        if (kind === "opposite") { g.connect(inv); inv.connect(m, 0, 1); }
+        out = m;
+      }
+      out.connect(master); o.start();
+      return function() { o.stop(); out.disconnect(); };
+    },
     chord: function() { return chord.name; },
     option: option,
     part: part,
@@ -1839,7 +1979,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     update: update,
     enabled: enabled,
     state: function() { return ctx ? ctx.state : "none"; },
-    volume: function() { return { slider: volume(), gain: volumeGain(), lift: lift ? lift.gain.value : null }; },
+    volume: function() { return { music: musicVolume(), effects: effectsVolume(), musicGain: musicBus ? musicBus.gain.value : null, effectsGain: fxBus ? fxBus.gain.value : null, lift: lift ? lift.gain.value : null }; },
+    setVolume: function(which, v) { setVolume(which, v, true); },
     SETTING: SETTING
   };
   function mapKeyNow() { try { return String(currentMapId()) + "|" + currentLevelIndex; } catch (e) { return null; } }
@@ -1896,41 +2037,57 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     moodTarget = 1 - Math.exp(-overdue / OVERDUE_SCALE);
   }
 
-  // ---- The volume ------------------------------------------------------------
-  // The Volume slider under the Sound switch (owner, 2026-12-15: keep this
-  // sound and the minimal audio's slider, which came with it from main's
-  // maps/audio.js): 0-100%, saved as `audioVolume` like that one's, so a
-  // level saved there carries over. The loudness goes as the square of the
-  // slider; DEFAULT_VOLUME (80%) is the level the owner tuned everything at,
-  // 100% is 4 dB above it.
-  const VOLUME_SETTING = "audioVolume", DEFAULT_VOLUME = 0.8;
-  let previewVolume = null;  // while the slider is dragged, before it is saved
-  function volume() {
-    if (previewVolume !== null) return previewVolume;
-    let v; try { v = window.GoodServiceProgress && GoodServiceProgress.setting(VOLUME_SETTING); } catch (e) {}
-    return typeof v === "number" && isFinite(v) ? Math.max(0, Math.min(1, v)) : DEFAULT_VOLUME;
+  // ---- The volumes ------------------------------------------------------------
+  // Two sliders, Music and Effects, in place of the Sound switch and its
+  // Volume (owner, 2026-12-15: "two separate volumes and no switches"); 0
+  // is off. Each is 0-100%, saved as `audioMusicVolume` and
+  // `audioEffectsVolume`. Until one is set it starts from the old Volume
+  // (`audioVolume`, also main's maps/audio.js's), or 0 if the old Sound
+  // switch was off. The loudness goes as the square of the slider;
+  // DEFAULT_VOLUME (80%) is the level the owner tuned everything at, 100% is
+  // 4 dB above it.
+  const VOLUMES = { music: "audioMusicVolume", effects: "audioEffectsVolume" }, OLD_VOLUME = "audioVolume", DEFAULT_VOLUME = 0.8;
+  const preview = { music: null, effects: null };  // while a slider is dragged, before it is saved
+  function savedVolume(key) {
+    let v; try { v = window.GoodServiceProgress && GoodServiceProgress.setting(key); } catch (e) {}
+    return typeof v === "number" && isFinite(v) ? Math.max(0, Math.min(1, v)) : null;
   }
-  function volumeGain() { const r = volume() / DEFAULT_VOLUME; return r * r; }
+  function volumeOf(which) {
+    if (preview[which] !== null) return preview[which];
+    const v = savedVolume(VOLUMES[which]);
+    if (v !== null) return v;
+    if (oldOff()) return 0;
+    const old = savedVolume(OLD_VOLUME);
+    return old !== null ? old : DEFAULT_VOLUME;
+  }
+  function musicVolume() { return volumeOf("music"); }
+  function effectsVolume() { return volumeOf("effects"); }
+  function gainOf(v) { const r = v / DEFAULT_VOLUME; return r * r; }
   function applyVolume() {
-    if (!lift) return;
-    try { lift.gain.setTargetAtTime(LIFT * volumeGain(), ctx.currentTime, 0.02); } catch (e) { lift.gain.value = LIFT * volumeGain(); }
+    [[musicBus, musicVolume()], [fxBus, effectsVolume()]].forEach(function(b) {
+      if (!b[0]) return;
+      try { b[0].gain.setTargetAtTime(gainOf(b[1]), ctx.currentTime, 0.02); } catch (e) { b[0].gain.value = gainOf(b[1]); }
+    });
   }
-  function setVolume(v, save) {
+  function setVolume(which, v, save) {
     v = Math.max(0, Math.min(1, Number(v)));
-    if (!isFinite(v)) return;
-    if (save === false) previewVolume = v;
-    else { previewVolume = null; if (window.GoodServiceProgress) GoodServiceProgress.saveSetting(VOLUME_SETTING, v); }
+    if (!isFinite(v) || !VOLUMES[which]) return;
+    if (save === false) preview[which] = v;
+    else { preview[which] = null; if (window.GoodServiceProgress) GoodServiceProgress.saveSetting(VOLUMES[which], v); }
     applyVolume();
+    apply();
   }
-  function volumeRow() {
-    const row = document.createElement("div"), text = document.createElement("div"), label = document.createElement("label"), range = document.createElement("input");
+  function volumeRow(which, name, desc) {
+    const row = document.createElement("div"), text = document.createElement("div"), label = document.createElement("label"), about = document.createElement("span"), range = document.createElement("input");
+    const id = which === "music" ? "audioMusicVolumeInput" : "audioEffectsVolumeInput";
     row.className = "setting-row"; text.className = "setting-text";
-    label.className = "setting-name"; label.htmlFor = "audioVolumeInput"; label.textContent = "Volume";
-    text.appendChild(label);
-    range.type = "range"; range.id = "audioVolumeInput"; range.className = "setting-range";
+    label.className = "setting-name"; label.htmlFor = id; label.textContent = name;
+    about.className = "setting-desc"; about.textContent = desc;
+    text.appendChild(label); text.appendChild(about);
+    range.type = "range"; range.id = id; range.className = "setting-range";
     range.min = "0"; range.max = "100"; range.step = "5";
-    range.oninput = function() { setVolume(Number(range.value) / 100, false); };
-    range.onchange = function() { setVolume(Number(range.value) / 100, true); };
+    range.oninput = function() { setVolume(which, Number(range.value) / 100, false); };
+    range.onchange = function() { setVolume(which, Number(range.value) / 100, true); };
     row.appendChild(text); row.appendChild(range);
     if (!document.getElementById("audioSettingsStyle")) {
       const st = document.createElement("style");
@@ -1938,7 +2095,6 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       // Square thumb on a thin track, like the switches' square knob.
       st.textContent =
         "#settingsPanel .setting-range{flex:0 0 120px;width:120px;height:44px;margin:0;background:transparent;-webkit-appearance:none;appearance:none;cursor:pointer}" +
-        "#settingsPanel .setting-range:disabled{opacity:.4;cursor:default}" +
         "#settingsPanel .setting-range::-webkit-slider-runnable-track{height:2px;background:var(--border)}" +
         "#settingsPanel .setting-range::-moz-range-track{height:2px;background:var(--border)}" +
         "#settingsPanel .setting-range::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;margin-top:-5px;border:0;border-radius:0;background:var(--accent)}" +
@@ -1949,28 +2105,22 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     return row;
   }
 
-  // ---- The switch -----------------------------------------------------------
+  // ---- The sliders in Settings ---------------------------------------------------
   function apply() {
-    const btn = document.getElementById("soundBtn"), on = enabled();
-    if (btn) { btn.classList.toggle("active", on); btn.setAttribute("aria-pressed", on ? "true" : "false"); btn.textContent = on ? "Sound: on" : "Sound: off"; }
-    const range = document.getElementById("audioVolumeInput");
-    if (range) { range.value = String(Math.round(volume() * 100)); range.disabled = !on; }
-    if (!on) suspend(); else if (gestured) start();
+    [["audioMusicVolumeInput", musicVolume()], ["audioEffectsVolumeInput", effectsVolume()]].forEach(function(r) {
+      const range = document.getElementById(r[0]);
+      if (range && document.activeElement !== range) range.value = String(Math.round(r[1] * 100));
+    });
+    if (!enabled()) suspend(); else if (gestured) start();
   }
   function addSwitch() {
     const tips = document.getElementById("tutorialRestartBtn"), row = tips && tips.closest(".setting-row");
-    if (!row || document.getElementById("soundBtn") || typeof window.settingsSwitchRow !== "function") return;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.id = "soundBtn";
-    btn.onclick = function() {
-      if (window.GoodServiceProgress) GoodServiceProgress.saveSetting(SETTING, !enabled());
-      apply();
-    };
+    if (!row || document.getElementById("audioMusicVolumeInput")) return;
     addExperiments();
-    const soundRow = window.settingsSwitchRow(btn, "Sound", "The traffic, the crowds waiting at the stops and the buses pulling up, with music that turns uneasy as passengers wait longer than their buses' headways.");
-    row.parentNode.insertBefore(soundRow, row.nextSibling);
-    row.parentNode.insertBefore(volumeRow(), soundRow.nextSibling);
+    const music = volumeRow("music", "Music", "A small band that turns uneasy as passengers wait longer than their buses' headways. 0 is off.");
+    const effects = volumeRow("effects", "Effects", "The traffic, the crowds waiting at the stops, the buses' doors and the sounds of your edits. 0 is off.");
+    row.parentNode.insertBefore(music, row.nextSibling);
+    row.parentNode.insertBefore(effects, music.nextSibling);
     apply();
   }
 
@@ -2087,8 +2237,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
         tickTimer = null;
         if (!ready()) return;
         note("tick");
-        devSay("news", "Button pressed: tick");
-        try { const u = chordUp(1); tone("square", hz(u[0] + 12), 0, 0.03, 0.08, { bright: 2500, detune: 0, wobble: 0, echo: 0 }); } catch (e) {}
+        try { const u = chordUp(1); fx(function() { tone("square", hz(u[0] + 12), 0, 0.03, 0.08, { bright: 2500, detune: 0, wobble: 0, echo: 0 }); }); } catch (e) {}
       }, 0);
     }, true);
     // The tutorial's marks pulse every 1.6 s (maps/tutorial.js, tip-ping on
@@ -2102,10 +2251,9 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       if (t - lastPulse < 1.2) return;  // several marks share one pulse
       lastPulse = t;
       note("tutorial-pulse");
-      devSay("now", "Tutorial mark pulsed: soft note");
       let pan = 0;
       try { const r = ev.target.getBoundingClientRect(), w = window.innerWidth || 1; pan = Math.max(-1, Math.min(1, ((r.left + r.width / 2) / w) * 2 - 1)) * 0.6; } catch (e) {}
-      try { const u = chordUp(2); tone("sine", hz(u[0] + 12), 0, 0.55, 0.03, { bright: 3200, echo: 0.4, detune: 0, wobble: 0, attack: 0.01, pan: pan }); } catch (e) {}
+      try { const u = chordUp(2); fx(function() { tone("sine", hz(u[0] + 12), 0, 0.55, 0.03, { bright: 3200, echo: 0.4, detune: 0, wobble: 0, attack: 0.01, pan: pan }); }); } catch (e) {}
     };
     document.addEventListener("animationstart", pulse, true);
     document.addEventListener("animationiteration", pulse, true);
