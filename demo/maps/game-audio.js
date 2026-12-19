@@ -99,7 +99,7 @@
     { name: "Bbmaj7", mood: 2, notes: [46, 53, 57, 62] }
   ];
   const CLIMATE = { temperate: { key: 0, bright: 1, bpm: 84 }, mediterranean: { key: 2, bright: 1.25, bpm: 92 }, boreal: { key: -2, bright: 0.8, bpm: 76 } };
-  let ctx = null, master = null, lift = null, ceiling = null, meter = null, echo = null, fxEcho = null, musicBus = null, fxBus = null, fxDepth = 0, padSwell = null, noise = null, padBus = null, padFilter = null, padVoices = [];
+  let ctx = null, master = null, lift = null, ceiling = null, meter = null, partMeters = {}, echo = null, fxEcho = null, musicBus = null, fxBus = null, fxDepth = 0, padSwell = null, noise = null, padBus = null, padFilter = null, padVoices = [];
   let gestured = false, lastRefuse = -1, lastDraw = -1, tickTimer = null, lastTier = null, mapKey = null, tierKey = null;
   let chord = CHORDS[0], tension = 0, tensionAt = 0, moodTarget = 0, crowdOverdue = 0;
   let climate = CLIMATE.temperate, firstSeen = new Map(), crowds = new Map();
@@ -167,13 +167,13 @@
     ceiling = ctx.createWaveShaper(); ceiling.curve = ceilingCurve();
     // One meter per channel: an analyser mixes its input down to mono, where
     // one loud side halves and opposite sides cancel (review of #466).
-    const split = ctx.createChannelSplitter(2);
-    meter = [0, 1].map(function(ch) { const a = ctx.createAnalyser(); a.fftSize = 2048; split.connect(a, ch); return a; });
-    lift.connect(ceiling); ceiling.connect(ctx.destination); lift.connect(split);
+    meter = meterOf(lift);
+    lift.connect(ceiling); ceiling.connect(ctx.destination);
     // Two volumes into it: the music (band, pad, score phrases) and the
     // effects (engines, crowds, doors, edit cues).
     musicBus = ctx.createGain(); fxBus = ctx.createGain();
     musicBus.connect(master); fxBus.connect(master);
+    partMeters = { music: meterOf(musicBus), effects: meterOf(fxBus) };
     applyVolume();
     loadSynth();
     loadCrowdRecordings();
@@ -224,6 +224,7 @@
       });
     });
     padFilter.connect(padSwell); padSwell.connect(padBus); padBus.connect(musicBus); lfo.start();
+    partMeters.pad = meterOf(padBus);
   }
   // The next chord: one sharing two or more notes with this one, chosen by
   // how close its mood is to the tension.
@@ -975,15 +976,27 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // - a soft ceiling on the output: straight up to CEILING_KNEE (the loudest
   //   normal play measured, at 100 % volumes and zoomed in, peaked at 0.26),
   //   then rounding off towards CEILING_MAX;
-  // - every 250 ms the output's level: over RUNAWAY_RMS (eight times the
-  //   loudest normal average) twice running, it is muted at once, everything
+  // - every 250 ms the output's level (and each part's, below): over
+  //   RUNAWAY_RMS twice running, it is muted at once, everything
   //   that holds a sound of its own (engine and crowd voices, the engines'
   //   synthesiser, the echoes, the pad) is started afresh, and it comes back
   //   over a second. A second runaway within RUNAWAY_AGAIN_S keeps it muted
   //   until the page is reloaded. What played is kept (`audioIncident` in
   //   localStorage, GoodServiceAudio.incident()) and shown in developer mode.
-  const CEILING_KNEE = 0.5, CEILING_MAX = 0.7, RUNAWAY_RMS = 0.2, RUNAWAY_AGAIN_S = 30;
-  let loudChecks = 0, lastRunaway = -1e9, guardMuted = false, incident = null;
+  // It happened again (owner, 2026-12-17: "in the menu after opening the
+  // game on desktop (Firefox)"), and could not be made to happen here, in
+  // Firefox or Chromium. Normal play measured since (100 % volumes, 200 %
+  // zoom, two minutes of a full network) reached 0.21 on the whole output
+  // (one bus pulling away in the middle of the screen), so the whole
+  // output's limit (now RUNAWAY_RMS 0.3) cannot be low enough to catch a
+  // sound merely far too loud. Each part has a meter of its own as well,
+  // tripping at PART_RUNAWAY: about three times the most it reached (music
+  // 0.048, effects 0.089) and, for the pad, five times (0.006; it cannot
+  // pass about 0.02, its eight voices all at their peak at once). The record
+  // says which part it was.
+  const CEILING_KNEE = 0.5, CEILING_MAX = 0.7, RUNAWAY_RMS = 0.3, RUNAWAY_AGAIN_S = 30;
+  const PART_RUNAWAY = { pad: 0.03, music: 0.15, effects: 0.27 };
+  let loudChecks = {}, lastRunaway = -1e9, guardMuted = false, incident = null;
   function ceilingCurve() {
     const n = 4097, c = new Float32Array(n), room = CEILING_MAX - CEILING_KNEE;
     for (let i = 0; i < n; i++) {
@@ -992,11 +1005,18 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     }
     return c;
   }
-  // The louder channel's RMS.
-  function outputRms() {
-    if (!meter) return 0;
+  // A meter per channel of a node's output.
+  function meterOf(node) {
+    const split = ctx.createChannelSplitter(2);
+    node.connect(split);
+    return [0, 1].map(function(ch) { const a = ctx.createAnalyser(); a.fftSize = 2048; split.connect(a, ch); return a; });
+  }
+  // The louder channel's RMS, of the output or of one part.
+  function outputRms(of) {
+    const ms = of || meter;
+    if (!ms) return 0;
     let top = 0;
-    meter.forEach(function(m) {
+    ms.forEach(function(m) {
       const a = new Float32Array(m.fftSize);
       m.getFloatTimeDomainData(a);
       let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * a[i];
@@ -1005,16 +1025,30 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     });
     return top;
   }
+  function savedIncident() { try { return JSON.parse(localStorage.getItem("goodService.audioIncident") || "null"); } catch (e) { return null; } }
+  function partLevels() {
+    const out = {};
+    for (const k in partMeters) out[k] = outputRms(partMeters[k]);
+    return out;
+  }
   function guard() {
     if (!meter || guardMuted || !ctx || ctx.state !== "running") return;
-    const r = outputRms();
-    loudChecks = r > RUNAWAY_RMS ? loudChecks + 1 : 0;
-    if (loudChecks < 2) return;
-    loudChecks = 0;
+    const r = outputRms(), parts = partLevels();
+    // Two readings running on the same meter (review of #468: one count
+    // shared by all of them added up single spikes on different parts).
+    const levels = Object.assign({ output: r }, parts), limits = Object.assign({ output: RUNAWAY_RMS }, PART_RUNAWAY);
+    let loud = null;
+    for (const k in levels) {
+      loudChecks[k] = levels[k] > limits[k] ? (loudChecks[k] || 0) + 1 : 0;
+      if (!loud && loudChecks[k] >= 2) loud = k;
+    }
+    if (!loud) return;
+    loudChecks = {};
     const t = now(), again = t - lastRunaway < RUNAWAY_AGAIN_S;
     lastRunaway = t;
     master.gain.cancelScheduledValues(t); master.gain.setValueAtTime(0, t);
     incident = snapshot(r, again);
+    incident.part = loud; incident.parts = parts;
     try { localStorage.setItem("goodService.audioIncident", JSON.stringify(incident)); } catch (e) {}
     try { console.warn("Good Service sound: a runaway was muted", incident); } catch (e) {}
     afresh();
@@ -1851,7 +1885,12 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     el.hidden = false;
     el.textContent = "";
     const rows = [["Music", musicText()], ["Mood", moodText()]];
-    if (incident) rows.push(["Guard", (guardMuted ? "muted until a reload" : "muted for a moment") + ": the output ran away (" + incident.rms.toFixed(2) + " RMS) at " + incident.at.slice(11, 19) + "; saved as goodService.audioIncident"]);
+    // This visit's runaway, or the last one saved (to see whether it fired).
+    const inc = incident || savedIncident();
+    if (inc) {
+      const part = inc.part && inc.part !== "output" ? "the " + inc.part : "the output", rms = inc.part && inc.parts && inc.part !== "output" ? inc.parts[inc.part] : inc.rms;
+      rows.push(["Guard", (incident ? (guardMuted ? "muted until a reload" : "muted for a moment") + ": " : "last time: ") + part + " ran away (" + (+rms).toFixed(3) + " RMS) at " + String(inc.at).slice(0, 19).replace("T", " ") + " UTC; saved as goodService.audioIncident"]);
+    }
     rows.forEach(function(l) {
       const row = document.createElement("div"), b = document.createElement("b");
       b.textContent = l[0] + ": "; b.style.color = "var(--text)"; b.style.fontWeight = "600";
@@ -1947,12 +1986,17 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     tension: function() { return level(); },
     // The guard: the last runaway it muted (or the one kept from an earlier
     // visit), its output level now, and a test runaway for the check.
-    incident: function() { if (incident) return incident; try { return JSON.parse(localStorage.getItem("goodService.audioIncident") || "null"); } catch (e) { return null; } },
-    guard: function() { return { rms: outputRms(), muted: guardMuted, gain: master ? master.gain.value : null, knee: CEILING_KNEE, max: CEILING_MAX,
+    incident: function() { return incident || savedIncident(); },
+    guard: function() { return { rms: outputRms(), parts: partLevels(), muted: guardMuted, gain: master ? master.gain.value : null, knee: CEILING_KNEE, max: CEILING_MAX,
       curve: ceiling ? [0.25, 0.5, 0.75, 1].map(function(x) { const c = ceiling.curve; return c[Math.round((x + 1) / 2 * (c.length - 1))]; }) : null }; },
     // kind: "left" (one channel only) or "opposite" (the channels in opposite phase); a mono one otherwise.
+    // "pad": the pad's own level runs away (amp added to its bus's gain).
     runawayTest: function(amp, kind) {
       if (!ctx) return;
+      if (kind === "pad") {
+        const c = ctx.createConstantSource(), bus = padBus; c.offset.value = amp; c.connect(bus.gain); c.start();
+        return function() { c.stop(); c.disconnect(); };
+      }
       const o = ctx.createOscillator(), g = ctx.createGain(); g.gain.value = amp; o.connect(g);
       let out = g;
       if (kind === "left" || kind === "opposite") {

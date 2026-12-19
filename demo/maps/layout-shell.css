@@ -138,6 +138,15 @@
 }
 #layoutScoreStatus #scoreChip .score-best {margin-left:5px}
 #layoutScoreStatus #scoreChip .score-best:empty {display:none}
+/* Free play (docs/FREE_PLAY.md) has no percentage: the minutes stay the
+   large number, and the rival planner's best follows in the small text
+   ("32.28 min · planner 32.15"); an estimate is captioned as in the course. */
+#layoutScoreStatus #scoreChip:not([data-percent]) .score-best {
+  font:500 var(--ui-small-text-size)/1.2 var(--sans)!important;letter-spacing:0!important;color:var(--muted)!important;
+}
+#layoutScoreStatus #scoreChip.provisional:not([data-percent]) .score-unit::after {
+  content:" estimating\2026";font:500 var(--ui-small-text-size)/1.2 var(--sans);letter-spacing:0;color:var(--muted);
+}
 /* The tier (maps/goals.js), in the score's small line: plain text, no badge.
    Gold takes the accent, silver the text colour; a pass and the pass line to
    reach stay muted. */

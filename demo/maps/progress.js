@@ -8,7 +8,9 @@
        current: 0,            // the course position last opened, resumed on reload
        maps: { "<mapId>": { best: <min>, matched: <bool>, tier: "pass"|"silver"|"gold" } },
        skipped: ["<mapId>"],   // maps opened past without a pass (maps/hint-ladder.js)
-       settings: { colourBlind: <bool>, timetableOverlay: <bool>, ... }
+       settings: { colourBlind: <bool>, timetableOverlay: <bool>, ... },
+       free: { reachedLevel: 0,   // furthest course level open (0-based), for free play's unlocking
+               maps: { "<freeMapId>": { best: <min>, ahead: <bool> } } }   // docs/FREE_PLAY.md
      }
 
    Best scores are kept per map ID, so they survive a change of course
@@ -75,7 +77,7 @@
   }
 
   function blank() {
-    const out = { version: VERSION, course: SAVED_COURSE, unlocked: 0, current: 0, maps: {}, settings: {}, skipped: [] };
+    const out = { version: VERSION, course: SAVED_COURSE, unlocked: 0, current: 0, maps: {}, settings: {}, skipped: [], free: { reachedLevel: 0, maps: {} } };
     if (DEMO_ORDER) out.order = DEMO_ORDER.slice();
     return out;
   }
@@ -94,6 +96,9 @@
     const out = blank();
     out.maps = data.maps && typeof data.maps === "object" ? data.maps : {};
     out.settings = data.settings && typeof data.settings === "object" ? data.settings : {};
+    // Free play's record does not depend on the course's positions.
+    if (data.free && typeof data.free === "object")
+      out.free = { reachedLevel: int(data.free.reachedLevel), maps: data.free.maps && typeof data.free.maps === "object" ? data.free.maps : {} };
     if (data.course === SAVED_COURSE) {
       out.unlocked = int(data.unlocked);
       out.current = Math.min(int(data.current), out.unlocked);
@@ -234,6 +239,27 @@
     skippedUnpassed: function() {
       fresh();
       return state.skipped.filter(function(id) { const e = state.maps[id]; return !(e && (e.tier || e.matched)); });
+    },
+    // Free play (docs/FREE_PLAY.md, section 6): the furthest course level
+    // reached, noted by the course page (a free-play page loads no course),
+    // and per free map the best average trip and whether the player got
+    // ahead of the planner there.
+    free: {
+      reachedLevel: function() { return fresh().free.reachedLevel; },
+      noteCourseLevel: function(level) {
+        fresh();
+        if (!Number.isInteger(level) || level <= state.free.reachedLevel) return;
+        state.free.reachedLevel = level; save();
+      },
+      map: function(id) { const e = fresh().free.maps[String(id)]; return e ? { best: e.best, ahead: !!e.ahead } : null; },
+      record: function(id, travelTime, ahead) {
+        if (id == null || !Number.isFinite(travelTime) || travelTime <= 0) return;
+        fresh();
+        const prev = state.free.maps[String(id)];
+        const entry = { best: prev && Number.isFinite(prev.best) ? Math.min(prev.best, travelTime) : travelTime, ahead: !!(prev && prev.ahead) || !!ahead };
+        if (prev && prev.best === entry.best && !!prev.ahead === entry.ahead) return;
+        state.free.maps[String(id)] = entry; save();
+      }
     },
     setting: function(name) { return fresh().settings[name]; },
     saveSetting: function(name, value) { fresh().settings[name] = value; save(); },

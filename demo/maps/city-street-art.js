@@ -42,11 +42,20 @@
     const entrances={};
     // These are complete generator paths through each junction, rather than
     // the legacy route-graph arrows or tiny per-movement endpoint hints.
+    // A path can start with a sideways lane change inside the junction (on
+    // 128-tile maps' three-lane roads), so its first step is not the way the
+    // car arrives: take the heading from the one lane feeding the entry, and
+    // the turn from that lane (connectionTurn's from, as the traffic rules do).
+    function approachHeading(first){
+      const feeds=bits.filter(b=>{const d=delta[b],t=raw(first[0]-d[0],first[1]-d[1]);return t&&t.surface===1&&t.outgoing===b;});
+      return feeds.length===1?delta[feeds[0]]:null;
+    }
     (JUNCTION_CONNECTION_PATHS||[]).forEach(path=>{
-      if(path.length<2)return;const first=path[0],heading=headingFor(first,path[1]);
+      if(path.length<2)return;const first=path[0],step=headingFor(first,path[1]),fed=approachHeading(first);
+      const sideways=fed&&(fed[0]!==step[0]||fed[1]!==step[1]),heading=sideways?fed:step;
       const id=key(first[0],first[1])+':'+heading.join(',');
       const entry=entrances[id]||(entrances[id]={first,heading,turns:new Set()});
-      entry.turns.add(connectionTurn(path));
+      entry.turns.add(sideways?connectionTurn(path,[first[0]-fed[0],first[1]-fed[1]]):connectionTurn(path));
     });
     const groups={};
     Object.values(entrances).forEach(e=>{

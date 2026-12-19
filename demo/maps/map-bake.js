@@ -24,7 +24,7 @@
    hold everything. */
 (function() {
   "use strict";
-  const data = window.cityMapBakeData, NS = "http://www.w3.org/2000/svg", VERSION = "bake-20261213a";
+  const data = window.cityMapBakeData, NS = "http://www.w3.org/2000/svg", VERSION = "bake-20261216a";
   const OVERVIEW_MAX = 20;
   // Detail pictures are shown this far beyond the view. A whole chunk of
   // margin kept up to 25 pictures of a set decoded on a phone.
