@@ -286,7 +286,7 @@
      paints first, instead of being attached to the DOM well after window
      "load" the way it was before -- see the :root comment above. -->
 <link rel="stylesheet" href="maps/ui-skin.css?v=noeye-20261215a">
-<link rel="stylesheet" href="maps/layout-shell.css?v=noeye-20261215a">
+<link rel="stylesheet" href="maps/layout-shell.css?v=freemerge-20261215a">
 </head>
 <body>
 <div id="app">
@@ -393,8 +393,8 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=follow-20261216b"></script>
-<script src="maps/progress.js?v=order-20261213g"></script>
+<script src="maps/index.js?v=guard-20261217a"></script>
+<script src="maps/progress.js?v=freemerge-20261215b"></script>
 <script src="maps/goals.js?v=panels-20261214a"></script>
 <script>
 
@@ -2272,12 +2272,16 @@ function routeConnectionAt(cells,idx,allowPartial=false) {
   }
   return null;
 }
-function connectionTurn(path) {
+// from, when given, is the tile the vehicle arrives from. A junction path can
+// start with a sideways lane change (128-tile maps' three-lane roads), so its
+// own first step is not the way the vehicle comes in: a lane change and then
+// straight on is "straight", not a turn.
+function connectionTurn(path,from) {
   function dir(a,b) {
     const dx=Math.sign(b[0]-a[0]),dy=Math.sign(b[1]-a[1]);
     return dx>0?1:(dy>0?2:(dx<0?3:0));
   }
-  const d=(dir(path[path.length-2],path[path.length-1])-dir(path[0],path[1])+4)%4;
+  const d=(dir(path[path.length-2],path[path.length-1])-(from?dir(from,path[0]):dir(path[0],path[1]))+4)%4;
   return d===3?"left":(d===1?"right":(d===2?"u_turn":"straight"));
 }
 function buildJunctionMovements(cells,cellDist,privateExit=null) {
@@ -2311,7 +2315,7 @@ function buildJunctionMovements(cells,cellDist,privateExit=null) {
     const leavesForDrive=privateExit&&idx+path.length===cells.length;
     const turnPath=leavesForDrive?(path.length===1?[cells[idx-1],...path,privateExit]:path.concat([privateExit])):path;
     out.push({
-      junctionId:jid,side:side,turn:connectionTurn(turnPath),controlCode:cell.controlCode,phase:phase,
+      junctionId:jid,side:side,turn:connectionTurn(turnPath,turnPath[0]===cells[idx-1]?null:cells[idx-1]),controlCode:cell.controlCode,phase:phase,
       lineDist:cellDist[idx]+(signal?TRAFFIC_LIGHT_LINE_FORWARD_TILES:CONTROL_LINE_FORWARD_TILES)*TILE,
       junctionEntryDist:cellDist[idx]+TILE*.5,
       clearDist:leavesForDrive?cellDist[cells.length-1]:cellDist[idx+Math.max(1,path.length-2)]
@@ -2435,7 +2439,8 @@ function junctionSweepConflictRange(a,b) {
   if(!cache){cache=new WeakMap();BUS_JUNCTION_CONFLICTS.set(a,cache);}
   if(!cache.has(b)){
     let first=Infinity,last=-Infinity;
-    for(const other of b)if(a.some(body=>roadFootprintsOverlap(body,other,ROAD_VEHICLE_GAP))){
+    const grid=sweepPoseGrid(a);
+    for(const other of b)if(sweepPoseTouches(grid,other,true)){
       first=Math.min(first,other.frontDist===undefined?-Infinity:other.frontDist);
       last=Math.max(last,other.frontDist===undefined?Infinity:other.frontDist);
     }
@@ -2444,6 +2449,46 @@ function junctionSweepConflictRange(a,b) {
   return cache.get(b);
 }
 function lastJunctionSweepConflict(a,b) {return junctionSweepConflictRange(a,b).last;}
+// Broad phase over a sweep's poses (dense: a pose every 0.025 tile). Every
+// pair test starts by comparing centre distance with both radii plus the
+// gap, so only poses in nearby grid cells can overlap. The grid is kept on
+// the (cached) pose array.
+function sweepPoseGrid(poses) {
+  let grid=poses.overlapGrid;
+  if(grid)return grid;
+  let radius=0;for(const p of poses)radius=Math.max(radius,Math.hypot(p.halfLength,p.halfWidth));
+  grid={size:Math.max(1,2*radius+ROAD_VEHICLE_GAP),radius,cells:new Map(),
+    minX:Infinity,minY:Infinity,maxX:-Infinity,maxY:-Infinity};
+  for(const p of poses){
+    const key=(Math.floor(p.x/grid.size)+65536)*131072+Math.floor(p.y/grid.size)+65536;
+    let cell=grid.cells.get(key);if(!cell)grid.cells.set(key,cell=[]);cell.push(p);
+    grid.minX=Math.min(grid.minX,p.x);grid.maxX=Math.max(grid.maxX,p.x);grid.minY=Math.min(grid.minY,p.y);grid.maxY=Math.max(grid.maxY,p.y);
+  }
+  try{Object.defineProperty(poses,"overlapGrid",{value:grid});}catch(_){}
+  return grid;
+}
+// Whether body overlaps any pose of the grid (roadFootprintsOverlap with
+// ROAD_VEHICLE_GAP; poseFirst passes the pose as its first argument). A pose
+// is skipped untested only when its centre is clearly beyond the distance
+// at which that test's first line rejects it (grid.radius is the largest
+// pose radius, and the margin far exceeds rounding), so answers are identical.
+function sweepPoseTouches(grid,body,poseFirst) {
+  const own=Math.hypot(body.halfLength,body.halfWidth);
+  const reach=own+grid.radius+ROAD_VEHICLE_GAP+1e-6;
+  if(body.x<grid.minX-reach||body.x>grid.maxX+reach||body.y<grid.minY-reach||body.y>grid.maxY+reach)return false;
+  const far=(own+grid.radius+ROAD_VEHICLE_GAP)**2*(1+1e-9);
+  const span=Math.ceil(reach/grid.size),cx=Math.floor(body.x/grid.size),cy=Math.floor(body.y/grid.size);
+  for(let i=cx-span;i<=cx+span;i++)for(let j=cy-span;j<=cy+span;j++){
+    const cell=grid.cells.get((i+65536)*131072+j+65536);
+    if(!cell)continue;
+    for(const p of cell){
+      const dx=p.x-body.x,dy=p.y-body.y;
+      if(dx*dx+dy*dy>far)continue;
+      if(poseFirst?roadFootprintsOverlap(p,body,ROAD_VEHICLE_GAP):roadFootprintsOverlap(body,p,ROAD_VEHICLE_GAP))return true;
+    }
+  }
+  return false;
+}
 function junctionBodySweep(path,from,to) {
   let cache=BUS_JUNCTION_SWEEPS.get(path);
   if(!cache){cache=new Map();BUS_JUNCTION_SWEEPS.set(path,cache);}
@@ -2504,42 +2549,21 @@ function junctionRemainingConflictEntry(path,dist,movement,obs,other) {
   const lap=!path.open&&dist<movementEntryDistance(path,movement)&&
     dist+path.totalLength<=movementClearDistance(path,movement)+SAFETY_RADIUS?path.totalLength:0;
   dist+=lap;
+  // Our poses run forwards: when even the last is behind us, none can count
+  // (the loop below would skip them all), so their sweep is not needed.
+  const mineAll=junctionMovementSweep(path,movement);
+  if(!mineAll.length||mineAll[mineAll.length-1].frontDist<dist)return Infinity;
   const cur=roadPathDistance(obs.path,obs.dist),entry=movementEntryDistance(obs.path,other),clear=movementClearDistance(obs.path,other);
   // A bus beyond this movement may be approaching it again across the route seam.
   const from=!obs.path.open&&cur>clear+SAFETY_RADIUS?entry:Math.max(cur,entry);
   const theirs=obs.reservation?obs.reservation.footprints:junctionBodySweep(obs.path,
     from,clear);
   const mine=junctionMovementSweep(path,movement);
-  // A grid cell's key: one number instead of an "i,j" string per lookup (the
-  // strings were most of the overlap test's allocations; DECISIONS.md
-  // 2026-12-12). Unique while |j| < 2^20, about 10^7 px at any cell size here.
-  const junctionGridKey=(i,j)=>i*2097152+j;
-  // Every pair test starts by comparing centre distance with both radii plus
-  // the gap, so only their poses in nearby grid cells can overlap one of
-  // ours. Their sweep follows their position (new each frame while they
-  // move); the grid is kept on it for the other askers of that frame.
-  let grid=theirs.overlapGrid;
-  if(!grid){
-    let radius=0;for(const p of theirs)radius=Math.max(radius,Math.hypot(p.halfLength,p.halfWidth));
-    grid={size:Math.max(1,2*radius+ROAD_VEHICLE_GAP),radius,cells:new Map(),
-      minX:Infinity,minY:Infinity,maxX:-Infinity,maxY:-Infinity};
-    for(const p of theirs){
-      const key=junctionGridKey(Math.floor(p.x/grid.size),Math.floor(p.y/grid.size));
-      let cell=grid.cells.get(key);if(!cell)grid.cells.set(key,cell=[]);cell.push(p);
-      grid.minX=Math.min(grid.minX,p.x);grid.maxX=Math.max(grid.maxX,p.x);grid.minY=Math.min(grid.minY,p.y);grid.maxY=Math.max(grid.maxY,p.y);
-    }
-    try{Object.defineProperty(theirs,"overlapGrid",{value:grid});}catch(_){}
-  }
-  const overlaps=body=>{
-    const reach=Math.hypot(body.halfLength,body.halfWidth)+grid.radius+ROAD_VEHICLE_GAP+1e-6;
-    if(body.x<grid.minX-reach||body.x>grid.maxX+reach||body.y<grid.minY-reach||body.y>grid.maxY+reach)return false;
-    const span=Math.ceil(reach/grid.size),cx=Math.floor(body.x/grid.size),cy=Math.floor(body.y/grid.size);
-    for(let i=cx-span;i<=cx+span;i++)for(let j=cy-span;j<=cy+span;j++){
-      const cell=grid.cells.get(junctionGridKey(i,j));
-      if(cell&&cell.some(p=>roadFootprintsOverlap(body,p,ROAD_VEHICLE_GAP)))return true;
-    }
-    return false;
-  };
+  // Only their poses in nearby grid cells can overlap one of ours. Their
+  // sweep follows their position (new each frame while they move); the grid
+  // is kept on it for the other askers of that frame.
+  const grid=sweepPoseGrid(theirs);
+  const overlaps=body=>sweepPoseTouches(grid,body,false);
   // Both sweeps are cached arrays (theirs stays the same while that vehicle
   // stands or keeps its reservation), so each of our poses' answer is kept
   // per pair: 0 unknown, 1 overlaps, 2 clear. Still evaluated lazily, in order.
@@ -2913,6 +2937,10 @@ function lightStopsOncoming(movement,obs,other) {
 }
 function priorityMovementThreat(gp,driver,movement,obs,other,obstacles) {
   if(!obs.path||!isFinite(obs.dist)||!isFinite(obs.speed))return false;
+  // Already beyond that movement on an open path, without a reservation:
+  // the tests below can only answer false (it no longer occupies the
+  // movement, and it is past every conflicting pose), so skip them.
+  if(!obs.reservation&&obs.path.open&&roadPathDistance(obs.path,obs.dist)>movementClearDistance(obs.path,other)+SAFETY_RADIUS)return false;
   if(junctionExitLeader(gp,driver.dist,movement,obs,other,obstacles))return false;
   if(!gp.motion&&lightStopsOncoming(movement,obs,other))return false;
   if(stationaryClearOfMovement(gp,driver.dist,movement,obs)&&stationaryPriorityBlocked(obs,obstacles))return false;
@@ -3030,6 +3058,8 @@ function acceptedJunctionOccupancyStop(gp,dist,obstacles,selfKey) {
   // Every rule below pairs a claim with one of our movements at its junction.
   const mineAt=new Map();
   for (const movement of (gp.junctionMovements||[])) {
+    // No look-ahead cutoff here: lineDist - dist is wrong across a loop's
+    // seam (DECISIONS.md 2026-12-13, "a junction look-ahead"; 2026-12-15).
     if(!mineAt.has(movement.junctionId))mineAt.set(movement.junctionId,[]);
     mineAt.get(movement.junctionId).push(movement);
   }
@@ -3043,7 +3073,7 @@ function acceptedJunctionOccupancyStop(gp,dist,obstacles,selfKey) {
     try{Object.defineProperty(obs,"occupiedClaims",{value:claims,configurable:true});}catch(_){}
     return claims;
   };
-  for (const obs of atJunctions(gp.junctionMovements)) {
+  for (const obs of atJunctions([].concat(...mineAt.values()))) {
     if (obs.key===selfKey || !obs.path || !(obs.path.totalLength>0) || !isFinite(obs.dist)) continue;
     // A car in the box still waiting to reserve its turn sweep has not
     // taken the junction: it waits there, and priority traffic passes.
@@ -5586,6 +5616,34 @@ async function optimizeOffsets(allStops, contexts, demand, places, options) {
 // GAME STATE + ROUTE-DRAWING INTERACTION
 // =====================================================================
 const ROUTE_COLORS = ["#F2B441", "#35C9B0", "#F0637A", "#9C8CE0"];
+// Free play allows a route per bus (docs/FREE_PLAY.md, tenth round). Its
+// routes take four more hues, then the eight again in darker and lighter
+// shades; the route number in the roundel tells them apart. Only the first
+// four have baked bus frames (tools/bus-tints.cjs); the others fall back to
+// the live tint filter (maps/citaro-bus.js).
+const COURSE_ROUTE_COLORS = ROUTE_COLORS.slice();
+const MORE_ROUTE_COLORS = ["#5B9BE6", "#8CC84B", "#E8853D", "#D873C8"];
+function routeColourList(n) {
+  const hues = COURSE_ROUTE_COLORS.concat(MORE_ROUTE_COLORS), out = [];
+  for (let k = 0; k < Math.max(n, COURSE_ROUTE_COLORS.length); k++) {
+    const hue = hues[k % hues.length], cycle = Math.floor(k / hues.length);
+    if (!cycle) { out.push(hue); continue; }
+    const amount = Math.min(0.66, 0.22 * Math.ceil(cycle / 2)), toward = cycle % 2 ? 0 : 255;
+    out.push("#" + [1, 3, 5].map(function(i) {
+      const v = Math.round(parseInt(hue.slice(i, i + 2), 16) * (1 - amount) + toward * amount);
+      return v.toString(16).padStart(2, "0").toUpperCase();
+    }).join(""));
+  }
+  return out;
+}
+// The route limit and colours for a level: 4 on the course, its buses on a
+// free map. ROUTE_COLORS keeps its identity (other scripts hold it).
+function setRouteLimit(n) {
+  MAX_ROUTES = Math.max(1, n | 0);
+  const list = MAX_ROUTES > COURSE_ROUTE_COLORS.length ? routeColourList(MAX_ROUTES) : COURSE_ROUTE_COLORS;
+  ROUTE_COLORS.length = 0;
+  list.forEach(function(c) { ROUTE_COLORS.push(c); });
+}
 // A route being drawn already shows the colour it gets when it is closed:
 // the first route colour no current route uses. Every draft marking (line,
 // start ring, hover circle, maps/route-draw-feedback.js) uses it.
@@ -5602,7 +5660,7 @@ function draftRouteColor() {
   const used = new Set(routes.map(function(r) { return r.color; }));
   return ROUTE_COLORS.find(function(c) { return !used.has(c); }) || ROUTE_COLORS[0];
 }
-const MAX_ROUTES = 4;
+let MAX_ROUTES = 4;
 let budget = 4;
 let routes = [];
 let drawing = null;
@@ -5911,6 +5969,7 @@ function courseEntry(idx) {
 }
 function levelLabelText() {
   const lv = sessionLevelPicks[currentLevelIndex];
+  if (lv && lv.mode === "free") return "Free play" + (showDebugTimes ? " \u00b7 map " + lv.mapId : "");
   const mapId = showDebugTimes && lv && lv.mapId;
   const e = courseEntry(currentLevelIndex);
   return "Level " + (e.level + 1) + (e.maps > 1 ? "." + (e.map + 1) : "") +
@@ -5947,7 +6006,58 @@ let currentLevelIndex = 0;
 // incomparable between attempts. A new pick only happens on a fresh page
 // load (a new session) -- see pickLevelForTier().
 let sessionLevelPicks = {};
+// Free play's standard expectation (docs/FREE_PLAY.md, "The city's
+// reaction"): the planner's average trip on the 19 course maps fits
+// -11.94 + 7.38 x road + 4.90 x places per bus (R^2 0.87;
+// diagnostics/free_play_reference_fit.js), where road is the demand-weighted
+// mean of each pair's shortest road time (GRAPH.edges, any stop of the origin
+// to any stop of the destination). Each pair expects its own road time plus
+// one wait allowance, scaled so the demand-weighted mean is the model's.
+// Fixed per map: it never follows the player's or the rival's networks.
+const FREE_PLAY_EXPECTATION = { intercept: -11.94, perRoadMin: 7.38, perPlacePerBus: 4.90 };
+function freePlayExpectation() {
+  const adj = {};
+  GRAPH.edges.forEach(function(e){ (adj[e[0]] = adj[e[0]] || []).push([e[1], Number(e[2])]); });
+  const places = Object.keys(GRAPH.places), road = {};
+  places.forEach(function(o) {
+    const d = {}, done = new Set(), queue = [];
+    GRAPH.places[o].forEach(function(s){ d[s] = 0; queue.push(s); });
+    while (queue.length) {
+      queue.sort(function(a, b){ return d[a] - d[b]; });
+      const u = queue.shift();
+      if (done.has(u)) continue;
+      done.add(u);
+      (adj[u] || []).forEach(function(vw){ const nd = d[u] + vw[1]; if (!(d[vw[0]] <= nd)) { d[vw[0]] = nd; queue.push(vw[0]); } });
+    }
+    places.forEach(function(t) {
+      if (t === o) return;
+      road[o + "|" + t] = Math.min.apply(null, GRAPH.places[t].map(function(s){ return d[s] === undefined ? Infinity : d[s]; }));
+    });
+  });
+  let dem = 0, roadSum = 0;
+  Object.keys(DEMAND).forEach(function(k){ const w = Number(DEMAND[k]) || 0; if (w > 0 && Number.isFinite(road[k])) { dem += w; roadSum += w * road[k]; } });
+  const roadAvg = dem > 0 ? roadSum / dem : 0;
+  const m = FREE_PLAY_EXPECTATION;
+  const avg = m.intercept + m.perRoadMin * roadAvg + m.perPlacePerBus * places.length / Math.max(1, budget);
+  const allowance = avg - roadAvg, od = {};
+  Object.keys(road).forEach(function(k){ if (Number.isFinite(road[k])) od[k] = road[k] + allowance; });
+  return { avg: avg, roadAvg: roadAvg, allowance: allowance, od: od };
+}
+
+// The free-play map from the developer URL (?free=<id>, maps/index.js), or
+// null. While one is open it stands in for every course level.
+function freePlaySpec() {
+  if (typeof FREE_MAPS === "undefined" || typeof freePlayMapRequested !== "function") return null;
+  const id = freePlayMapRequested();
+  return id ? FREE_MAPS.find(function(m) { return String(m.mapId) === id; }) || null : null;
+}
+function isFreePlay() {
+  const lv = sessionLevelPicks[currentLevelIndex];
+  return !!(lv && lv.mode === "free");
+}
 function pickLevelForTier(idx) {
+  const free = freePlaySpec();
+  if (free) { sessionLevelPicks[idx] = free; return free; }
   if (!(idx in sessionLevelPicks)) {
     const pool = LEVEL_POOLS[idx];
     sessionLevelPicks[idx] = pool[Math.floor(Math.random() * pool.length)];
@@ -6154,7 +6264,9 @@ async function loadLevel(idx) {
   const lv = pickLevelForTier(idx);
   currentLevelIndex = idx;
   levelComplete = false;
-  if (window.GoodServiceProgress) window.GoodServiceProgress.recordLevel(idx);
+  const freePlay = lv.mode === "free";
+  // Course progress belongs to the course, not to free play.
+  if (window.GoodServiceProgress && !freePlay) window.GoodServiceProgress.recordLevel(idx);
   if (window.GoodServiceAudio && window.GoodServiceAudio.visit) window.GoodServiceAudio.visit();  // a new visit: its tier stings start again
 
   GRAPH = lv.graph;
@@ -6239,6 +6351,7 @@ async function loadLevel(idx) {
   // Per-level bus count, per the design spec (buses = level number) --
   // not a player choice anymore, so this replaces the old setBudget flow.
   budget = lv.buses;
+  setRouteLimit(lv.mode === "free" ? lv.buses : 4);
 
   // Full player-state reset -- routes/dwell-edits/bus-state caches are
   // all specific to the PREVIOUS level's map and meaningless (or
@@ -6246,6 +6359,7 @@ async function loadLevel(idx) {
   // different graphs) on the new one.
   routes = [];
   RETIRING_ROUTES = [];
+  OFFMAP_BUSES = [];
   drawing = null;
   nextRouteUiId = 0;
   // The hint box (maps/hint-ladder.js) belongs to one map: clear it now, with
@@ -6289,6 +6403,21 @@ async function loadLevel(idx) {
   // On a large map that replay takes many seconds, so show the map immediately
   // and let the player draw routes while it runs. Allocation/scoring still waits
   // for PAR because those actions depend on the benchmark being known.
+  // A free-play map has no PAR to replay (docs/FREE_PLAY.md): only it skips
+  // the check. A course map without a witness still fails in verifyParWitness.
+  if (freePlay) {
+    // The city reacts to a fixed expectation from the map's own statistics
+    // in place of PAR's per-pair times (maps/private-car-traffic.js).
+    const expected = freePlayExpectation();
+    lv._parOdTimes = expected.od;
+    lv._expectedAvg = expected.avg;
+    PAR_PROOF_STATUS = "best_found";
+    renderMap();
+    refreshLevelLabel();
+    document.getElementById("parLine").textContent = "";
+    render();
+    return;
+  }
   parCheckInProgress = true;
   PAR_PROOF_STATUS = "best_found";
   renderMap();
@@ -6863,6 +6992,11 @@ function findAnyLegalClosureFromState(initialState, memo) {
   return false;
 }
 
+// Search states findFastestFeasibleTilePathTo may expand before giving up
+// (null). Unlimited for the player's drawing; the free-play rival's worker
+// sets a budget, because a route that cannot close is otherwise searched to
+// exhaustion (a 15-stop route ran its worker out of memory).
+let PATH_SEARCH_STATE_BUDGET = Infinity;
 function findFastestFeasibleTilePathTo(targetCol,targetRow,closingLoop,requireClosable) {
   // Dijkstra over the ACTUAL drawing state. Cost is the same calibrated
   // positionsFromTiles travel-time model used for scoring, so distance ties
@@ -6889,7 +7023,9 @@ function findFastestFeasibleTilePathTo(targetCol,targetRow,closingLoop,requireCl
   const closureMemo=new Map();
   let fastestLocalPath=null;
 
+  let expanded=0;
   while(heap.length){
+    if(++expanded>PATH_SEARCH_STATE_BUDGET) return null;
     const state=heapPopPath(heap,prefixLen);
     const last=state.tileSeq[state.tileSeq.length-1];
     const added=state.tileSeq.length-prefixLen;
@@ -7710,6 +7846,15 @@ function usedBuses() { return routes.reduce(function(s,r){ return s+r.buses; }, 
 // the network signature (both over `routes`) never do.
 let RETIRING_ROUTES = [];
 let retiringSerial = 0;
+// A bus that has left the map keeps its place (owner, 2026-12-18): no bus is
+// teleported by editing routes. When a route next takes a bus it comes back
+// exactly where it left -- the stop where it let its riders off, on the path
+// it was driving -- and drives out of service to the new route
+// (ensureBusStates, reenterOffMapBus). Only a bus never placed yet (the
+// level's fleet at the start) appears straight on its route. Off-map buses
+// are free buses (freeFleetCount); nothing simulates or draws them.
+//   {bs, route, dist, homeRouteId, assignedTo}
+let OFFMAP_BUSES = [];
 const RETIRING_BUS_COLOUR = "#a1a69c";  // UI_STYLE_GUIDE secondary grey, var(--muted)
 // A transition belongs to a physical bus, while the editable wrapper continues
 // to describe the scored service. Temporary paths never enter the solver.
@@ -7723,6 +7868,11 @@ function updateBusTransitionStatus() {
       " not reach the new route, so "+(count===1?"it is":"they are")+" letting passengers off at the next stop."+
       " A replacement follows once "+(count===1?"it has":"they have")+" left.");
     }
+    // A bus coming back from where it left service, driving to this route.
+    const coming=(routes[i].busStates||[]).filter(function(bs){ return bs.transition && bs.transition.fromOffMap; });
+    if(coming.length){if(!messages)messages=[];
+      messages.push("Route "+routeNumberOf(routes[i])+": "+(coming.length===1?"its new bus is":coming.length+" new buses are")+
+        " driving over from where "+(coming.length===1?"it":"they")+" left service.");}
     // A returning bus given to this route: it joins once its riders are off.
     if(moved){if(!messages)messages=[];messages.push("Route "+routeNumberOf(routes[i])+": "+(moved===1?"its new bus joins":moved+" new buses join")+
       " after letting passengers off at the next stop.");}
@@ -7995,6 +8145,7 @@ function advanceBusRouteTransitions() {
       // Same incoming geometry and same berth displacement on both paths.
       bs.dist+=tr.plan.goal.frontDist-tr.plan.join.frontDist;
       bs.transition=null; bs.dwellIsPrimary=false; bs.lastRenderedSig=null;
+      if(tr.fromOffMap) updateBusTransitionStatus();
       // Arrival was a deadhead. Normal service starts at this actual stop.
       bs.dwelling=false; bs.dwellStopNid=null; bs.boardStopNid=null;
       bs.d1ServiceTarget=Object.assign({},tr.plan.goal,{frontDist:bs.dist,
@@ -8108,6 +8259,10 @@ function removeFinishedRetiringBuses() {
     removed = true;
     // A replaced bus goes straight back into its route's service instead.
     if (entry.replacesRouteId === null) returned = true;
+    // It keeps its place: it comes back here (ensureBusStates). One given a
+    // route already is taken back at the next step, so it never shows gone.
+    OFFMAP_BUSES.push({ bs: bs, route: entry.route, dist: bs.dist, homeRouteId: entry.homeRouteId,
+                        assignedTo: entry.replacesRouteId });
     // A failed transition's position is on a path its route no longer uses.
     const home = !entry.failedTransition && routes.find(function(r){ return r.id === entry.homeRouteId && r.route === entry.route; });
     if (home) {
@@ -8984,6 +9139,39 @@ function clearProvisionalTimetable(token) {
     PROVISIONAL_TIMETABLE=null;
 }
 
+// Free play's timetable search (maps/free-play-score.js freeTimetable;
+// docs/FREE_PLAY.md, stage 5): its estimate shows at once, then each
+// improving sweep's full score -- the shown number is always a real score,
+// so the saved best and "ahead of the planner" follow it (owner,
+// 2026-12-13) -- and its first timetable goes live for buses and
+// passengers, as the ladder's preview does. FREE_PLAY_SEARCH_DEADLINE_MS
+// (null: none) is the rival planner's time limit per network (its worker).
+let FREE_PLAY_SEARCH_DEADLINE_MS = null;
+async function freePlayTimetableSearch(active, contexts, progress, networkSig, myToken) {
+  const started = Date.now();
+  let previewed = false;
+  progress.stage = "preview"; progress.bound = Infinity;
+  const lv = sessionLevelPicks[currentLevelIndex];
+  const res = await window.GoodServiceFreeScore.freeTimetable(contexts, DEMAND, GRAPH.places, {
+    stale: function(){ return myToken !== computeScoreToken; },
+    noLayover: new Set((lv && lv.noLayoverStops) || []),
+    deadline: FREE_PLAY_SEARCH_DEADLINE_MS == null ? Infinity : started + FREE_PLAY_SEARCH_DEADLINE_MS,
+    onEstimate: function(minutes){ progress.preview = progress.estimate = minutes; },
+    onImproved: async function(ev){
+      if (myToken !== computeScoreToken) return;
+      progress.preview = progress.kept = ev.avgTravelTime; progress.stage = "A"; progress.bound = 0.01;
+      if (!previewed) { previewed = true; await installPreviewTimetable(active, contexts, ev, networkSig, myToken); }
+      if (myToken === computeScoreToken && window.GoodServiceFreeRival && window.GoodServiceFreeRival.playerProgress)
+        window.GoodServiceFreeRival.playerProgress(ev.avgTravelTime);
+    }
+  });
+  progress.stage = "done"; progress.bound = 0;
+  return res && res.ok
+    ? {ok: true, offsetSearchMethod: "free_transfer_search", progressiveRefinementUsed: false,
+       objectiveStatesEvaluated: res.evaluations, timedOut: res.timedOut}
+    : {ok: false, reason: (res && res.reason) || "schedule"};
+}
+
 // Search G (owner, 2026-12-10; skill-investigation/reports/timetable-search-
 // options.html): the quick preview and A (the first route order from the 50%
 // layover split, sharing the preview's memo), then every other route order
@@ -9184,10 +9372,14 @@ async function computeScore() {
     // timetable over the pinned starts: the stage-1 start first (its score
     // shows as the preview), then the others, each from the fresh state, as
     // Python optimize_offsets_best_start does. contexts[i] belongs to active[i].
-    const starts = routeOrderStarts(contexts, DEMAND, GRAPH.places);
-    const ordered = starts[0];
+    // Free play has its own search (freePlayTimetableSearch), not the ladder.
+    const freeSearch = isFreePlay() && !!window.GoodServiceFreeScore;
+    const starts = freeSearch ? null : routeOrderStarts(contexts, DEMAND, GRAPH.places);
+    const ordered = starts && starts[0];
     try {
-      if (TIMETABLE_SEARCH_LADDER) {
+      if (freeSearch) {
+        optimized = await freePlayTimetableSearch(active, contexts, progress, networkSig, myToken);
+      } else if (TIMETABLE_SEARCH_LADDER) {
         optimized = await runTimetableSearchLadder(active, contexts, starts, progress, scoreCache, networkSig, myToken);
       } else {
       optimized = await optimizeOffsets(ALL_STOPS, ordered, DEMAND, GRAPH.places,
@@ -11431,6 +11623,21 @@ function setScorePercent(par, travelTime) {
 // Display only: no tier, unlock, saved score, delta note or tried network;
 // the chip class "provisional" tells rememberCurrentSolution to skip it.
 // bound (search G): the fraction the final may still be better than preview.
+// Free play has no PAR: the provisional score is the minutes alone, first the
+// static estimate, then the best timetable so far (maps/free-play-score.js).
+function setProvisionalMinutes(preview, bound) {
+  const chip = document.getElementById("scoreChip");
+  const num = document.getElementById("scoreNum");
+  if (!chip || !num || !(Number.isFinite(preview) && preview > 0)) return;
+  if (searchLadderOn()) {
+    ScoreCounter.minutes(num, preview);
+    chip.className = "score-chip provisional counting";
+  } else {
+    num.textContent = preview.toFixed(2);
+    chip.className = "score-chip provisional";
+  }
+  num.removeAttribute("data-exact");
+}
 function setProvisionalScore(par, preview, bound) {
   const chip = document.getElementById("scoreChip");
   const num = document.getElementById("scoreNum");
@@ -11807,11 +12014,14 @@ const freeBuses = renderFleetAvailability();
               ? "Refining timetable"+provisionalTierText(p.preview)+"… "
               : "Optimizing timetable… ")+p.states+" states tried · "+elapsed+" s");
         if(Number.isFinite(p.preview)&&p.signature===networkSigAtCallStart&&PAR>0)setProvisionalScore(PAR,p.preview,p.bound);
+        else if(Number.isFinite(p.preview)&&p.signature===networkSigAtCallStart&&isFreePlay())setProvisionalMinutes(p.preview,p.bound);
       }
     };
     // A redraw while the same search runs keeps its preview showing.
     // (typeof: the cache regression runs this block without the search.)
-    if (sameScoreAlreadyRunning && typeof PLAYER_TIMETABLE_SEARCH_PROGRESS !== "undefined" &&
+    // Free play's static estimate is ready before the search's first pause
+    // (maps/free-play-score.js): it shows at once, not on the first tick.
+    if ((sameScoreAlreadyRunning || isFreePlay()) && typeof PLAYER_TIMETABLE_SEARCH_PROGRESS !== "undefined" &&
         PLAYER_TIMETABLE_SEARCH_PROGRESS && Number.isFinite(PLAYER_TIMETABLE_SEARCH_PROGRESS.preview)) showProgress();
     // The score counter follows each improvement promptly (search G).
     const progressTimer = typeof setInterval === "function" ? setInterval(showProgress,searchLadderOn()?200:500) : null;
@@ -11883,7 +12093,17 @@ const freeBuses = renderFleetAvailability();
     // compare scores at a finer resolution than the 2-decimal display.
     scoreNum.setAttribute("data-exact", String(val));
     const par = PAR;
-    if (par == null) {
+    if (isFreePlay()) {
+      // No PAR in free play: the number is the average trip itself.
+      setScorePercent(null, null);
+      scoreChip.className = "score-chip wait";
+      statusLine.textContent = "";
+      parLine.textContent = "Average trip, all passengers";
+      // The rival planner (maps/free-play-rival.js): "planner 32.15" beside
+      // the minutes, and this network joins its pool.
+      if (window.GoodServiceFreeRival && !cachedScoreIsCurrent) window.GoodServiceFreeRival.playerScored(val);
+      else if (window.GoodServiceFreeRival) window.GoodServiceFreeRival.show();
+    } else if (par == null) {
       scoreChip.className = "score-chip wait";
       statusLine.textContent = "No known-feasible network exists at this budget -- this is as good as it gets, or try more buses.";
       parLine.textContent = "";
@@ -12741,7 +12961,12 @@ function approachingGiveWay(path, dist) {
 function distanceAheadTo(path, dist, point, radius=SAFETY_RADIUS) {
   const step=path.vehicleWidth ? roadCollisionStep(path) : OCCUPANCY_SAMPLE_STEP;
   for (let dd = 0; dd <= LOOKAHEAD_DISTANCE && (!path.open || dist+dd <= path.totalLength); dd += step) {
-    const p = pointAtDistance(path, roadPathDistance(path, dist + dd));
+    const s = roadPathDistance(path, dist + dd);
+    // Broad phase: the sample lies in its stretch's point box (roadPointBox),
+    // so a box farther than radius from the point cannot hold a hit.
+    const box = roadPointBox(path, s);
+    if (box && (point.x < box[0]-radius || point.x > box[2]+radius || point.y < box[1]-radius || point.y > box[3]+radius)) continue;
+    const p = pointAtDistance(path, s);
     if (Math.hypot(p.x-point.x, p.y-point.y) < radius) return dd;
   }
   return Infinity;
@@ -12765,7 +12990,7 @@ function unionBox(a,b,pad) {
 function roadSampleBox(gp,d) {
   const q=ROAD_BOX_STEP,k=Math.floor(d/q);
   if (k<0) return null;
-  const cache=gp.collisionBoxes||(gp.collisionBoxes={body:[],point:[]});
+  const cache=gp.collisionBoxes||(gp.collisionBoxes={body:[],point:[],both:[]});
   let body=cache.body[k];
   if (!body) {
     const a=roadVehicleFootprint(gp,k*q),m=roadVehicleFootprint(gp,(k+.5)*q),b=roadVehicleFootprint(gp,(k+1)*q);
@@ -12776,12 +13001,22 @@ function roadSampleBox(gp,d) {
     body=cache.body[k]=unionBox(rectBox(a),rectBox(b),2*q+reach*(1.5*dTheta+0.02)+1);
   }
   const s=roadPathDistance(gp,d),j=Math.floor(s/q);
+  // Usually the same stretch (an open path, or a loop's first lap): keep the union.
+  if (j===k) return cache.both[k]||(cache.both[k]=unionBox(body,roadPointBox(gp,s),0));
+  const point=roadPointBox(gp,s);
+  return point ? unionBox(body,point,0) : null;
+}
+// Covers pointAtDistance(gp,s) for every s in [j*step,(j+1)*step], j=floor(s/step).
+function roadPointBox(gp,s) {
+  const q=ROAD_BOX_STEP,j=Math.floor(s/q);
+  if (!(j>=0)) return null;
+  const cache=gp.collisionBoxes||(gp.collisionBoxes={body:[],point:[],both:[]});
   let point=cache.point[j];
   if (!point) {
     const a=pointAtDistance(gp,roadPathDistance(gp,j*q)),b=pointAtDistance(gp,roadPathDistance(gp,(j+1)*q));
     point=cache.point[j]=unionBox([a.x,a.y,a.x,a.y],[b.x,b.y,b.x,b.y],2*q+1);
   }
-  return unionBox(body,point,0);
+  return point;
 }
 // Everything an obstacle can be hit through: its body (or reservation) box
 // and its sampled points, padded by the largest clearance any test uses.
@@ -13145,6 +13380,90 @@ function timetabledEntryDist(r) {
   }
   return null;
 }
+// Which off-map bus a route takes: one given to this route, else one that
+// left it, else the one that left nearest to the route. A bus given to
+// another route is kept for it only while that route still waits for a bus.
+function takeOffMapBus(r) {
+  if (!OFFMAP_BUSES.length) return null;
+  OFFMAP_BUSES.forEach(function(o){
+    if (o.assignedTo === null || o.assignedTo === r.id) return;
+    const to = routes.find(function(x){ return x.id === o.assignedTo; });
+    if (!to || routeBusesNotYetEntered(to) <= 0) o.assignedTo = null;
+  });
+  const mine = OFFMAP_BUSES.find(function(o){ return o.assignedTo === r.id; }) ||
+    OFFMAP_BUSES.find(function(o){ return o.assignedTo === null && o.homeRouteId === r.id; });
+  if (mine) return mine;
+  const stops = r.route.gridPath.stopList.map(function(s){ return pointAtDistance(r.route.gridPath, s.dwellDist !== undefined ? s.dwellDist : s.frontDist); });
+  let best = null, bestD = Infinity;
+  OFFMAP_BUSES.forEach(function(o){
+    if (o.assignedTo !== null) return;
+    const gp = o.route.gridPath, at = pointAtDistance(gp, Math.min(o.dist, gp.totalLength));
+    stops.forEach(function(p){ const d = Math.hypot(p.x - at.x, p.y - at.y); if (d < bestD) { bestD = d; best = o; } });
+  });
+  return best;
+}
+// Puts an off-map bus back on the road where it left, driving out of service
+// to route r (a transition with nobody aboard). "wait" while its spot is
+// occupied. It is never put anywhere else: should no drive from there to r be
+// found, it waits too, the route a bus short, and that is reported as a bug.
+// None failed in diagnostics/transition_reachability.js (stops and midpoints
+// of every course map's candidate routes), a sample, not a proof for every
+// spot and every route a player can draw.
+function reenterOffMapBus(r, off) {
+  const gp = off.route.gridPath, sameRoad = gp === r.route.gridPath;
+  if (off.unreachableFor === r.route) return "wait";
+  // It left from the stop where it let its riders off, standing on or just
+  // past that stop's marker; physics would count the stop as passed. It comes
+  // back just before it instead (spawnBeforeStopIfOnOne), so that stop is
+  // served when it is on the route.
+  let dist = Math.min(off.dist, gp.totalLength);
+  if (sameRoad) dist = spawnBeforeStopIfOnOne(gp, dist);
+  else for (const q of gp.stopList) {
+    const past = dist - q.frontDist;
+    if (past >= 0 && past <= 2*TILE + 0.1) { dist = q.frontDist - 2; break; }
+  }
+  const at = pointAtDistance(gp, dist - VEHICLE_LENGTH/2);
+  if (window.privateCarTraffic && window.privateCarTraffic.spawnBlocked(gp, dist)) return "wait";
+  for (const other of simulatedRoutes()) {
+    if (!other.busStates) continue;
+    const ogp = other.route.gridPath;
+    for (const b of other.busStates) {
+      const p = pointAtDistance(ogp, mod(b.dist - VEHICLE_LENGTH/2, ogp.totalLength));
+      if (Math.hypot(p.x - at.x, p.y - at.y) < VEHICLE_LENGTH + 10) return "wait";
+    }
+  }
+  // Back on the very road it left (its own route, unchanged): it simply
+  // rejoins. Anywhere else it drives over out of service, planned before it
+  // is taken off the list.
+  let drive = null;
+  if (!sameRoad) {
+    drive = { dist: dist, transition: { route: off.route, place: null, target: r.route, plan: null, failed: false, fromOffMap: true } };
+    planBusRouteTransition(r, drive);
+    if (drive.transition.failed) {
+      off.unreachableFor = r.route;
+      console.error("Good Service: no drive from where a bus left service to route " + routeNumberOf(r) + "; it waits there.");
+      return "wait";
+    }
+  }
+  OFFMAP_BUSES.splice(OFFMAP_BUSES.indexOf(off), 1);
+  // Its position is also in its own route's deallocation memory (kept for a
+  // bus never placed again): spent now, the bus itself is back.
+  const memory = r.id === off.homeRouteId && r.lastDeallocatedDists;
+  if (memory) { const k = memory.lastIndexOf(off.dist); if (k >= 0) memory.splice(k, 1); }
+  const bs = off.bs;
+  Object.assign(bs, { dist: dist, speed: 0, accelRate: 0, dwelling: false, dwellUntil: 0, dwellStopNid: null,
+    dwellIsPrimary: false, retiredDone: false, seatAnimating: false, boardStopNid: null, boardRevealedCount: 0,
+    d1ServiceTarget: null, committedLightStopDist: null, giveWayHolding: false, redLightBoxHold: false,
+    frontBerth: false, berthFollower: false, d1BerthShiftTiles: null, lastRenderedSig: null,
+    lastRegisteredDelay: null, lastScheduledDepartureAbs: null, lastDepartureStopNid: null,
+    dwellDepartureAtMs: null, dwellTargetSlot: null, expectedTransferIds: null });
+  bs.angle = headingAngleDeg(headingVectorAtDistance(gp, dist - ROTATION_OFFSET));
+  bs.transition = drive ? drive.transition : null;
+  if (drive) bs.dist = drive.dist;
+  r.busStates.push(bs);
+  updateBusTransitionStatus();
+  return true;
+}
 function ensureBusStates(r) {
   if (!r.busStates) r.busStates = [];
   // Positions of buses removed from THIS route, most-recently-removed last.
@@ -13181,6 +13500,16 @@ function ensureBusStates(r) {
     // Wait off the road for the timetable the network will run (above);
     // with one, enter on its slot. The old rules below are for a route
     // without a timetable (or no reachable slot).
+    // A bus that left the map comes back where it left and drives here; it
+    // waits there (this route one bus short) while its spot is taken. It
+    // never waits for the timetable: the point is to carry people as soon
+    // as it can (owner, 2026-12-18), and the route's regulation spaces it.
+    const off = takeOffMapBus(r);
+    if (off) {
+      const entered = reenterOffMapBus(r, off);
+      if (entered === "wait") break;
+      if (entered) continue;
+    }
     if (busEntryWaitsForTimetable(r)) break;
     let spawnDist = timetabledEntryDist(r);
     if (spawnDist !== null) {
@@ -15194,6 +15523,8 @@ requestAnimationFrame(nextAnimationFrame);
 
 </script>
 <script src="maps/playtest-log.js?v=lessons-20261208a"></script>
+<script src="maps/free-play-score.js?v=free-20261213c"></script>
+<script src="maps/free-play-rival.js?v=rival-20261213b"></script>
 <script src="maps/developer-mode.js?v=merge-20261215a"></script>
 <script src="maps/network-replace.js?v=fixedstep-20261213a"></script>
 <script src="maps/search-worker.js?v=worker-20261213a"></script>
@@ -15225,6 +15556,6 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/tutorial.js?v=redraw-20261213a"></script>
 <script src="maps/action-feedback.js?v=minutes-20261215c"></script>
 <script src="maps/lesson-card.js?v=lessons-20261208a"></script>
-<script src="maps/menu.js?v=order-20261213k"></script>
+<script src="maps/menu.js?v=freemerge-20261215c"></script>
 </body>
 </html>

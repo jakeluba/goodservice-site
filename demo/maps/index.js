@@ -32,8 +32,34 @@ function registerGameMap(levelIndex, levelSpec) {
   LEVEL_POOLS[levelIndex].push(levelSpec);
 }
 
+// Free-play maps (docs/FREE_PLAY.md) register here, apart from the certified
+// course: they carry no PAR. Stage 1 reaches one only from a developer URL,
+// ?free=<map id>, which loads maps/free/map-<id>.js and plays it in place
+// of the course (game: freePlaySpec, loadLevel).
+const FREE_MAPS = [];
+// The free-play maps, smallest first, and what opens each (docs/FREE_PLAY.md,
+// section 6, owner): passing course level `afterLevel` (1-based), or getting
+// ahead of the planner on the map before.
+const FREE_MAP_LIBRARY = [
+  { id: "5501", tiles: 72, buses: 5, afterLevel: 3 },
+  { id: "16501", tiles: 128, buses: 16, afterLevel: 5 },
+];
+// The web demo has no free play: its course stops before any free map opens,
+// and it ships none (tools/stage-demo.cjs; review of #463).
+if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) FREE_MAP_LIBRARY.length = 0;
+function registerFreeMap(spec) {
+  if (!spec || spec.mode !== "free") throw new Error("registerFreeMap: a free-play map needs mode \"free\"");
+  if (spec.parWitness) throw new Error("registerFreeMap: a free-play map carries no PAR witness");
+  if (spec.cityTiles) spec.cityTiles.climate = spec.climate || 'temperate';
+  FREE_MAPS.push(spec);
+}
+function freePlayMapRequested() {
+  if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return null;
+  try { const m = /(?:^|[?&])free=(\d{4,5})(?:&|$)/.exec(location.search); return m ? m[1] : null; } catch (err) { return null; }
+}
+
 // Bump when publishing map payloads, including starting-traffic snapshots.
-const MAP_ASSET_VERSION = 'charts18-20261212a';
+const MAP_ASSET_VERSION = 'traffic7-20261216a';
 // The game plays the course (owner, 2026-11-23: levels are ordered map lists,
 // played in turn): every map is loaded, in catalogue order, and
 // maps/course.js then puts them in course order. Level 1 starts on map 1004,
@@ -46,7 +72,9 @@ const MAP_ASSET_VERSION = 'charts18-20261212a';
 MAP_LIBRARY.forEach(function(mapFiles, levelIndex) {
   if (!mapFiles.length && typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return;
   if (!mapFiles.length) throw new Error("No maps registered for level " + (levelIndex + 1));
-  if (tierModeRequested()) {
+  // Free play loads one course map per level, as tier mode does: the
+  // course's other maps are not played.
+  if (tierModeRequested() || freePlayMapRequested()) {
     const src = firstRunMapFile(levelIndex, mapFiles) || mapFiles[Math.floor(Math.random() * mapFiles.length)];
     document.write('<script src="' + src + '?v=' + MAP_ASSET_VERSION + '"><\/script>');
     return;
@@ -55,7 +83,8 @@ MAP_LIBRARY.forEach(function(mapFiles, levelIndex) {
     document.write('<script src="' + src + '?v=' + MAP_ASSET_VERSION + '"><\/script>');
   });
 });
-if (!tierModeRequested()) document.write('<script src="maps/course.js?v=order-20261213e"><\/script>');
+if (freePlayMapRequested()) document.write('<script src="maps/free/map-' + freePlayMapRequested() + '.js?v=' + MAP_ASSET_VERSION + '"><\/script>');
+else if (!tierModeRequested()) document.write('<script src="maps/course.js?v=order-20261213e"><\/script>');
 // Tier mode's first run opened Level 1 on map 1004, as the course does.
 function firstRunMapFile(levelIndex, mapFiles) {
   if (levelIndex !== 0) return null;
@@ -70,7 +99,7 @@ function tierModeRequested() {
   if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return false;
   try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
 }
-document.write('<script src="maps/bus-visual-experiments.js?v=follow-20261216b"><\/script>');
+document.write('<script src="maps/bus-visual-experiments.js?v=freemerge-20261216b"><\/script>');
 document.write('<script src="maps/bus-follow.js?v=follow-20261216b"><\/script>');
 document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/route-undo.js?v=fixedstep-20261213a"><\/script>');
@@ -83,10 +112,10 @@ document.write('<script src="maps/route-notes.js?v=lessons-20261208a"><\/script>
 document.write('<script src="maps/rag-phrases.js?v=rags-20261215a"><\/script>');
 document.write('<script src="maps/theme-tunes.js?v=themes-20261215a"><\/script>');
 document.write('<script src="maps/crowd-recordings.js?v=crowd-20261214b"><\/script>');
-document.write('<script src="maps/game-audio.js?v=audio-20261215g"><\/script>');
+document.write('<script src="maps/game-audio.js?v=audio-20261217a"><\/script>');
 document.write('<script src="maps/citaro-bus-data.js?v=arms-20261022a"><\/script>');
-document.write('<script src="maps/map-bake-data.js?v=over-20261210c"><\/script>');
-document.write('<script src="maps/map-bake.js?v=shadowswap-20261215b"><\/script>');
+document.write('<script src="maps/map-bake-data.js?v=freebake-20261216a"><\/script>');
+document.write('<script src="maps/map-bake.js?v=freebake-20261216a"><\/script>');
 document.write('<script src="maps/vehicle-shadows.js?v=soft-20261215b"><\/script>');
 document.write('<script src="maps/citaro-bus-tints.js?v=tints-20261108a"><\/script>');
 document.write('<script src="maps/citaro-bus.js?v=zoomblend-20261214a"><\/script>');

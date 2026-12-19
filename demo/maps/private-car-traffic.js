@@ -48,14 +48,23 @@
     const lv=typeof sessionLevelPicks!=="undefined"?sessionLevelPicks[currentLevelIndex]:null;
     return lv&&lv._parOdTimes||null;
   }
+  // The reference average: PAR, or on a free-play map (no PAR) its fixed
+  // expectation from map statistics (freePlayExpectation in the game), whose
+  // per-pair times stand in for PAR's in parOdTimes.
+  function referenceAverage() {
+    if(PAR>0)return PAR;
+    const lv=typeof sessionLevelPicks!=="undefined"?sessionLevelPicks[currentLevelIndex]:null;
+    return lv&&lv._expectedAvg>0?lv._expectedAvg:null;
+  }
   function refreshScoredSplit() {
-    if(!networkScoringIsCurrent()||!lastFeasibleResult||!(PAR>0)||!(lastFeasibleResult.avgTravelTime>0))return;
+    const reference=referenceAverage();
+    if(!networkScoringIsCurrent()||!lastFeasibleResult||!(reference>0)||!(lastFeasibleResult.avgTravelTime>0))return;
     if(lastFeasibleResult===scoredSource)return;
     scoredSource=lastFeasibleResult;
     const own=lastFeasibleResult.odTravelTimes,par=parOdTimes(),byPair=new Map();
     if(own&&par)for(const key in own)if(par[key]>0)byPair.set(key,PAR_RATIO*own[key]/par[key]);
     // Without per-pair times, every pair follows the network-wide ratio.
-    scoredSplit={byPair,fallback:PAR_RATIO*lastFeasibleResult.avgTravelTime/PAR};
+    scoredSplit={byPair,fallback:PAR_RATIO*lastFeasibleResult.avgTravelTime/reference};
   }
   // Whether the live timetable (scored or provisional) plans any departure
   // for this trip. Plan existence does not depend on the clock; cached per
@@ -131,6 +140,7 @@
     cars.forEach(c => { if(c.element) {if(window.destroyPrivateCarBody)window.destroyPrivateCarBody(c.element,c);c.element.remove();} });
     cars=[]; accessOwners=new Map(); population=WAITING_TRAVELERS; accessByPlace=null; drives=null; driveways=null; regular=null; driveLocks=null; kerbs=null; kerbCache=new Map(); routeCache=new Map();
     counts={car:0,transit:0,arrived:0,unroutable:0,thinned:0};
+    routeCosts=null;routeDraws=0x9e3779b9;
     startingTrafficStatus='empty';
     recovery=freshRecovery();
     scoredSplit=null;scoredSource=null;waitObservation=null;planSource=null;planned=new Map();servedAt=new Map();
@@ -140,7 +150,7 @@
 
   // Offline snapshots never carry junction or private-access reservations.
   // Bump this version when changing physics or the snapshot interpretation.
-  const STARTING_TRAFFIC_VERSION=6;
+  const STARTING_TRAFFIC_VERSION=7;  // 7: cars route by estimated time (roadRoute costs)
   let startingTrafficStatus='empty';
   function startingTrafficSignature() {
     const lv=sessionLevelPicks[currentLevelIndex];
@@ -593,7 +603,7 @@
       // Turning left in waits in the through lane, so among this access pair's
       // lane connections it must save more than LEFT_IN_PENALTY cells. Access
       // pairs keep their order (parking before drive). Turning left out waits in the drive.
-      const cost=r=>r.cells.length+r.a.points.length+r.b.points.length+(r.b.crossesRoad?LEFT_IN_PENALTY:0);
+      const cost=r=>(r.cells.cost!=null?r.cells.cost:r.cells.length)+r.a.points.length+r.b.points.length+(r.b.crossesRoad?LEFT_IN_PENALTY:0);
       routes.sort((x,y)=>cost(x)-cost(y));
       for(const candidate of routes)if(accept(candidate))return candidate;
     }
@@ -607,17 +617,92 @@
     return null;
   }
 
-  // Directed shortest path with the SAME local movement masks and full
-  // junction-connection commitments as buses. No bus-stop/closed-loop rules
-  // and car-sized turn spacing. Paired cap corners become one U-turn.
+  // Route cost (owner, 2026-12-13; docs/FREE_PLAY.md stage 5): a car takes
+  // the quickest route by its estimate, not the one with the fewest tiles.
+  // In tiles of driving at cruise speed (6 m a tile, 50 km/h: about 2.3
+  // tiles a second, 24.8 a game minute), each tile costs 1, and on top:
+  //   a turn ROUTE_TURN (slowing to corner and pulling away again);
+  //   entering a traffic light's approach the light's mean wait (red for
+  //     1.7 of its 2.7 minutes, half that red on average);
+  //   entering a give-way approach ROUTE_GIVE_WAY;
+  //   a stop the current network serves ROUTE_ACTIVE_STOP (a bus may be
+  //     dwelling there), and where a route lays over, the expected wait
+  //     behind it: the share of the hour a bus lays over there times half
+  //     the layover;
+  //   each car standing still on the tile when the route is planned
+  //     ROUTE_STOPPED_CAR (live queues).
+  // Like drivers, only some plan afresh (owner): a route asked again is
+  // re-planned with chance ROUTE_REPLAN and otherwise remembered. The chance
+  // comes from the car module's own seeded sequence, so runs stay
+  // reproducible and the game's Math.random draws do not move. The fixed
+  // costs are rebuilt when the timetable changes, which forgets every route.
+  // Cars already on the road keep their route.
+  const ROUTE_TURN=4,ROUTE_GIVE_WAY=4,ROUTE_ACTIVE_STOP=4,ROUTE_STOPPED_CAR=5,ROUTE_REPLAN=0.3;
+  let routeCosts=null,routeDraws=0x9e3779b9;
+  function routeDraw() {  // mulberry32
+    routeDraws=(routeDraws+0x6D2B79F5)|0;let t=Math.imul(routeDraws^(routeDraws>>>15),1|routeDraws);
+    t=(t+Math.imul(t^(t>>>7),61|t))^t;return ((t^(t>>>14))>>>0)/4294967296;
+  }
+  function tilesPerGameMinute() { return carMotion().maxSpeed/TILE*PAD_SECONDS_PER_MIN; }
+  function routeCostTables() {
+    const lv=typeof sessionLevelPicks!=='undefined'?sessionLevelPicks[currentLevelIndex]:null;
+    const live=typeof lastFeasibleResult!=='undefined'&&lastFeasibleResult&&lastFeasibleResult.contexts||null;
+    const epoch=[lv&&lv.mapId,typeof scoringNetworkSignature!=='undefined'?scoringNetworkSignature:'',live?live.length:0].join('|');
+    if(routeCosts&&routeCosts.epoch===epoch)return routeCosts;
+    routeCache=new Map();
+    const perMin=tilesPerGameMinute(),add=(m,k,v)=>m.set(k,(m.get(k)||0)+v),extra=new Map();
+    // Traffic lights and give-ways: their approach tiles (fixed per map).
+    const lights=Object.values((lv&&lv.trafficLights)||{});
+    const cycle=lights.length?TRAFFIC_LIGHT_CYCLE_MIN:1,red=lights.length?cycle-TRAFFIC_LIGHT_PHASE_MIN-TRAFFIC_LIGHT_AMBER_MIN:0;
+    const lightWait=(red/cycle)*(red/2)*perMin;
+    for(const tl of lights)for(const phase of [tl.phase1,tl.phase2])
+      for(const ap of phase||[])for(const t of ap.tiles||[])add(extra,key(t),lightWait);
+    for(const gw of Object.values((lv&&lv.giveWayRules)||{}))for(const ap of gw.approaches||[])
+      for(const t of ap.tiles||[])add(extra,key(t),ROUTE_GIVE_WAY);
+    // The current network's stops, and its layovers.
+    if(live)for(const rc of live){
+      if(!rc||!rc.route||!(rc.frequency>0))continue;
+      for(const stop of stopsOn(rc.route)){const g=GRID_NODES[stop];if(g)add(extra,key([g[0],g[1]]),ROUTE_ACTIVE_STOP);}
+      const lay=layoverMinutes(rc),anchors=[rc.route.anchor1,rc.route.anchor2];
+      anchors.forEach((a,i)=>{const g=a&&GRID_NODES[a],l=lay[i]||0;if(!g||!(l>0))return;
+        add(extra,key([g[0],g[1]]),Math.min(1,rc.frequency*l/60)*(l/2)*perMin);});
+    }
+    return routeCosts={epoch,extra};
+  }
+  // Cars standing still now, by tile (counted when a route is planned).
+  function stoppedCars() {
+    const m=new Map();
+    for(const c of cars){
+      if(!c.path||!(c.speed<=0.01)||c.status==='arrived')continue;
+      const p=pointAtDistance(c.path,c.dist);if(!p)continue;
+      const k=key([Math.floor(p.x/TILE),Math.floor(p.y/TILE)]);m.set(k,(m.get(k)||0)+ROUTE_STOPPED_CAR);
+    }
+    return m;
+  }
+
+  // Quickest path by routeCostTables, with the SAME local movement masks and
+  // full junction-connection commitments as buses. No bus-stop/closed-loop
+  // rules and car-sized turn spacing. Paired cap corners become one U-turn.
+  // The cells carry their cost (cells.cost).
   function roadRoute(from,to) {
+    const costs=routeCostTables();
     const cacheKey=key(from)+">"+key(to);
-    if(routeCache.has(cacheKey)) return routeCache.get(cacheKey);
+    if(routeCache.has(cacheKey)&&routeDraw()>=ROUTE_REPLAN) return routeCache.get(cacheKey);
+    const queued=stoppedCars();
     const minRun=Math.ceil(2*minimumCompactTangent()/TILE);
-    const queue=[{tile:from,prev:null,connection:[],parent:-1,turnRun:minRun,turnSign:0}],seen=new Set();
+    const states=[{tile:from,prev:null,connection:[],parent:-1,turnRun:minRun,turnSign:0,cost:0}],done=new Set();
+    // Binary heap of state indices by cost (ties: the order states were
+    // made, as the breadth-first search had).
+    const heap=[0],less=(a,b)=>states[a].cost<states[b].cost||(states[a].cost===states[b].cost&&a<b);
+    const push=i=>{heap.push(i);let k=heap.length-1;while(k>0){const p=(k-1)>>1;if(!less(heap[k],heap[p]))break;[heap[k],heap[p]]=[heap[p],heap[k]];k=p;}};
+    const pop=()=>{const top=heap[0],last=heap.pop();if(heap.length){heap[0]=last;let k=0;for(;;){const l=2*k+1,r=l+1;let m=k;
+      if(l<heap.length&&less(heap[l],heap[m]))m=l;if(r<heap.length&&less(heap[r],heap[m]))m=r;if(m===k)break;[heap[k],heap[m]]=[heap[m],heap[k]];k=m;}}return top;};
+    const idOf=(s)=>key(s.prev||s.tile)+">"+key(s.tile)+"|"+s.turnRun+","+s.turnSign+"|"+s.connection.map(c=>c.join(":")).sort().join(",");
     let end=-1;
-    for(let i=0;i<queue.length;i++) {
-      const state=queue[i],cur=state.tile;
+    while(heap.length) {
+      const i=pop(),state=states[i],cur=state.tile,id=idOf(state);
+      if(done.has(id)) continue;
+      done.add(id);
       // A private destination may leave a valid connection partway through
       // the junction. Road-to-road steps still follow that same connection.
       if(key(cur)===key(to)) {end=i;break;}
@@ -630,13 +715,14 @@
         const turnSign=turns?sign:turnRun===minRun?0:state.turnSign;
         const connection=advanceConnectionCommitment(state.connection,cur,next);
         if(connection===null) continue;
-        const id=key(cur)+">"+key(next)+"|"+turnRun+","+turnSign+"|"+connection.map(c=>c.join(":")).sort().join(",");
-        if(seen.has(id)) continue;
-        seen.add(id); queue.push({tile:next,prev:cur,connection,parent:i,turnRun,turnSign});
+        const nk=key(next),cost=state.cost+1+(turns?ROUTE_TURN:0)+(costs.extra.get(nk)||0)+(queued.get(nk)||0);
+        const s={tile:next,prev:cur,connection,parent:i,turnRun,turnSign,cost};
+        if(done.has(idOf(s))) continue;
+        states.push(s); push(states.length-1);
       }
     }
     let cells=null;
-    if(end>=0) {cells=[];for(let i=end;i>=0;i=queue[i].parent) cells.push(queue[i].tile);cells.reverse();}
+    if(end>=0) {cells=[];for(let i=end;i>=0;i=states[i].parent) cells.push(states[i].tile);cells.reverse();cells.cost=states[end].cost;}
     routeCache.set(cacheKey,cells); return cells;
   }
 

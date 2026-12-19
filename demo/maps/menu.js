@@ -43,6 +43,7 @@
       "#gameMenu .menu-btn.primary{background:var(--accent);color:#1a1a1a;border-color:var(--accent)}",
       "#gameMenu a.menu-btn{box-sizing:border-box;text-decoration:none}",
       "#gameMenu .menu-btn small{font:500 12px var(--sans);opacity:.75}",
+      "#gameMenu .menu-btn:disabled{opacity:.55;cursor:default;border-left-color:var(--border)}",
       "#gameMenu .menu-head{position:absolute;left:48px;top:36px;right:48px;display:flex;justify-content:space-between;align-items:center}",
       "#gameMenu .menu-head h2{font:620 22px var(--display);margin:0}",
       "#gameMenu .menu-back{font:600 13px var(--sans);color:var(--text);background:transparent;border:1px solid var(--border);min-height:36px;padding:0 14px;cursor:pointer}",
@@ -209,6 +210,16 @@
     const lv = button("menu-btn", "Levels", passed + " of " + entries.length + " maps", function() { showLevels("title"); });
     lv.id = "menuLevelsBtn";
     box.appendChild(lv);
+    // Free play (docs/FREE_PLAY.md, section 6): how many maps are open, or
+    // what opens the first.
+    const free = freeMaps();
+    if (free.length) {
+      const open = free.filter(function(f) { return f.open; }).length;
+      const fp = button("menu-btn", "Free play", open ? open + " of " + free.length + (free.length === 1 ? " map" : " maps") : free[0].why,
+        function() { showFree("title"); });
+      fp.id = "menuFreeBtn";
+      box.appendChild(fp);
+    }
     const st = button("menu-btn", "Settings", "", function() {
       close();
       const s = document.getElementById("settingsPanel");
@@ -220,6 +231,78 @@
     d.appendChild(box);
     openModal();
     go.focus();
+  }
+
+  // ---- Free play (docs/FREE_PLAY.md, section 6) ----
+  // Each map of FREE_MAP_LIBRARY (maps/index.js) opens after its course level,
+  // or when the player got ahead of the planner on the map before. A free map
+  // plays on its own page (?free=<id>), as the course does on its own.
+  function freeMaps() {
+    const lib = read(function() { return FREE_MAP_LIBRARY; }, []) || [];
+    if (!lib.length) return [];   // the web demo has none (maps/index.js)
+    const progress = window.GoodServiceProgress, fp = progress && progress.free;
+    // On the course page, note the furthest level open, for the free pages.
+    const entries = read(function() { return COURSE_ENTRIES; }, []) || [];
+    if (fp && entries.length && progress.unlocked) {
+      const e = entries[Math.min(progress.unlocked(), entries.length - 1)];
+      if (e) fp.noteCourseLevel(e.level);
+      // Levels are zero-based and no position lies past the last one, so a
+      // pass on the last course map counts its level as complete (review of
+      // #463: 16501 opens after Level 5).
+      const last = entries[entries.length - 1], b = progress.best && progress.best(last.mapId);
+      if (b && b.tier) fp.noteCourseLevel(last.level + 1);
+    }
+    const reached = fp ? fp.reachedLevel() : 0;
+    return lib.map(function(m, i) {
+      const prev = i > 0 && fp ? fp.map(lib[i - 1].id) : null;
+      const open = reached >= m.afterLevel || !!(prev && prev.ahead);
+      const why = open ? "" : "Opens after Level " + m.afterLevel + (i > 0 ? ", or ahead of the planner on the map before" : "");
+      return { id: m.id, tiles: m.tiles, buses: m.buses, open: open, why: why, record: fp ? fp.map(m.id) : null, n: i + 1 };
+    });
+  }
+  function freeUrl(id) {
+    const u = new URL(location.href);
+    u.searchParams.delete("tiers"); u.searchParams.delete("title");
+    if (id) u.searchParams.set("free", id); else u.searchParams.delete("free");
+    return u.href;
+  }
+  function showFree(from) {
+    const d = ensure();
+    view = "free";
+    d.innerHTML = "";
+    const inFree = typeof isFreePlay === "function" && read(isFreePlay, false);
+    const head = document.createElement("div");
+    head.className = "menu-head";
+    head.innerHTML = "<h2>Free play</h2>";
+    const back = button("menu-back", from === "title" ? "Back" : "Close", "", function() { if (from === "title") showTitle(); else close(); });
+    back.id = "menuBackBtn";
+    head.appendChild(back);
+    d.appendChild(head);
+    const box = document.createElement("div");
+    box.className = "menu-title menu-free";
+    const here = read(function() { return String(sessionLevelPicks[currentLevelIndex].mapId); }, "");
+    freeMaps().forEach(function(m) {
+      const rec = m.record;
+      const small = !m.open ? m.why : m.tiles + " tiles \u00b7 " + m.buses + " buses" +
+        (rec && Number.isFinite(rec.best) ? " \u00b7 best " + rec.best.toFixed(2) + " min" : "") + (rec && rec.ahead ? " \u00b7 ahead of the planner" : "");
+      const b = button("menu-btn" + (inFree && here === m.id ? " primary" : ""), "Map " + m.n, small, function() {
+        if (!m.open) return;
+        if (inFree && here === m.id) { close(); return; }
+        location.href = freeUrl(m.id);
+      });
+      b.disabled = !m.open;
+      b.dataset.map = m.id;
+      box.appendChild(b);
+    });
+    if (inFree) {
+      const c = button("menu-btn", "Back to the course", "", function() { location.href = freeUrl(null); });
+      c.id = "menuCourseBtn";
+      box.appendChild(c);
+    }
+    d.appendChild(box);
+    openModal();
+    const first = box.querySelector("button:not([disabled])") || back;
+    if (first && typeof first.focus === "function") first.focus();
   }
 
   function showLevels(from) {
@@ -462,7 +545,7 @@
     el.textContent = passed + " of " + entries.length + " maps passed \u00b7 " + gold + " gold";
   }
 
-  window.GoodServiceMenu = { showTitle: showTitle, showLevels: showLevels, showEnd: showEnd, close: close, CREDITS: CREDITS, progressSummary: progressSummary,
+  window.GoodServiceMenu = { showTitle: showTitle, showLevels: showLevels, showFree: showFree, freeMaps: freeMaps, showEnd: showEnd, close: close, CREDITS: CREDITS, progressSummary: progressSummary,
     open: function() { return !!dialog && dialog.open; }, view: function() { return dialog && dialog.open ? view : null; } };
 
   if (typeof window.addEventListener !== "function") return;
@@ -472,9 +555,14 @@
       if (settingsBtn) settingsBtn.addEventListener("click", progressSummary);
       const btn = document.getElementById("menuBtn");
       // The tools' tier mode has no course (maps/index.js): no level select
-      // there, so no Levels button (review of #362).
-      const tiers = typeof tierModeRequested === "function" && read(tierModeRequested, false);
-      if (btn && tiers) btn.hidden = true;
+      // there, so no Levels button (review of #362). Nor has free play
+      // from the developer URL (?free=<id>): it opens straight on its map.
+      const free = typeof freePlayMapRequested === "function" && !!read(freePlayMapRequested, null);
+      const tiers = (typeof tierModeRequested === "function" && read(tierModeRequested, false)) || free;
+      // On a free-play map the menu button opens free play's list, with the
+      // way back to the course.
+      if (btn && free) btn.onclick = function() { showFree("game"); };
+      else if (btn && tiers) btn.hidden = true;
       else if (btn) btn.onclick = function() { showLevels("game"); };
       let skip = tiers;
       try { if (/(?:^|[?&])title=0(?:&|$)/.test(location.search)) skip = true; } catch (err) {}
