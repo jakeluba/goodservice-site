@@ -376,11 +376,15 @@
       });
     }
 
+    // The figures trial (maps/passenger-figures.js) asks for more room between
+    // passengers on the footpath than dots need; 1 without it.
+    function figureRoom() { return Number(window.passengerFigureRoom) > 0 ? Number(window.passengerFigureRoom) : 1; }
+
     function scatterCandidate(stopId, key, ring, attempt, bounds, scale) {
       const usable = usableBounds(bounds, scale);
       const cx = (usable.left + usable.right) / 2;
       const cy = (usable.top + usable.bottom) / 2;
-      const spacing = 2 * desiredRadius(scale) + GRID_GAP;
+      const spacing = (2 * desiredRadius(scale) + GRID_GAP) * figureRoom();
       const extent = spacing * (0.34 + ring * 0.58);
       const maxX = Math.max(0, (usable.right - usable.left) / 2);
       const maxY = Math.max(0, (usable.bottom - usable.top) / 2);
@@ -398,7 +402,7 @@
       const existing = state.byKey.get(key);
       if (existing) return existing;
 
-      const spacing = 2 * desiredRadius(scale) + GRID_GAP;
+      const spacing = (2 * desiredRadius(scale) + GRID_GAP) * figureRoom();
       const usable = usableBounds(bounds, scale);
       const cx = (usable.left + usable.right) / 2;
       const cy = (usable.top + usable.bottom) / 2;

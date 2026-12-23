@@ -736,7 +736,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     crowdHeard = heardN;
     cand.slice(0, Math.min(CROWD_CAP, Math.max(cand.length ? 1 : 0, crowdTalks))).forEach(function(x) {
       let v = crowdVoices.get(x.stop);
-      if (!v) { v = { id: ++synthId, kind: "crowd", frame: 0 }; crowdVoices.set(x.stop, v); note("crowd"); }
+      if (!v) { v = { id: ++synthId, kind: "crowd", frame: 0, stop: x.stop }; crowdVoices.set(x.stop, v); note("crowd"); }
       keep.add(x.stop);
       Object.assign(v, { at: x.at, level: x.level, n: x.c.n, restless: x.r, spot: x.spot, zoom: zoom });
       if (v.rec && v.rec.style !== crowdStyle()) recStop(v);
@@ -931,6 +931,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
         s.buffer = L.buf; s.playbackRate.value = rate; s.connect(L.g); s.start(at, ph[0], ph[1] - ph[0]);
         s.onended = function() { const j = L.srcs.indexOf(s); if (j >= 0) L.srcs.splice(j, 1); try { s.disconnect(); } catch (e) {} };
         L.srcs.push(s); L.said[k] = at; L.last = k; L.count++; L.onUntil = at + len; L.next = at + len + pause;
+        // For the passenger figures (maps/passenger-figures.js): display only, nothing is read back.
+        if (api.onPhrase) try { api.onPhrase(v.stop, L.mood, at - t, len); } catch (e) {}
       }
     });
   }
@@ -1155,7 +1157,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   let watchTicks = 0;
   function update() {
     watchTicks++;
-    if (!ctx) return;
+    if (!ctx) { if (api.watchCrowds) watch(); return; }  // the figures need the crowds with Sound off too
     healGains();
     guard();
     devShow();
@@ -2464,6 +2466,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     crowdRecordingsFormat: function() { return crowdRecs[crowdStyle()] ? crowdRecFormat : crowdRecFailed[crowdStyle()] ? "failed" : "loading"; },
     crowdRecordings: function() { const st = crowdStyle(), set = crowdRecs[st]; return set ? st + " " + CROWD_MOODS.map(function(m) { return m + ":" + set[m].map(function(x) { return x.buf.duration.toFixed(3); }).join("/"); }).join(" ") : null; },
     crowdStatus: function() { return crowdStatusText(); },
+    // For the passenger figures: a stop's crowd ({ n, u, each: each passenger's wait in headways }) and whether it has a voice.
+    crowd: function(stop) { const c = crowds.get(String(stop)) || crowds.get(stop); return c ? { n: c.n, u: c.u, each: c.each, voiced: crowdVoices.has(stop) || crowdVoices.has(String(stop)) } : null; },
     crowdTalks: function() { return { heard: crowdHeard, talks: crowdTalks, voicesMade: crowdVoicesMade }; },
     crowds: function() {
       const out = [];
@@ -2577,7 +2581,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       for (const stop in WAITING_TRAVELERS) {
         const list = WAITING_TRAVELERS[stop];
         if (!list || !list.length) continue;
-        let longest = 0, worst = 0, served = false;
+        let longest = 0, worst = 0, served = false; const each = {};
         for (const p of list) {
           const k = p.id + "@" + stop;
           let since = firstSeen.get(k);
@@ -2585,9 +2589,10 @@ registerProcessor("good-service-engines", GoodServiceEngines);
           nextSeen.set(k, since);
           const w = Math.max(0, nowMin - since), rc = plannedContext(p, stop), h = rc && rc.frequency > 0 ? 60 / rc.frequency : headway[stop];
           if (w > longest) longest = w;
-          if (h > 0) { served = true; const x = w / h; if (x > worst) worst = x; if (x > 1) overdue += x - 1; }
+          if (h > 0) { served = true; const x = w / h; each[p.id] = x; if (x > worst) worst = x; if (x > 1) overdue += x - 1; }
+          else each[p.id] = w / UNSERVED_WAIT_MIN;
         }
-        next.set(stop, { n: list.length, longest: longest, u: served ? worst : longest / UNSERVED_WAIT_MIN, served: served });
+        next.set(stop, { n: list.length, longest: longest, u: served ? worst : longest / UNSERVED_WAIT_MIN, served: served, each: each });
       }
     } catch (e) {}
     firstSeen = nextSeen; crowds = next; crowdOverdue = overdue;

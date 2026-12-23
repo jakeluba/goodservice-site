@@ -130,7 +130,7 @@
         const y = yard[origin + "|" + t.destPlace];
         const late = proj === null || (Number.isFinite(y) && proj > y + SLACK);
         s.last = now;
-        if (!late) pairsOnTime.add(origin + "|" + t.destPlace);
+        if (!late && Number.isFinite(y)) pairsOnTime.add(origin + "|" + t.destPlace);  // only pairs with a yardstick (review of #516)
         if (late) {
           s.lastLate = now;
           if (proj !== null) { if (!atStop.has(stop)) atStop.set(stop, []); atStop.get(stop).push(t.id); }
