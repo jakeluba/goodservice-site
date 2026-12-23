@@ -700,20 +700,38 @@
       });
     }
 
+    // Blend: what the realistic map draws above the veil, inside #mapDynamic,
+    // and how much of each is left at t. The traffic lights and the cars fade
+    // out early. The baked map's upper pictures (maps/map-bake.js: #mapShadow,
+    // the shadows, the cars' and buses' included; #mapOver, the tree crowns
+    // and roof parts that stand over a vehicle) fade as the veil comes in:
+    // the ground picture under the veil holds the same trees and buildings,
+    // and left on top they stayed bright at the schematic end, with the
+    // hidden cars' shadows still driving about (owner, 2026-12-22).
+    function blendSceneryLayers(t) {
+      const cars = 1 - smooth(0, .55, t), upper = 1 - sceneryFade(t);
+      const shadow = document.getElementById("mapShadow");
+      const shadowBase = shadow ? Number(shadow.getAttribute("opacity")) : NaN;
+      return [
+        { el: window.__trafficLightGroup, o: cars },
+        { el: dyn.querySelector(".private-cars"), o: cars },
+        { el: shadow, o: upper * (shadowBase >= 0 && shadowBase <= 1 ? shadowBase : 1) },
+        { el: document.getElementById("mapOver"), o: upper }
+      ].filter(function(l) { return !!l.el; });
+    }
     function updateTraffic() {
       const g = window.__trafficLightGroup;
       if (g) g.classList.toggle("schematic-traffic-context", enabled);
       if (!ZOOM_BLEND || gesture) return;
-      // Blend: the traffic lights and the cars fade out early.
-      const o = blending() ? (1 - smooth(0, .55, blendT)).toFixed(3) : "";
       // Faded right out they are not drawn at all: at no opacity each car
       // sheet and light picture was still a layer of its own, 19 layers on a
       // phone at the schematic end (tools/check-map-layers.cjs allows 14).
-      const d = o !== "" && Number(o) < .005 ? "none" : "";
-      [g, dyn.querySelector(".private-cars")].forEach(function(el) {
-        if (!el) return;
-        if (el.style.opacity !== o) el.style.opacity = o;
-        if (el.style.display !== d) el.style.display = d;
+      const on = blending();
+      blendSceneryLayers(blendT).forEach(function(l) {
+        const o = on ? l.o.toFixed(3) : "";
+        const d = o !== "" && Number(o) < .005 ? "none" : "";
+        if (l.el.style.opacity !== o) l.el.style.opacity = o;
+        if (l.el.style.display !== d) l.el.style.display = d;
       });
     }
 
@@ -1174,8 +1192,7 @@
       // on screen is composited each frame of the camera's zoom preview.
       showLayer(baseLayer, fade); showLayer(veil, fade);
       showLayer(overlay, r); showLayer(gestureLayer, w);
-      const o = 1 - smooth(0, .55, t);
-      [window.__trafficLightGroup, dyn.querySelector(".private-cars")].forEach(function(el) { showLayer(el, o, ""); });
+      blendSceneryLayers(t).forEach(function(l) { showLayer(l.el, l.o, ""); });
     }
     function showLayer(el, v, shown) {
       if (!el) return;
@@ -1191,11 +1208,11 @@
       overlay.classList.remove("zb-bitmap-on");
       overlay.querySelectorAll(".zb-bitmap").forEach(function(el) { el.remove(); });
       appliedSize = null;  // the overlay's widths go back to screen px
-      [window.__trafficLightGroup, dyn.querySelector(".private-cars")].forEach(function(el) { if (el) el.style.removeProperty("display"); });
+      blendSceneryLayers(0).forEach(function(l) { l.el.style.removeProperty("display"); });
       setOpacity(overlay, null); setOpacity(gestureLayer, null);
       // The rest state sets its own (applyBlend) if it is blending.
       setOpacity(baseLayer, null); setOpacity(veil, null);
-      [window.__trafficLightGroup, dyn.querySelector(".private-cars")].forEach(function(el) { setOpacity(el, null); });
+      blendSceneryLayers(0).forEach(function(l) { setOpacity(l.el, null); });
       gestureLayer.innerHTML = "";
       dyn.style.removeProperty("z-index");
     }

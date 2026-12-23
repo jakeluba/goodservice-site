@@ -99,7 +99,7 @@ function tierModeRequested() {
   if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return false;
   try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
 }
-document.write('<script src="maps/bus-visual-experiments.js?v=face-pct-20261223a"><\/script>');
+document.write('<script src="maps/bus-visual-experiments.js?v=blendupper-20261223a"><\/script>');
 document.write('<script src="maps/bus-follow.js?v=stop-taps-20261223a"><\/script>');
 document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/route-undo.js?v=pct-20261223c"><\/script>');
@@ -109,8 +109,8 @@ document.write('<script src="maps/hint-ladder.js?v=hintcolour-20261215a"><\/scri
 document.write('<script src="maps/rule-checks-lib.js?v=rules-20261207a"><\/script>');
 document.write('<script src="maps/rule-checks.js?v=rules-20261207a"><\/script>');
 document.write('<script src="maps/route-notes.js?v=lessons-20261208a"><\/script>');
-document.write('<script src="maps/rag-phrases.js?v=rags-20261222b"><\/script>');
-document.write('<script src="maps/theme-tunes.js?v=themes-20261222a"><\/script>');
+document.write('<script src="maps/rag-phrases.js?v=rags-20261223a"><\/script>');
+document.write('<script src="maps/theme-tunes.js?v=themes-20261223a"><\/script>');
 document.write('<script src="maps/crowd-recordings.js?v=crowd-20261214b"><\/script>');
 document.write('<script src="maps/game-audio.js?v=audio-20261223e"><\/script>');
 document.write('<script src="maps/citaro-bus-data.js?v=arms-20261022a"><\/script>');

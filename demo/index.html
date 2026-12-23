@@ -383,11 +383,11 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=face-pct-20261223a"></script>
+<script src="maps/index.js?v=tunes-20261223c"></script>
 <script src="maps/progress.js?v=happy1-freemerge-20261215b"></script>
 <script src="maps/goals.js?v=panels-20261214a"></script>
 <script src="maps/happiness-yardsticks.js?v=med10-20261223a"></script>
-<script src="maps/passenger-happiness.js?v=happy-20261223a"></script>
+<script src="maps/passenger-happiness.js?v=standin-20261223a"></script>
 <script>
 
 // =====================================================================
@@ -474,7 +474,7 @@ const PAR_SCORING_VERSION = 18; // v18: T2 transfer cost and search G; v17: scor
 // Separate from scoring semantics: bump whenever the PAR *search or audit*
 // becomes more correct/complete. An old witness may still replay perfectly
 // after a pruning/enumeration fix while no longer being optimal.
-const PAR_SEARCH_VERSION = 22;  // 22: search G (DECISIONS.md 2026-12-10)
+const PAR_SEARCH_VERSION = 23;  // 22: search G (DECISIONS.md 2026-12-10); 23: its fast start (2026-12-13)
 const DEBUG_BUILDING_OWNER = false; // shows which place each building's territory assignment landed on -- temporary, for diagnosing the stop-tuning heuristic against the frontend's actual building placement
 const DEBUG_DEMAND_HEIGHT = false; // shows a vertical bar at every stop, sized by that place's total demand -- one bar per SITE, not per platform, when several stops share a place
 
@@ -6106,7 +6106,8 @@ async function verifyParWitness(lv) {
       // A whole JSON number in range, as solver.replay_witness_timetable checks.
       const start = w.ladderStart;
       const starts = routeOrderStarts(autoContexts, DEMAND, GRAPH.places);
-      if (typeof start !== "number" || !Number.isInteger(start) || start < 0 || start >= starts.length) {
+      // starts.length names the fast start.
+      if (typeof start !== "number" || !Number.isInteger(start) || start < 0 || start > starts.length) {
         throw new Error("PAR witness has no valid ladderStart for search G: " + w.ladderStart);
       }
       autoReplay = await runTimetableSearchLadder(autoContexts, autoContexts, starts, {}, new Map(), null, null, start);
@@ -6156,6 +6157,7 @@ async function loadLevel(idx) {
   // Course progress belongs to the course, not to free play.
   if (window.GoodServiceProgress && !freePlay) window.GoodServiceProgress.recordLevel(idx);
   if (window.GoodServiceAudio && window.GoodServiceAudio.visit) window.GoodServiceAudio.visit();  // a new visit: its tier stings start again
+  if (window.GoodServiceGoldPulse) window.GoodServiceGoldPulse.visit();
 
   GRAPH = lv.graph;
   ALL_STOPS = Object.keys(GRAPH.nodeTypes).filter(function(n){ return GRAPH.nodeTypes[n] === "stop"; });
@@ -9096,6 +9098,272 @@ function clearProvisionalTimetable(token) {
     PROVISIONAL_TIMETABLE=null;
 }
 
+// Search G's fast start (owner, 2026-12-13; DECISIONS.md "Search G's fast
+// start"). Free play's transfer-aware timetable search
+// (maps/free-play-score.js, docs/FREE_PLAY.md stage
+// 5), copied here so tuning free play cannot move a certified PAR: changing
+// anything below changes search G and needs a PAR_SEARCH_VERSION bump and a
+// recertification. Mirrors solver._fast_transfer_start.
+//   Every route starts at its first representative timing stop (sorted
+// stops, reciprocal pairs once), the balanced legal split and offset 0. A
+// static estimate (each boarding costs half the headway; each change the
+// walk, half the next headway and T2 averaged over that headway; rides are
+// in-motion time plus the loop's share of the layover) fixes every trip's
+// legs. Then coordinate descent on the score of those fixed legs, platform
+// conflicts weighed at 0.06 per shortfall minute: routes by transferring
+// demand, busiest first (its offset sets the clock); for each, timing stop
+// and split with the offset held, then offset (only if trips change to or
+// from it) and split with the timing stop held. At most 3 sweeps. Unlike
+// free play's copy, legs are keyed by context index, and the static estimate
+// runs after the routes are rerooted, so the result does not depend on
+// where the player started drawing a route.
+const FAST_START_PLATFORM_WEIGHT = 0.06, FAST_START_MAX_SWEEPS = 3;
+const FAST_START_PENALTY_CACHE = new Map();
+function fastStartAvgTransferPenalty(h) {
+  const key = Math.round(h * 1e6);
+  if (FAST_START_PENALTY_CACHE.has(key)) return FAST_START_PENALTY_CACHE.get(key);
+  const n = 400; let s = 0;
+  for (let i = 0; i < n; i++) s += transferCost((i + 0.5) * h / n, h);
+  FAST_START_PENALTY_CACHE.set(key, s / n);
+  return s / n;
+}
+function fastStartNeutralRide(rc, frm, to) {
+  const route = rc.route, cycle = route.baseCycleTime;
+  const arr = (to === route.anchor1 ? cycle : departureTime(route, to)) - BASE_DWELL * 0.5;
+  const motion = mod(arr - departureTime(route, frm), cycle);
+  return motion * (1 + totalLayoverMinutes(rc) / cycle);
+}
+// The static estimate's quickest legs per trip: {key: [{ci, board, alight}]},
+// keys in (destination, demand) order; null if a trip cannot be served.
+function fastStartPaths(contexts, demand, places) {
+  const stopToPlace = {};
+  Object.keys(places).forEach(function(p){ places[p].forEach(function(s){ stopToPlace[s] = p; }); });
+  const head = contexts.map(function(rc){ return 60 / rc.frequency; }), pen = head.map(fastStartAvgTransferPenalty);
+  const nodeLegs = {};
+  contexts.forEach(function(rc, ci){
+    const stops = stopsOn(rc.route);
+    stops.forEach(function(s){
+      const k = ci + "|" + s;
+      if (nodeLegs[k]) return;
+      const legs = [];
+      stops.forEach(function(alight){
+        if (alight === s) return;
+        const site = stopToPlace[alight];
+        if (site === undefined) return;
+        legs.push({alight: alight, site: site, ride: fastStartNeutralRide(rc, s, alight)});
+      });
+      nodeLegs[k] = legs;
+    });
+  });
+  const nodes = Object.keys(nodeLegs).sort(), servedAt = {}, nodeCi = {}, nodeStop = {};
+  nodes.forEach(function(k){
+    const sep = k.indexOf("|"), ci = Number(k.slice(0, sep)), s = k.slice(sep + 1);
+    nodeCi[k] = ci; nodeStop[k] = s;
+    (servedAt[s] = servedAt[s] || []).push(ci);
+  });
+  const entries = Object.keys(demand).filter(function(k){ return demand[k] > 0; });
+  const dests = Array.from(new Set(entries.map(function(k){ return k.split("|")[1]; }))).sort();
+  const paths = {};
+  for (const d of dests) {
+    const inD = new Set(places[d] || []), A = {}, choice = {};
+    nodes.forEach(function(k){ A[k] = Infinity; });
+    for (let it = 0, changed = true; changed && it < 200; it++) {
+      changed = false;
+      for (const k of nodes) {
+        const ci = nodeCi[k], s = nodeStop[k];
+        let best = A[k], pick = choice[k];
+        for (const leg of nodeLegs[k]) {
+          const ride = leg.ride;
+          if (inD.has(leg.alight)) { if (ride < best - 1e-12) { best = ride; pick = {alight: leg.alight}; } continue; }
+          for (const t of places[leg.site] || []) {
+            const walk = walkingMinutesBetweenStops(leg.alight, t);
+            for (const ci2 of servedAt[t] || []) {
+              if (ci2 === ci && t === s) continue;
+              const c = ride + walk + head[ci2] / 2 + pen[ci2] + A[ci2 + "|" + t];
+              if (c < best - 1e-12) { best = c; pick = {alight: leg.alight, target: t, ci2: ci2}; }
+            }
+          }
+        }
+        if (best < A[k] - 1e-12) { A[k] = best; choice[k] = pick; changed = true; }
+      }
+    }
+    for (const key of entries) {
+      const parts = key.split("|"), o = parts[0];
+      if (parts[1] !== d) continue;
+      let best = Infinity, start = null;
+      for (const s of places[o] || []) for (const ci of servedAt[s] || []) {
+        const c = head[ci] / 2 + A[ci + "|" + s];
+        if (c < best - 1e-12) { best = c; start = ci + "|" + s; }
+      }
+      if (!Number.isFinite(best)) return null;
+      const path = [];
+      for (let k = start, guard = 0; k !== null && guard < 20; guard++) {
+        const p = choice[k];
+        if (!p) return null;
+        path.push({ci: nodeCi[k], board: nodeStop[k], alight: p.alight});
+        k = p.target === undefined ? null : p.ci2 + "|" + p.target;
+      }
+      paths[key] = path;
+    }
+  }
+  return paths;
+}
+// The fixed legs compiled once: each distinct suffix of legs is one node
+// {ci, board, alight, next}; trips with the same legs share a root, their
+// demand summed in path order.
+function fastStartCompile(paths, demand) {
+  const nodes = [], index = new Map(), roots = new Map();
+  function node(legs, j) {
+    if (j >= legs.length) return -1;
+    const next = node(legs, j + 1), leg = legs[j];
+    const key = leg.ci + ">" + leg.board + ">" + leg.alight + ">" + next;
+    let i = index.get(key);
+    if (i === undefined) { i = nodes.length; index.set(key, i); nodes.push({ci: leg.ci, board: leg.board, alight: leg.alight, next: next}); }
+    return i;
+  }
+  for (const key of Object.keys(paths)) {
+    const root = node(paths[key], 0);
+    roots.set(root, (roots.get(root) || 0) + demand[key]);
+  }
+  const order = [], seen = new Uint8Array(nodes.length);
+  function visit(i) { if (i < 0 || seen[i]) return; seen[i] = 1; visit(nodes[i].next); order.push(i); }
+  for (let i = 0; i < nodes.length; i++) visit(i);
+  return {nodes: nodes, order: order, roots: Array.from(roots.entries())};
+}
+// The fast start's objective for the current timetable: every trip along its
+// fixed legs (rides with platform service delay, T2 on the planned wait, the
+// walk, the wait; passengers reaching the first stop evenly through the
+// hour), plus FAST_START_PLATFORM_WEIGHT per platform shortfall minute.
+function fastStartObjective(contexts, cp, rides) {
+  const nodes = cp.nodes, events = buildDepartureEvents(contexts).events;
+  const serviceDelays = platformServiceDelays(contexts);
+  const at = new Map();
+  events.forEach(function(ev, eid){ const k = ev.ci + "|" + ev.stop; let l = at.get(k); if (!l) at.set(k, l = []); l.push(eid); });
+  const nodeIds = new Array(nodes.length), nodeVals = new Array(nodes.length);
+  for (const i of cp.order) {
+    const nd = nodes[i], ids = at.get(nd.ci + "|" + nd.board);
+    if (!ids || !ids.length) return Infinity;
+    const rc = contexts[nd.ci], vals = new Array(ids.length);
+    const nextIds = nd.next >= 0 ? nodeIds[nd.next] : null, nextVals = nd.next >= 0 ? nodeVals[nd.next] : null;
+    let walk = 0, h = 0;
+    if (nextIds) {
+      walk = walkingMinutesBetweenStops(nd.alight, nodes[nd.next].board);
+      h = 60.0 / contexts[nodes[nd.next].ci].frequency;
+    }
+    let byRoute = rides.get(rc.route);
+    if (!byRoute) { byRoute = new Map(); rides.set(rc.route, byRoute); }
+    for (let q = 0; q < ids.length; q++) {
+      const ev = events[ids[q]];
+      const rkey = rc.buses + "|" + rc.frequency + "|" + rc.layoverFraction + "|" + ev.trip + "|" + ev.stop + "|" + nd.alight;
+      let cr = byRoute.get(rkey);
+      if (cr === undefined) {
+        cr = {ride: eventRideTime(rc, ev.trip, ev.stop, nd.alight),
+              wraps: departureTime(rc.route, nd.alight) < departureTime(rc.route, ev.stop) - 1e-12};
+        byRoute.set(rkey, cr);
+      }
+      let r = cr.ride;
+      const alightTrip = cr.wraps ? mod(ev.trip + rc.buses, rc.frequency) : ev.trip;
+      const delay = Math.max(0, Number(serviceDelays[nd.ci + "|" + nd.alight + "|" + alightTrip] || 0));
+      if (delay > 0) r += delay;
+      if (!nextIds) { vals[q] = r; continue; }
+      const ready = mod(ev.phase + r + walk, 60.0);
+      let best = Infinity;
+      for (let u = 0; u < nextIds.length; u++) {
+        const wait = mod(events[nextIds[u]].phase - ready, 60.0);
+        const c = r + (TRANSFER_COST_T2 ? transferCost(wait, h) : TRANSFER_PENALTY) + walk + wait + nextVals[u];
+        if (c < best) best = c;
+      }
+      vals[q] = best;
+    }
+    nodeIds[i] = ids; nodeVals[i] = vals;
+  }
+  const phaseKey = function(x){ return mod(Math.round(mod(x, 60) * 1e12) / 1e12, 60); };
+  let totalWeighted = 0, totalDemand = 0;
+  for (const [root, dem] of cp.roots) {
+    const ids = nodeIds[root], vals = nodeVals[root], nc = ids.length, ph = new Array(nc);
+    for (let j = 0; j < nc; j++) ph[j] = events[ids[j]].phase;
+    const phases = Array.from(new Set(ph.map(phaseKey))).sort(function(a, b){ return a - b; });
+    let integral = 0;
+    for (let k = 0; k < phases.length; k++) {
+      const start = phases[k], next = phases[(k + 1) % phases.length];
+      let gap = mod(next - start, 60); if (gap <= 1e-12) gap = 60;
+      let best = Infinity;
+      for (let j = 0; j < nc; j++) { let delta = mod(ph[j] - start, 60); if (delta <= 1e-12) delta = 60; const v = delta + vals[j]; if (v < best) best = v; }
+      integral += gap * best - 0.5 * gap * gap;
+    }
+    const cost = integral / 60;
+    if (!Number.isFinite(cost)) return Infinity;
+    totalWeighted += dem * cost; totalDemand += dem;
+  }
+  if (!(totalDemand > 0)) return Infinity;
+  return totalWeighted / totalDemand + FAST_START_PLATFORM_WEIGHT * Number(platformSchedulePenalty(contexts).totalShortfall || 0);
+}
+// Runs the fast start on `contexts` (its own order; search G passes the
+// canonical order) and calls keep() after every sweep that improved and at
+// the end, with contexts in that timetable. Returns false if it cannot run.
+async function fastTransferStart(contexts, demand, places, keep) {
+  const anchorsOf = contexts.map(function(rc){
+    if (rc.frequency < 1 || !frequencyFeasible(rc.route, rc.buses, rc.frequency)) return null;
+    const supplied = rc.route, variants = new Map();
+    for (const stop of stopsOn(supplied).slice().sort()) {
+      const rooted = rerootRouteForAnchor(supplied, stop); if (!rooted) continue;
+      rc.route = rooted;
+      if (legalLayoverFractions(rc).length) variants.set(stop, rooted);
+    }
+    rc.route = supplied;
+    const reps = [], skip = new Set();
+    for (const [stop, rooted] of variants) {
+      if (skip.has(stop)) continue;
+      reps.push(rooted);
+      const partner = rooted.anchor2;
+      if (partner && partner !== stop && variants.has(partner) && variants.get(partner).anchor2 === stop) skip.add(partner);
+    }
+    if (!reps.length) return null;
+    rc.route = reps[0]; rc.layoverFraction = balancedLegalLayoverFraction(rc); rc.offset = 0;
+    return reps;
+  });
+  if (anchorsOf.some(function(x){ return !x; })) return false;
+  const paths = fastStartPaths(contexts, demand, places);
+  if (!paths) return false;
+  const cp = fastStartCompile(paths, demand), rides = new Map();
+  const flow = contexts.map(function(){ return 0; });
+  for (const key of Object.keys(paths)) {
+    const legs = paths[key];
+    if (legs.length < 2) continue;
+    for (const leg of legs) flow[leg.ci] += demand[key];
+  }
+  const order = contexts.map(function(rc, i){ return i; })
+    .sort(function(a, b){ return flow[b] - flow[a] || a - b; });
+  const clock = flow[order[0]] > 0 ? order[0] : -1;
+  let best = fastStartObjective(contexts, cp, rides);
+  if (!Number.isFinite(best)) return false;
+  for (let sweep = 0; sweep < FAST_START_MAX_SWEEPS; sweep++) {
+    let improved = false;
+    for (const ci of order) {
+      const rc = contexts[ci], period = phasePeriodForFrequency(rc.frequency);
+      const offsets = (flow[ci] > 0 && ci !== clock) ? Array.from({length: period}, function(_, j){ return j; }) : [rc.offset];
+      let bestRoute = rc.route, bestOffset = rc.offset, bestFraction = rc.layoverFraction;
+      const passes = [[anchorsOf[ci], null], [null, offsets]];
+      for (const [anchorList, offsetList] of passes) {
+        for (const rooted of anchorList || [bestRoute]) {
+          rc.route = rooted;
+          for (const f of legalLayoverFractions(rc)) for (const o of offsetList || [bestOffset]) {
+            rc.layoverFraction = f; rc.offset = o;
+            const v = fastStartObjective(contexts, cp, rides);
+            if (v < best - 1e-9) { best = v; bestRoute = rooted; bestOffset = o; bestFraction = f; improved = true; }
+            await maybeYield(true);
+          }
+        }
+        rc.route = bestRoute; rc.offset = bestOffset; rc.layoverFraction = bestFraction;
+      }
+    }
+    if (!improved) break;
+    await keep();
+  }
+  await keep();
+  return true;
+}
+
 // Free play's timetable search (maps/free-play-score.js freeTimetable;
 // docs/FREE_PLAY.md, stage 5): its estimate shows at once, then each
 // improving sweep's full score -- the shown number is always a real score,
@@ -9155,7 +9423,8 @@ function ladderBoundFraction(stage, ordersDone, ordersTotal) {
   return 0.005;
 }
 // Runs G on `contexts` (in `active` order) and leaves them in the best kept
-// timetable. progress.kept / progress.bound feed the score counter. `only`
+// timetable. progress.kept / progress.bound feed the score counter. Start
+// index starts.length is the fast start (fastTransferStart), run last. `only`
 // (a start index) runs that start alone, for the PAR witness replay
 // (verifyParWitness). Without a token (null) it scores offline: no preview
 // is installed and no edit can supersede it.
@@ -9199,7 +9468,7 @@ async function runTimetableSearchLadder(active, contexts, starts, progress, scor
   function resetFresh() {
     contexts.forEach(function(rc, i){ rc.route = fresh[i].route; rc.offset = fresh[i].offset; rc.layoverFraction = fresh[i].layoverFraction; });
   }
-  progress.stage = "preview"; progress.ordersTotal = n; progress.ordersDone = 0;
+  progress.stage = "preview"; progress.ordersTotal = n + 1; progress.ordersDone = 0;
   progress.bound = Infinity;
   let first = {ok: true};
   if (!single || only === 0) {
@@ -9217,7 +9486,7 @@ async function runTimetableSearchLadder(active, contexts, starts, progress, scor
       if (!first || !first.ok || stale()) return first;
     }
   }
-  progress.stage = "orders"; progress.bound = ladderBoundFraction("orders", 0, n);
+  progress.stage = "orders"; progress.bound = ladderBoundFraction("orders", 0, n + 1);
   for (let p = 1; p < n && !stale(); p++) {
     if (single && p !== only) continue;
     const trial = starts[p].map(function(rc){
@@ -9229,7 +9498,21 @@ async function runTimetableSearchLadder(active, contexts, starts, progress, scor
     await search(trial.map(function(t){ return t.rc; }), byIndex,
                  {startShare: LADDER_START_SHARES[p % LADDER_START_SHARES.length]});
     progress.ordersDone = p;
-    progress.bound = ladderBoundFraction("orders", p, n);
+    progress.bound = ladderBoundFraction("orders", p, n + 1);
+  }
+  // The fast start (fastTransferStart), start index n: fresh contexts in
+  // canonical route order, kept like the others in network order.
+  if ((!single || only === n) && !stale()) {
+    const canon = contexts.slice().sort(comparePhaseContextKeys);
+    const trial = canon.map(function(rc){
+      const i = contexts.indexOf(rc);
+      return {index: i, rc: makeContext(active[i].route, active[i].buses)};
+    });
+    const byIndex = [];
+    trial.forEach(function(t){ byIndex[t.index] = t.rc; });
+    byIndexNow = byIndex;
+    await fastTransferStart(trial.map(function(t){ return t.rc; }), DEMAND, GRAPH.places, keep);
+    progress.ordersDone = n;
   }
   applyBest();
   progress.stage = "done"; progress.bound = 0;
@@ -12104,6 +12387,8 @@ const freeBuses = renderFleetAvailability();
       }
       // The tier's sting, once per better tier on this visit (maps/game-audio.js).
       if (window.GoodServiceAudio && (!cachedScoreIsCurrent || tierChanged)) window.GoodServiceAudio.tier(tier);
+      // Gold's light along the routes, once a visit (maps/gold-pulse.js).
+      if (window.GoodServiceGoldPulse && (!cachedScoreIsCurrent || tierChanged)) window.GoodServiceGoldPulse.tier(tier, currentMapId());
     }
   }
   // Happy passengers pass a judged map whether or not its network has a
@@ -15491,6 +15776,7 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/network-search.js?v=restore-20261130a"></script>
 <script src="maps/timetable-overlay.js?v=boards-clock-20261223a"></script>
 <script src="maps/network-picture.js?v=picture-20261223b"></script>
+<script src="maps/gold-pulse.js?v=goldpulse-20261223b"></script>
 <script>
 // Keep the fixed-height game inside the actually visible mobile viewport.
 // visualViewport tracks browser/system UI appearing and disappearing; the
