@@ -17,8 +17,10 @@
      trouble grows, borrowed minor chords at the top. Two detuned voices per
      note.
    - Sections of 4 or 8 bars change what plays: pad alone, light groove,
-     full band, melody over the pad. Each section picks its own groove, bass
-     line, keys style, and maybe a new tune.
+     full band, melody over the pad. Each section changes one thing (its
+     groove, bass line, keys style or tune) and keeps the rest, so the
+     music develops rather than shuffles (owner, 2026-12-20); the homecoming
+     after bad service changes the groove, bass and keys at once (2026-12-22).
    - Each city's climate gives the key, the colour and the tempo (temperate
      D at 84 bpm, mediterranean E, brighter, 92, boreal C, darker, 76).
    - Every cue is built from the chord now sounding, so edits fit the music.
@@ -39,9 +41,9 @@
    minutes waited beyond the headway of the route each passenger is planned
    onto, summed over every waiting passenger on the map (on screen or not),
    set the tension (0 to 1), which the music follows over MOOD_TAU_S.
-   Tension detunes the pad and the band, loosens them off the beat, drops
-   drum hits, steers the chord choice towards minor and, above 0.3, keeps
-   the map's rag away. A network that works lets the crowd thin: the music
+   Tension loosens the band off the beat (never the bass), drops drum hits
+   and bass notes, steers the chord choice towards minor and, above 0.3,
+   keeps the map's rag away. A network that works lets the crowd thin: the music
    finds its way back to major. (The event cues and their map rings, for
    waits, cars, delays, missed transfers and trips, were dropped then:
    "Drop the markers together with their sounds. Except the tutorial
@@ -60,10 +62,15 @@
   // The mood: the waiting crowd's minutes beyond its headways, OVERDUE_SCALE
   // passenger-headways of them giving 63% tension, followed over MOOD_TAU_S.
   const MOOD_TAU_S = 6, OVERDUE_SCALE = 6;
-  const OPTION_DEFAULTS = { onScreen: true, pulse: true };
+  // The climate arrangements on by default (owner, 2026-12-23: "Make
+  // arranged the default"), and the instruments' own voices (the same day:
+  // "Let's use the instrument voices"); a saved choice still wins.
+  const OPTION_DEFAULTS = { onScreen: true, pulse: true, voices: true, arrange: true };
   const OPTION_NAMES = {
     onScreen: ["Only what's on screen", "Engines, crowds and stops outside the visible map play no sound (the crowd there still darkens the music)."],
-    pulse: ["Pulsing engines", "Engines pulse like pistons firing, faster with speed, instead of rising in pitch . On by default."]
+    pulse: ["Pulsing engines", "Engines pulse like pistons firing, faster with speed, instead of rising in pitch . On by default."],
+    arrange: ["An arrangement for each climate", "Temperate cities play urban dub (one-drop drums, a deep, sparse bass, echoing offbeat chords), Mediterranean ones electronic bossa, boreal ones sparse and atmospheric (fewer drums, long bass notes, held chords, more glides and rests). A map's own theme groove (waltz, bossa, swing) still wins. Off: one band everywhere."],
+    voices: ["Instruments with their own voices", "The melodica breathes (a breath at each note, a reed, a held note), the organ has drawbars, a key click and a slow rotary shimmer, the bass a rounder, softer attack. Off: the plain synth voices."]
   };
   // Each part of the sound, with its own developer switch (owner, 2026-12-09:
   // "a switch for each sound component"). All on by default.
@@ -78,12 +85,15 @@
     crowds: ["Crowds", "Talk at each stop with people waiting: louder with more of them, more restless the longer the longest has waited against the headway."],
     edits: ["Edits", "Drawing a route, adding or removing a bus, refusals and button ticks."],
     score: ["Score", "The pass, silver and gold phrases."],
-    tutorial: ["Tutorial pulse", "A soft note with each pulse of the tutorial's markers."],
+    tutorial: ["Tutorial pulse", "A soft note with each pulse of the tutorial's markers. Off by default."],
     theme: ["Map's tune as theme", "Each map has its own tune (a rag, a march, a dance): the band plays its chords and pieces of its tune, slowed down, when calm."],
     carEngines: ["Car engines", "Every car moving on screen: quieter than a bus and higher (smaller cars higher still), loudest pulling away, softer cruising, idling when slowing down."],
     engines: ["Bus engines", "Every bus moving on screen: as loud as the force it drives with, loudest pulling away, softer cruising, idling when slowing down, silent when stopped."]
   };
   const TIER_RANK = { pass: 1, silver: 2, gold: 3 };
+  // The score phrases' level: they peaked 10 dB (pass) to 19 dB (gold) over
+  // the band's loudest moments on the music bus (DECISIONS.md 2026-12-23).
+  const STING = 0.4;
   // The chords, as MIDI notes in D. mood 0 bright major, 1 relative minor,
   // 2 borrowed minor (the darkest the music goes).
   const CHORDS = [
@@ -100,9 +110,10 @@
   ];
   const CLIMATE = { temperate: { key: 0, bright: 1, bpm: 84 }, mediterranean: { key: 2, bright: 1.25, bpm: 92 }, boreal: { key: -2, bright: 0.8, bpm: 76 } };
   let ctx = null, master = null, lift = null, ceiling = null, meter = null, partMeters = {}, echo = null, fxEcho = null, musicBus = null, fxBus = null, fxDepth = 0, padSwell = null, noise = null, padBus = null, padFilter = null, padVoices = [];
-  let gestured = false, lastRefuse = -1, lastDraw = -1, tickTimer = null, lastTier = null, mapKey = null, tierKey = null;
+  let gestured = false, lastRefuse = -1, lastDraw = -1, tickTimer = null, lastTier = null, mapKey = null, tierKey = null, afterglowDue = false;
   let chord = CHORDS[0], tension = 0, tensionAt = 0, moodTarget = 0, crowdOverdue = 0;
-  let climate = CLIMATE.temperate, firstSeen = new Map(), crowds = new Map();
+  let moodHold = null;  // the checks hold the mood (tools/check-audio.cjs); null: the crowd's
+  let climate = CLIMATE.temperate, climateId = "temperate", firstSeen = new Map(), crowds = new Map();
   const played = [];
 
   // Sound plays while either volume is above 0 (the two sliders, below).
@@ -128,7 +139,9 @@
   // The pad was off by default from 2026-12-09 (owner: "that background
   // buzzing, maybe we could play that as a vehicle acceleration sound") and
   // is on again (owner, 2026-12-15: "I think the chord pad is good after all").
-  const PART_DEFAULTS = {};
+  // The tutorial's pulse is off by default (owner, 2026-12-23: "I think we
+  // can disable the tutorial marker sounds"); its developer switch remains.
+  const PART_DEFAULTS = { tutorial: false };
   function part(k) {
     try { const o = window.GoodServiceProgress && GoodServiceProgress.setting(PARTS_SETTING); if (o && typeof o === "object" && k in o) return !!o[k]; } catch (e) {}
     return k in PART_DEFAULTS ? PART_DEFAULTS[k] : true;
@@ -198,7 +211,7 @@
   function readClimate() {
     let id = "temperate";
     try { id = window.cityClimate().id; } catch (e) {}
-    climate = CLIMATE[id] || CLIMATE.temperate;
+    climate = CLIMATE[id] || CLIMATE.temperate; climateId = CLIMATE[id] ? id : "temperate";
     retime();
   }
 
@@ -210,8 +223,15 @@
     // part's switch and the section's level, after it, so off is silent.
     // (The LFO used to drive padBus itself: off still sounded, owner,
     // 2026-12-09: "Does the buzzing have to go constantly?")
-    padBus = ctx.createGain(); padBus.gain.value = 0;
-    padSwell = ctx.createGain(); padSwell.gain.value = 0.4;
+    // Owner, 2026-12-20, reproduced in Firefox here: the bed is made while
+    // the sound is still starting, and when levels() set its first glide
+    // before the sound was running, Firefox began it from a GainNode's
+    // default, 1, not 0: the pad 50 dB too loud, fading over about two
+    // seconds. An event setValueAtTime(0) here did not stop it either (3 of
+    // 4 runs), so levels() sets the first glide only once the sound runs,
+    // from an explicit 0 a moment before it.
+    padBus = ctx.createGain(); padBus.gain.value = 0; padBus.gain.setValueAtTime(0, ctx.currentTime);
+    padSwell = ctx.createGain(); padSwell.gain.value = 0.4; padSwell.gain.setValueAtTime(0.4, ctx.currentTime);
     padFilter = ctx.createBiquadFilter(); padFilter.type = "lowpass"; padFilter.frequency.value = 900 * climate.bright; padFilter.Q.value = 0.3;
     const lfo = ctx.createOscillator(), depth = ctx.createGain();
     lfo.frequency.value = 0.05; depth.gain.value = 0.12;
@@ -240,7 +260,10 @@
   }
   function setChord(c, glide, at) {
     chord = c;
-    const t = Math.max(now(), at || 0), detune = 6 + 34 * level();
+    // The pad keeps the same slight detune whatever the service (owner,
+    // 2026-12-23; it widened to 40 cents in trouble): the imperfection is
+    // the instrument's, the frustration the composition's.
+    const t = Math.max(now(), at || 0), detune = 6;
     padVoices.forEach(function(v, i) {
       v.osc.frequency.setTargetAtTime(hz(c.notes[Math.min(c.notes.length - 1, Math.floor(i / 2))]), t, glide == null ? 0.6 : glide);
       v.osc.detune.setTargetAtTime(detune * v.side, t, 1.5);
@@ -491,7 +514,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // An engine as its own nodes (without AudioWorklet, and rev() for renders).
   function nodeVoice(pan, kind, st) {
     const t = now(), g = ctx.createGain(), lp = ctx.createBiquadFilter(), out = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
-    lp.type = "lowpass"; lp.Q.value = 2; lp.frequency.value = 200; g.gain.value = 0;
+    lp.type = "lowpass"; lp.Q.value = 2; lp.frequency.value = 200; g.gain.value = 0; g.gain.setValueAtTime(0, t);
     if (out) { out.pan.value = pan; out.connect(fxBus); }
     const oct = engineOctave();
     const oscs = [["triangle", -1, 1], ["triangle", 1, 1]].map(function(d) {
@@ -880,7 +903,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     out.connect(crowdBuses[st]);
     v.rec = { style: st, pan: pan, out: out, rate: rate, layers: CROWD_MOODS.map(function(m, i) {
       const take = set[m][Math.floor(Math.random() * set[m].length)], g = ctx.createGain();
-      g.gain.value = 0; g.connect(out);
+      g.gain.value = 0; g.gain.setValueAtTime(0, t); g.connect(out);
       return { mood: i, g: g, buf: take.buf, k: take.k, take: take.take, phrases: take.phrases, said: crowdSaid[st + take.take] || (crowdSaid[st + take.take] = {}), last: -1, next: t + Math.random(), onUntil: 0, count: 0, srcs: [] };
     }) };
     v.recSet = false;
@@ -997,6 +1020,15 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   const CEILING_KNEE = 0.5, CEILING_MAX = 0.7, RUNAWAY_RMS = 0.3, RUNAWAY_AGAIN_S = 30;
   const PART_RUNAWAY = { pad: 0.03, music: 0.15, effects: 0.27 };
   let loudChecks = {}, lastRunaway = -1e9, guardMuted = false, incident = null;
+  // After healGains() puts a gain back, the meters still hold what played
+  // before it: their 2048 samples (about 45 ms) and whatever the audio
+  // thread has not rendered yet. The guard counts none of it until the sound
+  // has run this long past the heal, or a page stalled half a second would
+  // run its late tick and the one straight after on the same stale samples
+  // and mute a gain already put back (DECISIONS.md 2026-12-22, "A strayed
+  // pad bus").
+  const GUARD_AFTER_HEAL_S = 0.1;
+  let guardFrom = 0;
   function ceilingCurve() {
     const n = 4097, c = new Float32Array(n), room = CEILING_MAX - CEILING_KNEE;
     for (let i = 0; i < n; i++) {
@@ -1032,7 +1064,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     return out;
   }
   function guard() {
-    if (!meter || guardMuted || !ctx || ctx.state !== "running") return;
+    if (!meter || guardMuted || !ctx || ctx.state !== "running" || now() < guardFrom) return;
     const r = outputRms(), parts = partLevels();
     // Two readings running on the same meter (review of #468: one count
     // shared by all of them added up single spikes on different parts).
@@ -1055,9 +1087,50 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     if (again) { guardMuted = true; return; }
     master.gain.setValueAtTime(0, t + 0.3); master.gain.linearRampToValueAtTime(0.9, t + 1.3);
   }
+  // The gains that hold still, put back if one strays above the most the
+  // code ever asks of it (owner, 2026-12-20: the guard's record of a runaway
+  // in the menu showed the pad's bus at 0.49 where it is set to 0.003, 44 dB
+  // too loud, and the pad all of the music; the swell, the volumes and the
+  // engines were as set). The cause was Firefox's start from a gain's
+  // default (startBed()); this stays as a safety net for whatever else
+  // might do the same. Each tick
+  // reads every such gain before the guard does: one over its most, by more
+  // than 5 % (the swell's by more than its LFO too), has its automation
+  // cleared and is set straight back, quietly and within 250 ms, rather than
+  // muted by the guard half a second later. Each time is kept as
+  // goodService.audioHeal (developer mode shows it), with how long the
+  // sound had run and the browser.
+  let healed = null;
+  function gainBounds() {
+    const out = [];
+    if (padBus) out.push(["pad bus", padBus.gain, 0.006 * BAND, function() { return padTarget(); }]);
+    if (padSwell) out.push(["pad swell", padSwell.gain, 1.12, function() { return 0.25; }]);
+    if (musicBus) out.push(["music volume", musicBus.gain, gainOf(1), function() { return gainOf(musicVolume()); }]);
+    if (fxBus) out.push(["effects volume", fxBus.gain, gainOf(1), function() { return gainOf(effectsVolume()); }]);
+    if (master) out.push(["master", master.gain, 0.9, function() { return guardMuted ? 0 : 0.9; }]);
+    if (lift) out.push(["lift", lift.gain, LIFT, function() { return LIFT; }]);
+    return out;
+  }
+  function healGains() {
+    if (!ctx || ctx.state !== "running") return;
+    const t = now();
+    gainBounds().forEach(function(b) {
+      const v = b[1].value;
+      if (v <= b[2] * 1.05 + 1e-6) return;
+      const back = b[3]();
+      b[1].cancelScheduledValues(0); b[1].setValueAtTime(back, t);
+      guardFrom = t + GUARD_AFTER_HEAL_S; loudChecks = {};  // a reading before the heal is stale too (review of #491)
+      if (b[0] === "pad bus") padSet = { node: padBus, target: back };
+      healed = { at: new Date().toISOString(), gain: b[0], value: v, most: b[2], back: back, time: t, tick: watchTicks, build: AUDIO_BUILD, map: mapKeyNow(),
+        section: section && section.name, ua: (navigator && navigator.userAgent) || null, count: ((healed && healed.count) || (savedHeal() || {}).count || 0) + 1 };
+      try { localStorage.setItem("goodService.audioHeal", JSON.stringify(healed)); } catch (e) {}
+      try { console.warn("Good Service sound: a gain strayed and was put back", healed); } catch (e) {}
+    });
+  }
+  function savedHeal() { try { return JSON.parse(localStorage.getItem("goodService.audioHeal") || "null"); } catch (e) { return null; } }
   // What was playing when it ran away.
   function snapshot(r, again) {
-    const out = { at: new Date().toISOString(), rms: r, again: again, build: AUDIO_BUILD, map: mapKeyNow(), sampleRate: ctx.sampleRate, baseLatency: ctx.baseLatency,
+    const out = { at: new Date().toISOString(), rms: r, again: again, build: AUDIO_BUILD, map: mapKeyNow(), sampleRate: ctx.sampleRate, baseLatency: ctx.baseLatency, time: ctx.currentTime, ua: (navigator && navigator.userAgent) || null,
       volumes: { music: musicVolume(), effects: effectsVolume() }, section: section && section.name, tension: tension, chord: chord && chord.name,
       pad: padBus ? { bus: padBus.gain.value, swell: padSwell.gain.value, notes: padVoices.map(function(v) { return v.osc.frequency.value; }) } : null,
       synth: !!synth, engines: [], crowds: [] };
@@ -1079,8 +1152,11 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     padVoices = []; padBus = null; padSwell = null; padFilter = null;
     startBed();
   }
+  let watchTicks = 0;
   function update() {
+    watchTicks++;
     if (!ctx) return;
+    healGains();
     guard();
     devShow();
     schedule();
@@ -1099,7 +1175,9 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   //   walk   light drums, bass, keys             (8 bars)
   //   ride   full drums, bass, keys, melody      (8 bars)
   //   glide  no drums, bass, melody over the pad (4 bars)
-  //   hush   nothing but the stops and the road (4 bars)
+  //   hush   nothing but the stops and the road (8 bars, 21-25 s)
+  //   afterglow  the pad alone on the home chord, after the first score
+  //          this visit to pass and its tune (8 bars)
   //   rag    the map's rag (its theme, below; public domain,
   //          maps/rag-phrases.js), a phrase at its own tempo: its melody on
   //          the melodica, its bass, its offbeat chords on the organ, a
@@ -1107,19 +1185,51 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   //          a long calm (RAG_GAP_S, RAG_CALM_S, RAG_CHANCE).
   // When calm the chords are the theme's, one a bar; otherwise the chord
   // moves every two bars (the common-tone network above). Trouble
-  // loosens it: hits drift off the grid and drop out, notes go out of tune,
-  // and above 0.3 the band leaves it to the pad (drift) until it heals.
+  // loosens it: drum hits drift off the grid and drop out (the bass stays on
+  // it, and no note goes out of tune), and above 0.3 the band leaves it to the pad (drift) until it heals.
+  // Bad service is different music, not bad music (owner, 2026-12-20): the
+  // drift keeps the map's theme, unfinished. Its chords, but its last bar
+  // (the cadence) skipped, so it never resolves; only the opening notes of
+  // each phrase, the last left out; a bass that plays beat one or not at all
+  // (never late; the bass is never off the grid, and trouble puts no note
+  // out of tune: owner, 2026-12-22). When it heals the band comes home: a glide of the whole strain.
   const SECTIONS = {
-    drift: { len: 4, pad: 1, drums: 0, bass: 0, keys: 0.5, melody: 0.5, next: ["walk", "glide", "walk"] },
-    walk: { len: 8, pad: 0.35, drums: 0.6, bass: 1, keys: 1, melody: 0, next: ["ride", "ride", "drift", "hush"] },
-    ride: { len: 8, pad: 0, drums: 1, bass: 1, keys: 0.8, melody: 1, next: ["ride", "glide", "walk", "hush"] },
-    glide: { len: 4, pad: 0.9, drums: 0, bass: 0.8, keys: 0.3, melody: 1, next: ["walk", "ride", "hush"] },
+    drift: { len: 4, pad: 1, drums: 0, bass: 0, keys: 0.5, melody: 0.5, next: ["arc", "glide", "arc"] },
+    // The calm band's long arrangement (ARC, below): 32 bars, its levels set
+    // every four.
+    arc: { len: 32, pad: 1, drums: 0, bass: 0, keys: 0.5, melody: 0, next: ["hush", "glide", "arc", "arc"] },
+    walk: { len: 8, pad: 0.35, drums: 0.6, bass: 1, keys: 1, melody: 0, next: ["ride", "arc"] },
+    ride: { len: 8, pad: 0, drums: 1, bass: 1, keys: 0.8, melody: 1, next: ["glide", "hush", "arc"] },
+    glide: { len: 4, pad: 0.9, drums: 0, bass: 0.8, keys: 0.3, melody: 1, next: ["arc", "arc", "hush"] },
     // Silence but for the stops and the road: a rest from the band.
-    hush: { len: 4, pad: 0, drums: 0, bass: 0, keys: 0, melody: 0, next: ["drift", "glide", "walk"] },
+    // Eight bars (21-25 s, by the climate's tempo): the player thinks
+    // (owner, 2026-12-20, after a review: "use silence more").
+    // After a rest the long arrangement starts again from the pad alone, so a
+    // calm reaches it within a glide and a rest (review of #488).
+    hush: { len: 8, pad: 0, drums: 0, bass: 0, keys: 0, melody: 0, next: ["arc"] },
+    // The afterglow (owner, 2026-12-23): the first score this visit to pass
+    // (usually the pass itself, not a medal, which "may still not be the
+    // end") is followed, after its phrase and the map's tune, by eight bars
+    // of the pad alone on the home chord, the city heard under it; then the
+    // long arrangement from its start.
+    afterglow: { len: 8, pad: 1, drums: 0, bass: 0, keys: 0, melody: 0, next: ["arc"] },
     // A phrase of the map's rag (maps/rag-phrases.js, public domain):
     // its own melody, bass and chords; its length is the phrase's.
-    rag: { len: 4, pad: 0, drums: 0.6, bass: 1, keys: 1, melody: 1, next: ["glide", "drift", "walk"] }
+    rag: { len: 4, pad: 0, drums: 0.6, bass: 1, keys: 1, melody: 1, next: ["glide", "drift", "arc"] }
   };
+  // The slowly developing arrangement (owner, 2026-12-22, from the review's
+  // chart): eight blocks of four bars, each part's level in each. The pad
+  // alone with a little organ; the bass comes in; the drums and the melodica
+  // build to the middle; then the band thins back to the pad. Levels are the
+  // chart's shades, never above a section's 1. [pad, drums, bass, keys, melody]
+  const ARC = [
+    [1, 0, 0, 0.49, 0], [0.745, 0, 1, 0.66, 0], [0.49, 0.575, 1, 0.745, 0.575], [0, 1, 1, 1, 0],
+    [0, 1, 1, 0.575, 1], [0.49, 0.575, 1, 0.405, 0], [1, 0, 0.66, 0, 0.745], [1, 0, 0, 0.49, 0.405]
+  ];
+  function arcLevels(block) {
+    const a = ARC[Math.min(ARC.length - 1, block)];
+    return { pad: a[0], drums: a[1], bass: a[2], keys: a[3], melody: a[4] };
+  }
   // Sixteen steps a bar: kick, snare, hat.
   const GROOVES = [
     { k: "x.......x.x.....", s: "....x.......x...", h: "x.x.x.x.x.x.x.x." },
@@ -1138,6 +1248,11 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // each beat's second eighth falls two thirds of the way through it.
   const SWING = { k: "x...x...x...x...", s: "....x.......x...", h: "x...x.x.x...x.x.", rim: true, swing: true };
   const SWING_BASS = [[0, "R", 4], [4, "3", 4], [8, "5", 4], [12, "8", 4]];
+  // A waltz, for a theme in 3/4 (owner, 2026-12-20, after a review: "respect
+  // each composition's metre"): twelve steps a bar, the kick on one, the rim
+  // on two and three, the bass on one (the root, the fifth every other bar),
+  // the organ's chords on two and three: oom-pah-pah.
+  const WALTZ = { k: "x...........", s: "....x...x...", h: "x...x.x.x.x.", rim: true };
   // Bass lines: [step, note (R root, 3 third, 5 fifth, 8 octave), length in steps].
   const BASSLINES = [
     [[0, "R", 3], [3, "R", 1], [6, "5", 2], [8, "R", 3], [11, "8", 1], [14, "5", 2]],
@@ -1146,17 +1261,78 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     [[0, "R", 4], [6, "R", 1], [7, "3", 1], [8, "5", 4], [13, "8", 1], [14, "5", 2]]
   ];
   const KEY_STYLES = ["skank", "arp", "organ"];
+  // An arrangement for each climate (owner, 2026-12-21, after a review: "give
+  // the three climates different arrangements, not just a different tempo,
+  // key and brightness"), while the experiment is on. Each has its own pools
+  // of grooves, bass lines and keys styles, which the band draws from one
+  // change a section as before; its drum level; its keys' echo; and, for
+  // boreal, sections that lean to glides and rests.
+  // - temperate, urban dub: the one drop (kick and rim together on beat
+  //   three), hats on the offbeats, a deep bass with space in it, the
+  //   offbeat chords into a long echo;
+  // - mediterranean, electronic bossa: the bossa's dotted kick and clave
+  //   rim, soft busy hats, bass on the dotted beat, arpeggios and stabs;
+  // - boreal, sparse and atmospheric: a kick on one and little else, long
+  //   bass notes, held organ chords and slow arpeggios, few full rides.
+  const ARRANGEMENTS = {
+    temperate: {
+      grooves: [
+        { k: "........x.......", s: "........x.......", h: "..x...x...x...x.", rim: true },
+        { k: "x.......x.......", s: "........x.......", h: "..x...x...x...x.", rim: true },
+        { k: "........x.....x.", s: "........x.......", h: "..x...x...x.x.x.", rim: true }
+      ],
+      basslines: [
+        [[0, "R", 6], [8, "5", 4], [12, "R", 2], [14, "8", 2]],
+        [[0, "R", 3], [4, "R", 2], [8, "5", 6], [14, "3", 2]],
+        [[2, "R", 4], [8, "R", 2], [10, "5", 4]]
+      ],
+      keys: ["skank"], keyEcho: 0.65, drums: 0.9, skank: [4, 12]
+    },
+    mediterranean: {
+      grooves: [
+        { k: "x.....x.x.....x.", s: "x..x..x...x..x..", h: "x.x.x.x.x.x.x.x.", rim: true },
+        { k: "x.....x.x.....x.", s: "x..x...x..x..x..", h: "xxxxxxxxxxxxxxxx", rim: true }
+      ],
+      basslines: [
+        [[0, "R", 6], [6, "5", 2], [8, "5", 6], [14, "R", 2]],
+        [[0, "R", 4], [6, "5", 2], [8, "5", 4], [14, "R", 2]],
+        [[0, "R", 6], [6, "3", 2], [8, "5", 6], [14, "8", 2]]
+      ],
+      keys: ["arp", "skank"], keyEcho: 0.3, drums: 0.85
+    },
+    boreal: {
+      grooves: [
+        { k: "x...............", s: "................", h: "....x.......x..." },
+        { k: "x.........x.....", s: "............x...", h: "........x.......", rim: true }
+      ],
+      basslines: [
+        [[0, "R", 14]],
+        [[0, "R", 8], [8, "5", 8]],
+        [[0, "R", 12], [12, "8", 4]]
+      ],
+      keys: ["organ", "arp"], keyEcho: 0.55, drums: 0.6, arpEvery: 4,
+      next: { walk: ["glide", "drift", "hush", "ride"], ride: ["glide", "walk", "hush"], glide: ["hush", "drift", "walk", "glide"] }
+    }
+  };
+  // None in trouble (from 0.3, where the theme plays unfinished: a drift for
+  // tension starts with the plain band's pools) nor in the homecoming: both
+  // are the plain band's, pools, drums and keys (reviews of #480).
+  function arrangement() { return option("arrange") && !(section && section.home) && level() < 0.3 ? ARRANGEMENTS[climateId] || null : null; }
   const PENTA = [0, 2, 4, 7, 9];
   // The band's level against the cues (owner, 2026-12-09: "it could be
   // quieter too"): about 6 dB under the first band.
   const BAND = 0.5;
   let stepS = 60 / 84 / 4, seqOrigin = 0, nextStep = 0, section = null, sectionBar = 0, nextSection = null;
-  let plan = null, ragNow = null, ragIndex = 0, lastRagAt = -1e9;
+  let plan = null, ragNow = null, ragIndex = 0, lastRagAt = -1e9, homeDue = false;
   const RAG_GAP_S = 150, RAG_CHANCE = 0.2;
   function rags() { return Array.isArray(window.GOOD_SERVICE_RAGS) ? window.GOOD_SERVICE_RAGS : []; }
   let groove = GROOVES[0], bassline = BASSLINES[0], keyStyle = "skank", motif = null, chordHeldUntil = 0, drumBus = null;
   function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
-  function barS() { return stepS * 16; }
+  // Steps in the band's bar: 16 (4/4), or 12 (3/4) while a waltz is the
+  // map's theme. A rag section keeps 16: its phrase has its own timing.
+  let barLen = 16, barPos = 0;
+  function metre() { return themeOn() && theme.waltz ? 12 : 16; }
+  function barS() { return stepS * barLen; }
   function nextEighth(t) { if (!seqOrigin) return t; const e = stepS * 2; return seqOrigin + Math.ceil((t - seqOrigin) / e) * e; }
   function retime() {
     const s2 = 60 / climate.bpm / 4;
@@ -1179,10 +1355,37 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // 2026-12-12, which threw in every bar after a calm 150 s and left the
   // band repeating one bar: owner, 2026-12-14, "the music tends to stuck in a
   // short loop").
-  let theme = null, themeBar = 0, themeVariant = "plain", lastTenseAt = -1e9, barErrors = 0;
+  let theme = null, themeBar = 0, themeVariant = "plain", lastTenseAt = -1e9, barErrors = 0, wasTense = false;
   const RAG_CALM_S = 90;
   function themeOn() { return !!theme && part("theme"); }
   function themeNow() { return themeOn() && level() < 0.3; }
+  // Trouble: the theme unfinished (the drift, above).
+  function themeFragment() { return themeOn() && level() >= 0.3; }
+  // The theme revealed (owner, 2026-12-22, after a review: "the full
+  // historical melody should feel like a revelation when it eventually
+  // appears"). On a fresh map the calm band plays only the opening notes of
+  // each phrase; after half the reveal time the first bar of each pair; after
+  // the reveal time the whole strain, brought in at the next section by the
+  // whole band (a homecoming). The time is a minute of calm per bus of the
+  // map's fleet, 1 to 5 minutes (owner: "differ it by the map size"). Only
+  // calm counts; trouble pauses it. Once revealed the tune stays whole for the
+  // visit; a medal (it plays the map's tune in full) or developer mode's pick
+  // reveals it at once. The natural rag, the map's tune in full at its own
+  // tempo, waits for the reveal.
+  // calmBar: the bar now playing, credited at the next boundary if the
+  // mood is calm at both its ends (review of #486: count only elapsed calm).
+  let calmS = 0, calmBar = 0, revealed = false, revealing = false;
+  function resetReveal() { calmS = 0; calmBar = 0; revealed = false; revealing = false; }
+  function fleet() {
+    try { const lv = sessionLevelPicks[currentLevelIndex], b = Number(lv && lv.buses); if (b > 0) return Math.min(5, b); } catch (e) {}
+    return 3;
+  }
+  function revealS() { return 60 * fleet(); }
+  // 0: opening notes, 1: half phrases, 2: whole.
+  function themeStage() {
+    if (revealed || themePick() > 0) return 2;
+    return calmS < revealS() / 2 ? 0 : 1;
+  }
   function courseRank(id) {
     try {
       const ids = []; MAP_LIBRARY.forEach(function(level) { level.forEach(function(p) { const m = /map-(\d+)/.exec(p); if (m) ids.push(m[1]); }); });
@@ -1221,33 +1424,42 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     return { name: "theme", mood: 0, notes: notes.sort(function(a, b) { return a - b; }) };
   }
   // A tune's bar is r.bar steps (8, two beats, unless it says otherwise: a
-  // waltz has 12); at half speed only its first eight steps fit a band bar,
-  // so a longer bar lends the band its chord and its first two beats of tune.
+  // waltz has 12). Two beats at half speed fill a band bar of four; a longer
+  // bar lends the band its chord and its first two beats of tune. A waltz's
+  // bar is the band's bar in 3/4, all three beats, at the band's beat.
   function buildTheme(r) {
     const lead = r.lead || 0, L = r.bar || 8, harmony = [], cells = [], comp = [];
+    // scale: band steps a tune step lasts; span: the tune steps a band bar holds.
+    const waltz = !!r.waltz && L === 12, scale = waltz ? 1 : 2, span = waltz ? 12 : 8;
     const inBar = function(b) { const lo = (b + lead) * L; return function(n) { return n[0] >= lo && n[0] < lo + L; }; };
     for (let b = 0; b < 8; b++) {
       const lo = (b + lead) * L, bass = r.bass.filter(inBar(b)), ch = r.chords.filter(inBar(b));
       harmony.push(chordOfBar(bass, ch, r.tuneHarmony ? r.melody.filter(inBar(b)).filter(function(n) { return r.tuneHarmony === "all" || n[0] % 4 === 0; }) : null));
-      cells.push(r.melody.filter(inBar(b)).filter(function(n) { return n[0] - lo < 8; }).map(function(n) { return [n[0] - lo, n[1], n[2]]; }));
-      comp.push(ch.map(function(c) { return (c[0] - lo) * 2; }));
+      cells.push(r.melody.filter(inBar(b)).filter(function(n) { return n[0] - lo < span; }).map(function(n) { return [n[0] - lo, n[1], n[2]]; }));
+      comp.push(ch.map(function(c) { return (c[0] - lo) * scale; }));
     }
     // A bar without its own chord keeps the one before (the first, the first found).
     const first = harmony.find(Boolean) || CHORDS[0];
     for (let b = 0; b < 8; b++) if (!harmony[b]) harmony[b] = b ? harmony[b - 1] : first;
     const top = Math.max.apply(null, r.melody.map(function(n) { return n[1]; }));
-    return { rag: r, harmony: harmony, cells: cells, comp: comp, octave: top > 86 ? -12 : 0 };
+    return { rag: r, harmony: harmony, cells: cells, comp: comp, octave: top > 86 ? -12 : 0, waltz: waltz, scale: scale };
   }
   // A tune's name, composer and year (a traditional tune has none).
   function tuneName(r) { return r.title + " (" + (r.composer || "Scott Joplin") + (r.year ? ", " + r.year : "") + ")"; }
   // Developer mode can pick any tune as the theme, to hear how each fits
   // (owner, 2026-12-12); 0 is the map's own.
+  // Saved as the tune's id, not its place in the list, so a change to the
+  // catalogue never turns one pick into another (review of #485). A saved
+  // number (the place, before) or an id no longer in it is the map's own.
   const THEME_SETTING = "soundThemeTune";
   function themePick() {
-    let v = 0; try { v = Number(window.GoodServiceProgress && GoodServiceProgress.setting(THEME_SETTING)) || 0; } catch (e) {}
-    return Math.max(0, Math.min(rags().length, Math.round(v)));
+    let v = null; try { v = window.GoodServiceProgress && GoodServiceProgress.setting(THEME_SETTING); } catch (e) {}
+    if (typeof v !== "string") return 0;
+    const i = rags().findIndex(function(r) { return r.id === v; });
+    return i < 0 ? 0 : i + 1;
   }
-  function readTheme() {
+  // The tune the band takes for the map now open (or the one developer mode picked).
+  function themeTune() {
     const list = rags(); let id = null;
     try { id = currentMapId(); } catch (e) {}
     const rank = courseRank(id), pickNo = themePick();
@@ -1255,8 +1467,21 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     // owner, 2026-12-14); any other map, its catalogue rank's.
     const named = window.GOOD_SERVICE_THEME_TUNES && GOOD_SERVICE_THEME_TUNES[id];
     const own = named && list.find(function(r) { return r.id === named; }) || (list.length && rank >= 0 ? list[rank % list.length] : null);
-    theme = pickNo ? buildTheme(list[pickNo - 1]) : own ? buildTheme(own) : null;
+    return pickNo ? list[pickNo - 1] : own || null;
+  }
+  function readTheme() {
+    const r = themeTune();
+    theme = r ? buildTheme(r) : null;
     themeBar = 0;
+  }
+  // The credit under the Music volume (owner, 2026-12-21, after a review:
+  // "credit the composers proudly ... make its age part of the
+  // aesthetic"): the map's tune, its composer and its year.
+  function creditText() {
+    const r = themeTune();
+    if (!r || !part("theme")) return "";
+    const by = !r.composer || r.composer === "Traditional" ? ", a traditional tune" : " by " + r.composer + (r.year ? ", " + r.year : "");
+    return "This map's tune: " + r.title + by + ".";
   }
   // A chord held for two bars from now (a score, the trouble healed).
   function holdChord(c, glide) { setChord(c, glide); chordHeldUntil = now() + barS() * 2; }
@@ -1268,8 +1493,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     retime(); seqOrigin = now() + 0.2; nextStep = 0;
     startSection("drift");
   }
-  function startSection(name) {
-    section = Object.assign({ name: name }, SECTIONS[name]); sectionBar = 0;
+  function startSection(name, home) {
+    section = Object.assign({ name: name, home: !!home }, SECTIONS[name]); sectionBar = 0;
     if (name === "rag") {
       const list = rags();
       ragNow = theme ? theme.rag : list[ragIndex++ % list.length];
@@ -1284,28 +1509,61 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       note("rag-" + ragNow.id);
       return;
     }
-    if (Math.random() < 0.7 || name === "drift") groove = pick(GROOVES);
-    if (Math.random() < 0.7) bassline = pick(BASSLINES);
-    keyStyle = pick(KEY_STYLES);
-    if (!motif || Math.random() < 0.6) motif = makeMotif();
+    // One change a section, the rest kept (owner, 2026-12-20, after a
+    // review: "develop rather than vary"): a bass line establishes itself,
+    // a tune returns.
+    if (!motif) motif = makeMotif();
+    // The pools: the climate's arrangement, or the one band. Something not
+    // in them (the arrangement switched, a new city) is replaced at once.
+    const ar = arrangement(), gs = ar ? ar.grooves : GROOVES, bs = ar ? ar.basslines : BASSLINES, ks = ar ? ar.keys : KEY_STYLES;
+    if (gs.indexOf(groove) < 0) groove = pick(gs);
+    if (bs.indexOf(bassline) < 0) bassline = pick(bs);
+    if (ks.indexOf(keyStyle) < 0) keyStyle = pick(ks);
+    const other = function(pool, now) { const rest = pool.filter(function(x) { return x !== now; }); return rest.length ? pick(rest) : now; };
+    // Good service back is the exception (owner, 2026-12-22): the homecoming
+    // is the whole band under the theme, after the trouble's drums-less
+    // drift: the drums come in, bass and keys at full, and (where the band's
+    // own groove plays; a theme's waltz, swing or bossa keeps its own) a new
+    // groove, bass line and keys style at once (review of #483: a glide had
+    // no drums, so the change was not heard).
+    if (section.home) {
+      groove = other(gs, groove); bassline = other(bs, bassline); keyStyle = other(ks, keyStyle);
+      Object.assign(section, { pad: 0.5, drums: 0.8, bass: 1, keys: 0.8, melody: 1 });
+      section.change = "the whole band";
+      return;
+    }
+    developOne();
+  }
+  // One change: a new groove, bass line, keys style or tune, the rest kept.
+  // A section's start; in the long arrangement, every eight bars too.
+  function developOne() {
+    const ar = arrangement(), gs = ar ? ar.grooves : GROOVES, bs = ar ? ar.basslines : BASSLINES, ks = ar ? ar.keys : KEY_STYLES;
+    const other = function(pool, now) { const rest = pool.filter(function(x) { return x !== now; }); return rest.length ? pick(rest) : now; };
+    const change = pick(["groove", "bass", "keys", "motif"]);
+    if (change === "groove") groove = other(gs, groove);
+    else if (change === "bass") bassline = other(bs, bassline);
+    else if (change === "keys") keyStyle = other(ks, keyStyle);
+    else motif = makeMotif();
+    section.change = change;
   }
   // A short tune: 3 to 6 notes over two bars on the key's major pentatonic,
   // moving mostly by step; played, then answered with a new ending.
   function makeMotif() {
     const n = 3 + Math.floor(Math.random() * 4), slots = [];
-    for (let st = Math.floor(Math.random() * 3) * 2; st < 28; st += 2) slots.push(st);
+    // Over two of the band's bars (32 steps, or 24 in 3/4), its last four free.
+    for (let st = Math.floor(Math.random() * 3) * 2; st < 2 * metre() - 4; st += 2) slots.push(st);
     const steps = []; while (steps.length < n && slots.length) steps.push(slots.splice(Math.floor(Math.random() * slots.length), 1)[0]);
     steps.sort(function(a, b) { return a - b; });
     let deg = 5 + Math.floor(Math.random() * 3);
     const notes = steps.map(function(st, i) {
       deg = Math.max(2, Math.min(10, deg + pick([-2, -1, -1, 1, 1, 2, 0])));
-      const next = i + 1 < steps.length ? steps[i + 1] : 32;
+      const next = i + 1 < steps.length ? steps[i + 1] : 2 * metre();
       return { step: st, deg: deg, len: Math.min(6, Math.max(2, next - st)) };
     });
     const answer = notes.map(function(x) { return Object.assign({}, x); });
     answer.slice(-2).forEach(function(x) { x.deg = Math.max(2, Math.min(10, x.deg + pick([-3, -2, 2, 3]))); });
     answer[answer.length - 1].deg = 5 + pick([0, 2, 3]);  // home-ish: the key, its third or fifth
-    return { call: notes, answer: answer };
+    return { call: notes, answer: answer, metre: metre() };
   }
   function degMidi(deg) { return 62 + Math.floor(deg / 5) * 12 + PENTA[((deg % 5) + 5) % 5]; }
   // The nearest note of the chord to m (within two semitones), for strong beats.
@@ -1346,9 +1604,19 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // The pad follows its switch and the section. (The "tape and road" part,
   // a tape hiss coming and going and the odd car swooshing by, was dropped,
   // owner 2026-12-12: not pleasant, and the real traffic is heard now.)
+  // Set only when it changes, not again every 250 ms (owner, 2026-12-20: the
+  // pad's bus once stood at 0.49, its target 0.003; see healGains()).
+  let padSet = { node: null, target: null };
+  function padTarget() { return part("pad") ? 0.006 * BAND * (section ? section.pad : 1) : 0; }
+  // A new bed's first glide waits until the sound runs, and starts from an
+  // explicit 0 a moment before (see startBed()).
   function levels() {
-    const t = now();
-    if (padBus) padBus.gain.setTargetAtTime(part("pad") ? 0.006 * BAND * (section ? section.pad : 1) : 0, t, 0.8);
+    if (!padBus || !ctx || ctx.state !== "running") return;
+    const target = padTarget(), t = now();
+    if (padSet.node === padBus && padSet.target === target) return;
+    if (padSet.node !== padBus) { padBus.gain.cancelScheduledValues(0); padBus.gain.setValueAtTime(0, t); }
+    padSet = { node: padBus, target: target };
+    padBus.gain.setTargetAtTime(target, t + 0.01, 0.8);
   }
   // Steps due within LOOKAHEAD_S are scheduled now; steps already past
   // (the page was busy) are skipped but still move the bars on.
@@ -1360,9 +1628,10 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       const at = seqOrigin + nextStep * stepS;
       // A bad bar must not stall the band: it is counted (barErrors, for the
       // checks) and a new section starts, so no bar repeats on and on.
-      if (nextStep % 16 === 0) try { bar(at); } catch (e) { barErrors++; try { startSection("drift"); section.barIndex = sectionBar++; plan = varyBar(0); } catch (e2) {} }
-      if (at >= t - 0.02 && ready() && musicVolume() > 0) try { step(nextStep % 16, at); } catch (e) {}
+      if (barPos === 0) try { bar(at); } catch (e) { barErrors++; try { startSection("drift"); section.barIndex = sectionBar++; plan = varyBar(0); barLen = 16; } catch (e2) {} }
+      if (at >= t - 0.02 && ready() && musicVolume() > 0) try { step(barPos, at); } catch (e) {}
       nextStep++;
+      if (++barPos >= barLen) barPos = 0;
     }
   }
   // Each bar varies the section's patterns, so no bar-long loop repeats
@@ -1378,38 +1647,79 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     }).join("");
   }
   function varyBar(b) {
-    const style = theme && themeNow() ? theme.rag.groove : null, fixed = style === "bossa" || style === "swing";
-    const g = style === "bossa" ? BOSSA : style === "swing" ? SWING : Math.random() < 0.2 ? pick(GROOVES) : groove;
-    const line = style === "bossa" ? BOSSA_BASS : style === "swing" ? SWING_BASS : (Math.random() < 0.35 ? pick(BASSLINES) : bassline).filter(function(n, i) { return i === 0 || Math.random() > 0.25; });
+    const style = metre() === 12 ? "waltz" : theme && themeNow() ? theme.rag.groove : null, fixed = style === "bossa" || style === "swing" || style === "waltz";
+    // The section's groove and bass line all through it (one change a
+    // section, startSection); a bar only varies them.
+    const g = style === "waltz" ? WALTZ : style === "bossa" ? BOSSA : style === "swing" ? SWING : groove;
+    const line = style === "waltz" ? [[0, b % 2 ? "5" : "R", 4]] : style === "bossa" ? BOSSA_BASS : style === "swing" ? SWING_BASS : bassline.filter(function(n, i) { return i === 0 || Math.random() > 0.25; });
     const walkUp = b % 2 === 1 && Math.random() < 0.4;
     const order = voicing().map(function(m, i) { return i; }).sort(function() { return Math.random() - 0.5; });
-    if (b % 8 === 0 && Math.random() < 0.6) motif = makeMotif();
-    else if (b % 8 === 0 && motif) motif.call[Math.floor(Math.random() * motif.call.length)].deg += pick([-1, 1]);
+    // The tune develops: one note of it moves (a new tune is a section's change).
+    if (b % 8 === 0 && b && motif) motif.call[Math.floor(Math.random() * motif.call.length)].deg += pick([-1, 1]);
     return {
       k: fixed ? g.k : mutate(g.k, 0.05, 0.2), s: fixed ? g.s : mutate(g.s, 0.04, 0), h: mutate(g.h, fixed ? 0 : 0.05, 0.3), rim: !!g.rim, swing: !!g.swing, style: style || "band",
       bass: walkUp && !fixed ? line.filter(function(n) { return n[0] < 12; }).concat([[12, "5", 1], [14, "8", 1]]) : line,
       keysRest: Math.random() < 0.3, order: order,
-      skankSteps: Math.random() < 0.5 ? [2, 6, 10, 14] : pick([[2, 10], [6, 14], [2, 6, 14], [6, 10]])
+      skankSteps: style === "waltz" ? [4, 8] : !style && arrangement() && arrangement().skank ? arrangement().skank : Math.random() < 0.5 ? [2, 6, 10, 14] : pick([[2, 10], [6, 14], [2, 6, 14], [6, 10]])
     };
   }
   function bar(at) {
     const tense = level();
     if (tense >= 0.3) lastTenseAt = now();
+    if (calmBar && tense < 0.3 && !revealed) { calmS += calmBar; if (calmS >= revealS()) revealing = true; }
+    calmBar = 0;
+    // The long arrangement gives way at its next block to trouble, a
+    // homecoming or a reveal (they would otherwise wait up to 32 bars).
+    if (section.name === "arc" && sectionBar > 0 && sectionBar < section.len && sectionBar % 4 === 0 &&
+        (tense > 0.3 || homeDue || revealing || (wasTense && themeOn() && tense < 0.3))) sectionBar = section.len;
+    // So does the afterglow, to trouble.
+    if (section.name === "afterglow" && sectionBar > 0 && sectionBar % 4 === 0 && tense > 0.3) sectionBar = section.len;
     if (sectionBar >= section.len) {
-      const ragDue = part("rag") && rags().length && tense < 0.3 && ["walk", "ride", "glide"].indexOf(section.name) >= 0 &&
+      const ragDue = part("rag") && rags().length && tense < 0.3 && (revealed || !themeOn()) && ["arc", "walk", "ride", "glide"].indexOf(section.name) >= 0 &&
         now() - lastRagAt >= RAG_GAP_S && now() - lastTenseAt >= RAG_CALM_S && Math.random() < RAG_CHANCE;
-      startSection(nextSection || (tense > 0.3 ? "drift" : ragDue ? "rag" : pick(section.next)));
-      nextSection = null;
+      // Healed on this very boundary counts too (wasTense: the last bar's trouble).
+      // A due reveal waits for a calm boundary (revealing stays until it plays).
+      const home = (homeDue || revealing || (wasTense && themeOn())) && !nextSection && tense < 0.3 && !afterglowDue;
+      const ar = arrangement(), next = ar && ar.next && ar.next[section.name] || section.next;
+      // The afterglow follows the score's tune (or, with no tune to play, the score itself).
+      const glow = afterglowDue && !nextSection && tense < 0.3 && (section.name === "rag" || !(themeOn() && part("rag")));
+      if (glow || tense >= 0.3) afterglowDue = false;
+      startSection(nextSection || (tense > 0.3 ? "drift" : glow ? "afterglow" : home ? "glide" : ragDue ? "rag" : pick(next)), home);
+      if (home) {
+        // Coming home: the whole strain, from its first bar, every bar of it
+        // (once revealed; before, the band comes home to what it has heard).
+        section.home = true; section.len = 8; themeBar = 0; themeVariant = "plain";
+        wasTense = false;  // the recovery is spent: one glide home, not two
+        if (revealing) { revealed = true; revealing = false; section.reveal = true; }
+      }
+      nextSection = null; homeDue = false;
     }
     section.barIndex = sectionBar++;
+    if (section.name === "arc" && section.barIndex % 4 === 0) {
+      Object.assign(section, arcLevels(section.barIndex / 4));
+      if (section.barIndex > 0 && section.barIndex % 8 === 0) developOne();
+    }
+    // A new metre (a waltz theme on or off) starts a new tune in it.
+    barLen = section.name === "rag" ? 16 : metre();
+    if (motif && section.name !== "rag" && motif.metre !== barLen) motif = makeMotif();
     plan = varyBar(section.barIndex);
     if (section.name === "rag") return;
-    plan.theme = themeNow() ? themeBar % 8 : null;
+    if (section.name === "afterglow") { if (section.barIndex === 0) setChord(CHORDS[0], 1.5, at); return; }
+    if (tense < 0.3 && themeOn() && !revealed) calmBar = barS();
+    const fragment = themeFragment();
+    // Unfinished: the cadence bar is skipped, back to the strain's first.
+    if (fragment && themeBar % 8 === 7) themeBar++;
+    plan.theme = themeNow() || fragment ? themeBar % 8 : null;
+    plan.fragment = fragment;
     themeBar++;
+    // Healed after trouble: the next section brings the theme home.
+    if (themeOn() && wasTense && !fragment && section.name !== "rag") homeDue = true;
+    wasTense = fragment;
     if (plan.theme !== null) {
       if (at >= chordHeldUntil) setChord(theme.harmony[plan.theme], 0.3, at);
-      if (theme.comp[plan.theme].length) plan.skankSteps = theme.comp[plan.theme].filter(function(x) { return x < 16; });
-      if (section.barIndex % 4 === 0) themeVariant = pick(["plain", "plain", "sparse", "motif"]);
+      if (theme.comp[plan.theme].length) plan.skankSteps = theme.comp[plan.theme].filter(function(x) { return x < barLen; });
+      if (plan.fragment) themeVariant = "plain";
+      else if (section.barIndex % 4 === 0 && !section.home) themeVariant = pick(["plain", "plain", "sparse", "motif"]);
     } else if (section.barIndex % 2 === 0 && at >= chordHeldUntil) setChord(nextChord(level()), 0.5, at);
   }
   function step(s, at) {
@@ -1426,40 +1736,70 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     const nextHasDrums = !lastBar || ["walk", "ride"].indexOf(nextSection || "") >= 0 || section.drums > 0;
     // Drums.
     if (section.drums > 0 && part("drums")) {
-      const lv = section.drums, drop = function() { return Math.random() < 0.35 * tense; };
+      const ar = arrangement(), lv = section.drums * (ar && plan.style === "band" ? ar.drums : 1), drop = function() { return Math.random() < 0.35 * tense; };
       if (plan.k[s] === "x" && !drop()) kick(off(loose()), 0.16 * lv * BAND, drumBus);
-      if (lastBar && s >= 12 && nextHasDrums) snare(off(loose()), (0.025 + 0.012 * (s - 12)) * BAND);
+      if (lastBar && s >= barLen - 4 && nextHasDrums) snare(off(loose()), (0.025 + 0.012 * (s - barLen + 4)) * BAND);
       else if (plan.s[s] === "x" && !drop()) { if (lv >= 1 && !plan.rim) snare(off(loose()), 0.06 * BAND); else rim(off(loose()), 0.05 * BAND); }
       if (plan.h[s] === "x" && !drop()) hat(off(loose()), (s % 4 === 0 ? 0.03 : 0.018) * lv * BAND, drumBus);
     }
+    // The bass settles as service improves (owner, 2026-12-23): each note
+    // is missed with a chance of half the tension, so in trouble the line
+    // is hesitant and as the network gets better it steadies, smoothly,
+    // with no threshold. Missing notes, never late ones (2026-12-22); the
+    // band bass's note on beat one always plays, the line's anchor.
+    const bassMisses = function() { return Math.random() < 0.5 * tense; };
+    // The theme unfinished: a hesitant bass, the bar's root on beat one or
+    // not at all.
+    if (plan.fragment && section.bass === 0 && part("bass") && s === 0 && !bassMisses())
+      tone("sawtooth", hz(bassMidi("R")), off(0), 6 * stepS, 0.05 * BAND,
+        { voice: "bass", bright: 600, detune: 4, wobble: 2, echo: 0, attack: 0.02, pan: -0.05 });
     // Bass.
     if (section.bass > 0 && part("bass")) plan.bass.forEach(function(n) {
-      if (n[0] !== s) return;
-      tone("sawtooth", hz(bassMidi(n[1])), off(loose()), n[2] * stepS * 1.1, 0.07 * section.bass * BAND,
-        { bright: 700, detune: 4, wobble: 2, echo: 0, attack: 0.01, cents: (Math.random() * 2 - 1) * 25 * tense, pan: -0.05 });
+      if (n[0] !== s || (s !== 0 && bassMisses())) return;
+      tone("sawtooth", hz(bassMidi(n[1])), off(0), n[2] * stepS * 1.1, 0.07 * section.bass * BAND,
+        { voice: "bass", bright: 700, detune: 4, wobble: 2, echo: 0, attack: 0.01, pan: -0.05 });
     });
     // Keys.
     if (section.keys > 0 && part("keys") && !plan.keysRest) {
-      const v = voicing(), lv = section.keys, cents = (Math.random() * 2 - 1) * 20 * tense;
-      if (keyStyle === "skank" && plan.skankSteps.indexOf(s) >= 0) v.forEach(function(m) { tone("square", hz(m), off(loose()), 0.14, 0.011 * lv * BAND, { bright: 1500, echo: 0.3, detune: 5, cents: cents, pan: -0.3 }); });
-      else if (keyStyle === "arp" && s % 2 === 0) {
-        const seq = plan.order.map(function(i) { return v[i]; }).concat([v[plan.order[0]] + 12]), m = seq[(s / 2) % seq.length];
-        if (Math.random() < 0.25) return;
-        tone("triangle", hz(m), off(loose()), 0.3, 0.02 * lv * BAND, { bright: 2400, echo: 0.45, cents: cents, pan: -0.35 });
-      } else if (keyStyle === "organ" && (s === 0 || s === 8)) v.forEach(function(m) { tone("sine", hz(m), off(0), barS() * 0.45, 0.012 * lv * BAND, { bright: 1800, attack: 0.08, wobble: 9, echo: 0.2, cents: cents, pan: -0.25 }); });
+      const v = voicing(), lv = section.keys;
+      // The climate's arrangement (when the band's own groove plays): its keys' echo, its arpeggio's pace.
+      const kar = plan.style === "band" ? arrangement() : null, ke = function(e) { return kar ? kar.keyEcho : e; }, arpEvery = kar && kar.arpEvery || 2;
+      // In 3/4 every style plays the waltz's chords where the plan puts them
+      // (two and three, or the theme's left hand), in its own colour: the
+      // organ held a beat, the arpeggio's triangle rolled up the chord.
+      if (barLen === 12) {
+        if (plan.skankSteps.indexOf(s) >= 0) v.forEach(function(m, i) {
+          if (keyStyle === "organ") tone("sine", hz(m), off(0), stepS * 3.5, 0.012 * lv * BAND, { voice: "organ", bright: 1800, attack: 0.04, wobble: 9, echo: 0.2, pan: -0.25 });
+          else if (keyStyle === "arp") tone("triangle", hz(m), off(loose() + i * stepS * 0.18), 0.3, 0.012 * lv * BAND, { bright: 2400, echo: 0.45, pan: -0.35 });
+          else tone("square", hz(m), off(loose()), 0.14, 0.011 * lv * BAND, { voice: "organ", bright: 1500, echo: 0.3, detune: 5, pan: -0.3 });
+        });
+      } else if (keyStyle === "skank" && plan.skankSteps.indexOf(s) >= 0) v.forEach(function(m) { tone("square", hz(m), off(loose()), 0.14, 0.011 * lv * BAND, { voice: "organ", bright: 1500, echo: ke(0.3), detune: 5, pan: -0.3 }); });
+      else if (keyStyle === "arp" && s % arpEvery === 0) {
+        const seq = plan.order.map(function(i) { return v[i]; }).concat([v[plan.order[0]] + 12]), m = seq[(s / arpEvery) % seq.length];
+        // A skipped arpeggio note skips only itself: the melodica still plays.
+        if (Math.random() >= 0.25) tone("triangle", hz(m), off(loose()), 0.3 * arpEvery / 2, 0.02 * lv * BAND, { bright: 2400, echo: ke(0.45), pan: -0.35 });
+      } else if (keyStyle === "organ" && (s === 0 || s === 8)) v.forEach(function(m) { tone("sine", hz(m), off(0), barS() * 0.45, 0.012 * lv * BAND, { voice: "organ", bright: 1800, attack: 0.08, wobble: 9, echo: ke(0.2), pan: -0.25 }); });
     }
     // Melodica: the call over two bars, the answer over the next two.
     if (section.melody > 0 && motif && part("melody")) {
       // Call (bars 0-1), space, answer (bars 4-5), space.
-      const phraseBar = section.barIndex % 8, line = phraseBar < 2 ? motif.call : motif.answer, pos = (phraseBar % 2) * 16 + s;
-      if (phraseBar % 4 >= 2 || (section.melody < 1 && phraseBar >= 4)) return;
+      const phraseBar = section.barIndex % 8, line = phraseBar < 2 ? motif.call : motif.answer, pos = (phraseBar % 2) * barLen + s;
+      // Coming home, the theme plays every bar of its strain (once revealed).
+      const whole = section.home && plan.theme !== null && themeStage() === 2;
+      if (!whole && (phraseBar % 4 >= 2 || (section.melody < 1 && phraseBar >= 4 && section.name !== "arc"))) return;
       // The theme: the tune of the rag's bar now sounding, at half speed.
       if (plan.theme !== null && themeVariant !== "motif") {
-        theme.cells[plan.theme].forEach(function(n) {
-          if (n[0] * 2 !== s) return;
+        // Unfinished: the phrase's first bar only, its opening notes, never its last.
+        let cell = theme.cells[plan.theme];
+        if (plan.fragment) cell = phraseBar % 2 ? [] : cell.slice(0, Math.min(3, cell.length - 1));
+        // Not yet revealed: the opening notes of each phrase, then its first bar.
+        else if (themeStage() === 0) cell = phraseBar % 2 ? [] : cell.slice(0, 3);
+        else if (themeStage() === 1) cell = phraseBar % 2 ? [] : cell;
+        cell.forEach(function(n) {
+          if (n[0] * theme.scale !== s) return;
           if (themeVariant === "sparse" && s % 8 !== 0 && Math.random() < 0.45) return;
-          tone("square", hz(n[1] + theme.octave), off(loose()), Math.max(1, n[2]) * 2 * stepS * 1.1, 0.022 * section.melody * BAND,
-            { bright: 1900, attack: 0.045, wobble: 11, detune: 5, echo: 0.5, cents: (Math.random() * 2 - 1) * 30 * tense, pan: 0.3 });
+          tone("square", hz(n[1] + theme.octave), off(loose()), Math.max(1, n[2]) * theme.scale * stepS * 1.1, 0.022 * section.melody * BAND,
+            { voice: "melodica", bright: 1900, attack: 0.045, wobble: 11, detune: 5, echo: 0.5, pan: 0.3 });
         });
         return;
       }
@@ -1467,7 +1807,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
         if (n.step !== pos) return;
         let m = degMidi(n.deg); if (pos % 8 === 0 || plan.theme !== null) m = toChord(m);
         tone("square", hz(m), off(loose()), n.len * stepS * 1.2, 0.022 * section.melody * BAND,
-          { bright: 1900, attack: 0.045, wobble: 11, detune: 5, echo: 0.5, cents: (Math.random() * 2 - 1) * 30 * tense, pan: 0.3 });
+          { voice: "melodica", bright: 1900, attack: 0.045, wobble: 11, detune: 5, echo: 0.5, pan: 0.3 });
       });
     }
   }
@@ -1508,8 +1848,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     r.bass.forEach(function(n) {
       if (n[0] !== pos) return;
       let m = n[1]; while (m > 47) m -= 12; while (m < 33) m += 12;
-      if (part("bass")) tone("sawtooth", hz(m), off(loose()), n[2] * stepS * 1.1, 0.07 * BAND,
-        { bright: 700, detune: 4, wobble: 2, echo: 0, attack: 0.01, cents: (Math.random() * 2 - 1) * 25 * tense, pan: -0.05 });
+      if (part("bass")) tone("sawtooth", hz(m), off(0), n[2] * stepS * 1.1, 0.07 * BAND,
+        { voice: "bass", bright: 700, detune: 4, wobble: 2, echo: 0, attack: 0.01, pan: -0.05 });
     });
     r.chords.forEach(function(c) {
       if (c[0] !== pos) return;
@@ -1517,13 +1857,13 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       chord = { name: "rag", mood: 0, notes: c[1].slice() };
       if (part("keys")) c[1].forEach(function(m) {
         while (m < 55) m += 12; while (m > 72) m -= 12;
-        tone("square", hz(m), off(loose()), 0.14, 0.009 * BAND, { bright: 1500, echo: 0.25, detune: 5, pan: -0.3 });
+        tone("square", hz(m), off(loose()), 0.14, 0.009 * BAND, { voice: "organ", bright: 1500, echo: 0.25, detune: 5, pan: -0.3 });
       });
     });
     if (part("melody")) r.melody.forEach(function(n) {
       if (n[0] !== pos) return;
       tone("square", hz(n[1] + section.octave), off(loose()), Math.max(1, n[2]) * stepS * 1.1, 0.024 * BAND,
-        { bright: 1900, attack: 0.03, wobble: 9, detune: 5, echo: 0.4, cents: (Math.random() * 2 - 1) * 30 * tense, pan: 0.3 });
+        { voice: "melodica", bright: 1900, attack: 0.03, wobble: 9, detune: 5, echo: 0.4, pan: 0.3 });
     });
   }
 
@@ -1533,11 +1873,42 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     if (!ctx.createStereoPanner) return dest;
     const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan || 0)); p.connect(dest); return p;
   }
+  // Each band instrument's own voice (owner, 2026-12-21, after a review:
+  // "not more realistic, more individual"), while the experiment is on:
+  // - melodica: a reed's harmonics (odd ones strong, even ones there), a
+  //   breath of air at the start, a small scoop up into the pitch, and the
+  //   note held while the air lasts instead of fading at once;
+  // - organ: drawbars (8', 4', 2 2/3', 2', 1 3/5', 1'), a key click, a
+  //   rotary shimmer (a slow tremolo), held flat and let go at once;
+  // - bass: three soft harmonics, a slower attack and a filter that opens
+  //   only a little: round, not buzzing.
+  const VOICE_HARMONICS = {
+    melodica: [1, 0.42, 0.62, 0.22, 0.38, 0.12, 0.22, 0.08, 0.12, 0.05],
+    organ: [1, 0.8, 0.55, 0.38, 0.22, 0.18, 0, 0.14],
+    bass: [1, 0.32, 0.1, 0.03]
+  };
+  // Each voice's level against the plain one's, so the band's balance stays:
+  // a held note carries more than a fading one (measured with
+  // tools/band-voices.cjs, the mean level of each phrase within 1 dB).
+  const VOICE_TRIM = { melodica: 0.85, organ: 0.6, bass: 0.45 };
+  let voiceWaves = null, tapNode = null;
+  function voiceWave(v) {
+    if (!voiceWaves || voiceWaves.ctx !== ctx) voiceWaves = { ctx: ctx };
+    if (!voiceWaves[v]) {
+      const h = VOICE_HARMONICS[v], re = new Float32Array(h.length + 1), im = new Float32Array(h.length + 1);
+      h.forEach(function(a, i) { im[i + 1] = a; });
+      voiceWaves[v] = ctx.createPeriodicWave(re, im);
+    }
+    return voiceWaves[v];
+  }
+  function voiceOf(opt) { return opt.voice && VOICE_HARMONICS[opt.voice] && ctx.createPeriodicWave && option("voices") ? opt.voice : null; }
   // One note: two voices a few cents apart, a slight tape wobble, a filter
   // that closes as it fades; opt: bright, detune, wobble, attack, echo, pan,
-  // bend (semitones it slides by over the note).
+  // bend (semitones it slides by over the note), voice (above).
   function tone(type, f, at, len, peak, opt) {
     opt = opt || {};
+    const voice = voiceOf(opt);
+    if (voice) { voiced(voice, f, at, len, peak, opt); return; }
     const t = now() + (at || 0), g = ctx.createGain(), filt = ctx.createBiquadFilter(), out = panner(opt.pan);
     filt.type = "lowpass"; filt.Q.value = 0.8;
     const bright = (opt.bright || 2600) * climate.bright;
@@ -1564,6 +1935,104 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     filt.connect(g); g.connect(out);
     const e = fxDepth > 0 ? fxEcho : echo;
     if (e && opt.echo !== 0) { const s = ctx.createGain(); s.gain.value = opt.echo || 0.35; g.connect(s); s.connect(e); }
+  }
+  // A note in an instrument's own voice (VOICE_HARMONICS): the same two
+  // detuned oscillators, tape wobble, pan and echo as tone(), its own
+  // wave, envelope and touch. Never louder than tone()'s peak.
+  function voiced(voice, f, at, len, peak, opt) {
+    peak *= VOICE_TRIM[voice];
+    const t = now() + (at || 0), g = ctx.createGain(), filt = ctx.createBiquadFilter(), out = panner(opt.pan);
+    g.gain.value = 0;
+    filt.type = "lowpass"; filt.Q.value = voice === "bass" ? 0.5 : 0.7;
+    const bright = (opt.bright || 2600) * climate.bright;
+    if (voice === "bass") {
+      // Opens a little over the attack, then closes: no click, no buzz.
+      filt.frequency.setValueAtTime(bright * 0.45, t); filt.frequency.linearRampToValueAtTime(bright * 0.8, t + 0.05);
+      filt.frequency.exponentialRampToValueAtTime(Math.max(180, bright * 0.35), t + len);
+    } else {
+      filt.frequency.setValueAtTime(bright, t); filt.frequency.exponentialRampToValueAtTime(Math.max(400, bright * (voice === "organ" ? 0.8 : 0.55)), t + len);
+    }
+    const wob = ctx.createOscillator(), wd = ctx.createGain();
+    wob.frequency.value = 5.2; wd.gain.value = opt.wobble == null ? 5 : opt.wobble;
+    wob.connect(wd);
+    const spread = opt.detune == null ? 7 : opt.detune, end = t + len + 0.08;
+    (spread === 0 ? [0] : [-spread, spread]).forEach(function(c) {
+      const o = ctx.createOscillator();
+      o.setPeriodicWave(voiceWave(voice));
+      o.frequency.setValueAtTime(f, t);
+      o.detune.setValueAtTime(c + (opt.cents || 0) - (voice === "melodica" ? 22 : 0), t);
+      // The melodica's scoop: a little flat as the air starts, up to pitch.
+      if (voice === "melodica") o.detune.linearRampToValueAtTime(c + (opt.cents || 0), t + 0.07);
+      wd.connect(o.detune);
+      o.connect(filt); o.start(t); o.stop(end);
+    });
+    wob.start(t); wob.stop(end);
+    // The envelope: 0.0001 -> peak -> held -> 0.0001, each instrument its own.
+    const hold = voice === "organ" ? 1 : voice === "melodica" ? 0.7 : 0.55;
+    const att = voice === "organ" ? 0.004 : voice === "melodica" ? 0.05 : 0.03;
+    const rel = voice === "organ" ? 0.03 : voice === "melodica" ? 0.09 : 0.12;
+    const top = t + Math.min(att, len * 0.4), off = Math.max(top + 0.01, t + len - rel);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, top);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0001, peak * hold), Math.min(off, top + 0.12));
+    g.gain.setValueAtTime(Math.max(0.0001, peak * hold), off);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + len + 0.02);
+    filt.connect(g);
+    if (voice === "organ") {
+      // The rotary shimmer: a slow tremolo, about a tenth deep.
+      const trem = ctx.createGain(), lfo = ctx.createOscillator(), depth = ctx.createGain();
+      trem.gain.value = 0.9; lfo.frequency.value = 5.8; depth.gain.value = 0.1;
+      lfo.connect(depth); depth.connect(trem.gain); g.connect(trem); trem.connect(out);
+      lfo.start(t); lfo.stop(end);
+    } else g.connect(out);
+    // A breath (melodica) or a key click (organ): a few ms of filtered
+    // noise at the start, well under the note.
+    if ((voice === "melodica" || voice === "organ") && noise) {
+      const src = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), ng = ctx.createGain();
+      // Silent from the start: a gain is 1 until its first event, and a
+      // buffer started between samples let one sample of noise through at
+      // full level (a 0.001 click measured at 0.11; 2026-12-21).
+      ng.gain.value = 0;
+      src.buffer = noise; bp.type = "bandpass";
+      bp.frequency.value = voice === "organ" ? 3200 : Math.min(4000, f * 3); bp.Q.value = voice === "organ" ? 1.5 : 0.9;
+      const d = voice === "organ" ? 0.012 : 0.09, np = peak * (voice === "organ" ? 0.35 : 0.3);
+      ng.gain.setValueAtTime(0.0001, t); ng.gain.exponentialRampToValueAtTime(np, t + d * 0.3); ng.gain.exponentialRampToValueAtTime(0.0001, t + d);
+      src.connect(bp); bp.connect(ng); ng.connect(out); src.start(t, Math.random() * 0.5); src.stop(t + d + 0.02);
+    }
+    const e = fxDepth > 0 ? fxEcho : echo;
+    if (e && opt.echo !== 0) { const s = ctx.createGain(); s.gain.value = opt.echo || 0.35; g.connect(s); s.connect(e); }
+  }
+  // A short fixed phrase per instrument, in D at 84 bpm (a step 0.18 s):
+  // the same calls and levels the band uses. Returns its length in seconds.
+  function audition(name) {
+    if (!ctx) return 0;
+    const st = 60 / 84 / 4, L = 0.5;  // BAND
+    if (name === "melodica") {
+      [[0, 74, 4], [4, 76, 2], [6, 78, 2], [8, 81, 6], [16, 79, 2], [18, 78, 2], [20, 76, 4], [24, 74, 8]].forEach(function(n) {
+        tone("square", hz(n[1]), 0.2 + n[0] * st, n[2] * st * 1.2, 0.022 * L, { voice: "melodica", bright: 1900, attack: 0.045, wobble: 11, detune: 5, echo: 0.5, pan: 0.3 });
+      });
+      return 0.2 + 34 * st;
+    }
+    if (name === "organ") {
+      const chords = [[62, 66, 69], [62, 67, 71], [61, 64, 69], [62, 66, 69]];
+      chords.forEach(function(c, b) {
+        [2, 6, 10, 14].forEach(function(k) { c.forEach(function(m) {
+          tone("square", hz(m), 0.2 + (b * 16 + k) * st, 0.14, 0.011 * L, { voice: "organ", bright: 1500, echo: 0.3, detune: 5, pan: -0.3 });
+        }); });
+      });
+      chords.forEach(function(c, b) { c.forEach(function(m) {
+        tone("sine", hz(m), 0.2 + (64 + b * 8) * st, 16 * st * 0.45 * 2, 0.012 * L, { voice: "organ", bright: 1800, attack: 0.08, wobble: 9, echo: 0.2, pan: -0.25 });
+      }); });
+      return 0.2 + 100 * st;
+    }
+    if (name === "bass") {
+      const line = [[0, 38, 3], [3, 38, 1], [6, 45, 2], [8, 38, 3], [11, 50, 1], [14, 45, 2]];
+      [0, 16, 32, 48].forEach(function(b, i) { line.forEach(function(n) {
+        tone("sawtooth", hz(n[1] + (i === 2 ? 5 : 0)), 0.2 + (b + n[0]) * st, n[2] * st * 1.1, 0.07 * L, { voice: "bass", bright: 700, detune: 4, wobble: 2, echo: 0, attack: 0.01, pan: -0.05 });
+      }); });
+      return 0.2 + 66 * st;
+    }
+    return 0;
   }
   function kick(at, peak, dest) {
     const t = now() + at, o = ctx.createOscillator(), g = ctx.createGain();
@@ -1854,8 +2323,11 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     if (musicNews && now() < musicNews.until) return musicNews.text;
     if (section.name === "rag" && ragNow) return tuneName(ragNow) + ", at its own tempo, bar " + bar;
     if (section.name === "hush") return "a rest, bar " + bar + " (silence)";
-    let text = section.name + " section, bar " + bar;
-    if (plan && plan.theme !== null && plan.theme !== undefined && theme) text += ", the map's theme " + tuneName(theme.rag) + " slowed down";
+    if (section.name === "afterglow") return "the afterglow after the first score to pass, bar " + bar + ": the pad alone on the home chord";
+    let text = (section.name === "arc" ? "the long arrangement" : section.name + " section") + (barLen === 12 ? " in 3/4" : "") + ", bar " + bar;
+    if (plan && plan.theme !== null && plan.theme !== undefined && theme)
+      text += ", the map's theme " + tuneName(theme.rag) + (plan.fragment ? " unfinished (trouble)" : section.reveal ? " revealed in full" : section.home ? " coming home" : " slowed down") +
+        (!plan.fragment && themeStage() < 2 ? (themeStage() === 0 ? ", its opening notes" : ", half of each phrase") + " (whole after " + Math.round(revealS() / 60) + " min of calm, " + Math.floor(calmS) + " s so far)" : "");
     else if (chord) text += ", chord " + chord.name + (CHORD_MOOD[chord.mood] ? " (" + CHORD_MOOD[chord.mood] + ")" : "");
     return text;
   }
@@ -1867,8 +2339,9 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       ? "waiting passengers are " + crowdOverdue.toFixed(1) + " headways past their buses in all" + (worst ? ", the longest " + worst.u.toFixed(1) + " headways at " + stopName(worst.stop) : "")
       : "no one waits longer than their bus's headway";
     const does = word === "calm" ? "major chords, in time; the map's tune can play"
-      : word === "uneasy" ? "towards minor chords, detuned and off the beat; no map's tune"
-      : "minor and borrowed chords, detuned, loose, drum hits dropping";
+      : themeOn() ? "the map's tune unfinished: its opening notes, its chords never resolving, a hesitant bass"
+      : word === "uneasy" ? "towards minor chords, off the beat; no map's tune"
+      : "minor and borrowed chords, loose, drum hits dropping";
     const way = Math.abs(aim - t) < 0.02 ? "" : aim > t ? ", getting worse" : ", easing";
     return word + " (" + t.toFixed(2) + way + "): " + set + ". So: " + does + ".";
   }
@@ -1891,6 +2364,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       const part = inc.part && inc.part !== "output" ? "the " + inc.part : "the output", rms = inc.part && inc.parts && inc.part !== "output" ? inc.parts[inc.part] : inc.rms;
       rows.push(["Guard", (incident ? (guardMuted ? "muted until a reload" : "muted for a moment") + ": " : "last time: ") + part + " ran away (" + (+rms).toFixed(3) + " RMS) at " + String(inc.at).slice(0, 19).replace("T", " ") + " UTC; saved as goodService.audioIncident"]);
     }
+    const heal = healed || savedHeal();
+    if (heal) rows.push(["Gains", (healed ? "" : "last time: ") + "the " + heal.gain + " stood at " + (+heal.value).toFixed(3) + " (most " + (+heal.most).toFixed(3) + "), put back at " + String(heal.at).slice(0, 19).replace("T", " ") + " UTC, " + Math.round(heal.time) + " s into the sound" + (heal.count > 1 ? ", " + heal.count + " times" : "") + "; saved as goodService.audioHeal"]);
     rows.forEach(function(l) {
       const row = document.createElement("div"), b = document.createElement("b");
       b.textContent = l[0] + ": "; b.style.color = "var(--text)"; b.style.fontWeight = "600";
@@ -1928,26 +2403,38 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     // A newly computed final score's tier (null below the pass line). A
     // better tier resolves the music home to the key's major chord.
     // A map opened (again): a new visit, so its first tier stings again.
-    visit: function() { tierKey = null; lastTier = null; },
+    // Reopening a map hides its tune again, and a medal's rag still queued
+    // for the map left behind is dropped, one playing ends at the next bar:
+    // either would play the tune whole before its reveal (review of #486).
+    visit: function() {
+      tierKey = null; lastTier = null; afterglowDue = false; resetReveal();
+      if (nextSection === "rag") nextSection = null;
+      if (section && section.name === "rag") sectionBar = section.len;
+    },
     tier: function(tier) {
       const key = mapKeyNow();
-      if (key !== tierKey) { tierKey = key; lastTier = null; }  // its own key: watch() reads the new map's theme on mapKey
+      if (key !== tierKey) { tierKey = key; lastTier = null; afterglowDue = false; }  // its own key: watch() reads the new map's theme on mapKey
       const better = (TIER_RANK[tier] || 0) > (TIER_RANK[lastTier] || 0);
+      if (better && !lastTier) afterglowDue = true;  // the first tier this visit
       if (better) lastTier = tier;  // the highest this visit: silver, a pass, silver again is one sting (review of #456)
       if (!better) return;
+      revealed = true; revealing = false;  // the medal plays the map's tune in full
       holdChord(CHORDS[0], 0.15);
       // The map's rag is the reward, right after the sting.
       if (themeOn() && part("rag")) { nextSection = "rag"; if (section) sectionBar = section.len; lastRagAt = now(); }
       else if (tier === "gold") nextSection = "ride";
       cue("tier-" + tier, function() {
-        const D5 = 74, notes = tier === "gold" ? [D5, D5 + 4, D5 + 7, D5 + 12, D5 + 9, D5 + 14] : tier === "silver" ? [D5, D5 + 4, D5 + 7, D5 + 9] : [D5, D5 + 7, D5 + 9];
+        // STING, at the band's level (owner, 2026-12-23: "the pass sounds
+        // are too loud compared to the rest of the game audio").
+        // Gold, its notes overlapping four deep over a kick, at 0.6 of that.
+        const L = STING * (tier === "gold" ? 0.6 : 1), D5 = 74, notes = tier === "gold" ? [D5, D5 + 4, D5 + 7, D5 + 12, D5 + 9, D5 + 14] : tier === "silver" ? [D5, D5 + 4, D5 + 7, D5 + 9] : [D5, D5 + 7, D5 + 9];
         const step = 0.12;
-        notes.forEach(function(m, i) { tone("sawtooth", hz(m), i * step, 0.42, 0.075, { bright: 2400 }); tone("sine", hz(m + 12), i * step, 0.18, 0.02, { detune: 0, echo: 0 }); });
+        notes.forEach(function(m, i) { tone("sawtooth", hz(m), i * step, 0.42, 0.075 * L, { bright: 2400 }); tone("sine", hz(m + 12), i * step, 0.18, 0.02 * L, { detune: 0, echo: 0 }); });
         if (tier === "gold") {
-          for (let i = 0; i < notes.length; i++) { if (i % 2 === 0) kick(i * step, 0.22); hat(i * step + step / 2, 0.05); }
+          for (let i = 0; i < notes.length; i++) { if (i % 2 === 0) kick(i * step, 0.22 * L); hat(i * step + step / 2, 0.05 * L); }
           const end = notes.length * step;
-          [D5, D5 + 4, D5 + 7, D5 + 14].forEach(function(m) { tone("triangle", hz(m), end, 1.8, 0.05, { attack: 0.04, bright: 3000, echo: 0.4 }); });
-          kick(end, 0.25);
+          [D5, D5 + 4, D5 + 7, D5 + 14].forEach(function(m) { tone("triangle", hz(m), end, 1.8, 0.05 * L, { attack: 0.04, bright: 3000, echo: 0.4 }); });
+          kick(end, 0.25 * L);
         }
       }, "score");
     },
@@ -1987,10 +2474,17 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     // The guard: the last runaway it muted (or the one kept from an earlier
     // visit), its output level now, and a test runaway for the check.
     incident: function() { return incident || savedIncident(); },
-    guard: function() { return { rms: outputRms(), parts: partLevels(), muted: guardMuted, gain: master ? master.gain.value : null, knee: CEILING_KNEE, max: CEILING_MAX,
+    guard: function() { return { rms: outputRms(), parts: partLevels(), checks: Object.assign({}, loudChecks), muted: guardMuted, gain: master ? master.gain.value : null, knee: CEILING_KNEE, max: CEILING_MAX,
       curve: ceiling ? [0.25, 0.5, 0.75, 1].map(function(x) { const c = ceiling.curve; return c[Math.round((x + 1) / 2 * (c.length - 1))]; }) : null }; },
     // kind: "left" (one channel only) or "opposite" (the channels in opposite phase); a mono one otherwise.
     // "pad": the pad's own level runs away (amp added to its bus's gain).
+    // The last gain put back (healGains), and a test: the pad's bus set far
+    // above its most, as in the owner's record of 2026-12-20.
+    heal: function() { return healed || savedHeal(); },
+    // The watchdog's ticks so far, and the sound's clock (for the check).
+    ticks: function() { return watchTicks; },
+    time: function() { return now(); },
+    strayTest: function(v) { if (!padBus) return; padBus.gain.cancelScheduledValues(0); padBus.gain.setValueAtTime(v, now()); },
     runawayTest: function(amp, kind) {
       if (!ctx) return;
       if (kind === "pad") {
@@ -2012,6 +2506,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     option: option,
     part: part,
     section: function() { return section ? section.name : null; },
+    sectionBar: function() { return section ? sectionBar : 0; },  // for checks: bars played in the section
     // For checks: "bossa" or "swing" while the band plays a theme's groove, else "band".
     groove: function() { return plan && plan.style || "band"; },
     // For checks: bars that failed, and a long calm as if no rag had played
@@ -2020,6 +2515,24 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     // For checks: the last door closing (still dwelling, boarders not yet on, ms before it may leave).
     doorClose: function() { return lastDoorClose; },
     longCalm: function() { lastRagAt = -1e9; lastTenseAt = -1e9; },
+    // For the checks: hold the mood's target (null lets the crowd set it
+    // again), and the developer line's music text.
+    moodHold: function(v) { moodHold = v == null ? null : Math.max(0, Math.min(1, Number(v) || 0)); },
+    music: function() { return musicText(); },
+    // For checks: the theme's reveal; `calm` sets the calm seconds so far.
+    reveal: function(calm) { if (calm != null) { calmS = Number(calm) || 0; if (calmS >= revealS()) revealing = true; } return { stage: themeStage(), calm: calmS, need: revealS(), revealed: revealed, revealing: revealing }; },
+    // The tune credited for the map now open (even before the sound starts).
+    themeTune: function() { const r = themeTune(); return r ? { id: r.id, title: r.title, composer: r.composer || null, year: r.year || null } : null; },
+    // For listening rounds (tools/band-voices.cjs): a fixed phrase on one
+    // instrument, played as the band plays it (the voice follows the
+    // experiment's switch), and a stream of the whole output to record.
+    audition: function(name) { return audition(name); },
+    // For listening rounds and checks: play as if in this climate (null: the map's own again).
+    // A new section starts at the next bar, so the arrangement is heard at once.
+    climate: function(id) { if (id && CLIMATE[id]) { climate = CLIMATE[id]; climateId = id; retime(); } else readClimate(); if (section && section.name !== "rag") sectionBar = section.len; return climateId; },
+    arrangement: function() { const a = arrangement(); return a ? climateId : null; },
+    // One tap, after the soft ceiling: what the speakers get.
+    tap: function() { if (!ctx || !ctx.createMediaStreamDestination) return null; if (!tapNode || tapNode.context !== ctx) { tapNode = ctx.createMediaStreamDestination(); ceiling.connect(tapNode); } return tapNode.stream; },
     update: update,
     enabled: enabled,
     state: function() { return ctx ? ctx.state : "none"; },
@@ -2049,7 +2562,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   const UNSERVED_WAIT_MIN = 10;
   function watch() {
     const key = mapKeyNow();
-    if (key !== mapKey) { mapKey = key; firstSeen = new Map(); readClimate(); readTheme(); }
+    if (key !== mapKey) { mapKey = key; firstSeen = new Map(); resetReveal(); readClimate(); readTheme(); }
     let nowMin, live;
     try { nowMin = gameMinutes(); live = routes.filter(function(r) { return r.buses > 0 && !r.retiring; }); } catch (e) { return; }
     const headway = {};
@@ -2078,7 +2591,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       }
     } catch (e) {}
     firstSeen = nextSeen; crowds = next; crowdOverdue = overdue;
-    moodTarget = 1 - Math.exp(-overdue / OVERDUE_SCALE);
+    moodTarget = moodHold !== null ? moodHold : 1 - Math.exp(-overdue / OVERDUE_SCALE);
   }
 
   // ---- The volumes ------------------------------------------------------------
@@ -2162,6 +2675,20 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     if (!row || document.getElementById("audioMusicVolumeInput")) return;
     addExperiments();
     const music = volumeRow("music", "Music", "A small band that turns uneasy as passengers wait longer than their buses' headways. 0 is off.");
+    // The map's tune, kept up to date while the panel is open (a new map, a theme switch).
+    const credit = document.createElement("span");
+    credit.className = "setting-desc"; credit.id = "audioMusicCredit";
+    // Written only when it changes (a selection in it survives), and not while Settings is closed.
+    const showCredit = function() {
+      if (!credit.isConnected && credit.dataset.shown) { clearInterval(creditTimer); return; }
+      if (credit.dataset.shown && !music.offsetParent) return;
+      credit.dataset.shown = "1";
+      const t = creditText();
+      if (credit.textContent !== t) credit.textContent = t;
+      if (credit.hidden !== !t) credit.hidden = !t;
+    };
+    const creditTimer = setInterval(showCredit, 1000);
+    music.querySelector(".setting-text").appendChild(credit); showCredit();
     const effects = volumeRow("effects", "Effects", "The traffic, the crowds waiting at the stops, the buses' doors and the sounds of your edits. 0 is off.");
     row.parentNode.insertBefore(music, row.nextSibling);
     row.parentNode.insertBefore(effects, music.nextSibling);
@@ -2216,7 +2743,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       const b = document.createElement("button");
       b.type = "button"; b.id = id; b.textContent = label; b.setAttribute("aria-label", aria);
       b.style.cssText = "width:32px;height:32px;padding:0;margin:0;border:1px solid var(--border);border-radius:0;background:transparent;color:var(--text);font:600 15px/1 var(--sans);cursor:pointer";
-      b.onclick = function() { if (window.GoodServiceProgress) GoodServiceProgress.saveSetting(o.setting, o.read() + d); show(); if (o.after) o.after(o.read()); };
+      b.onclick = function() { const v = o.read() + d; if (window.GoodServiceProgress) GoodServiceProgress.saveSetting(o.setting, o.save ? o.save(v) : v); show(); if (o.after) o.after(o.read()); };
       return b;
     };
     const down = step("\u2212", -1, o.id + "Down", o.lower), up = step("+", 1, o.id + "Up", o.higher);
@@ -2240,7 +2767,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // The theme tune: the map's own, or any of them, played at once.
   function themeRow() {
     return stepperRow({ id: "soundThemeTune", setting: THEME_SETTING, name: "Theme tune",
-      read: themePick, min: 0, max: rags().length, lower: "Previous theme tune", higher: "Next theme tune",
+      read: themePick, save: function(v) { return v > 0 && rags()[v - 1] ? rags()[v - 1].id : 0; },
+      min: 0, max: rags().length, lower: "Previous theme tune", higher: "Next theme tune",
       label: function(v) { return v ? String(v) : "Map"; },
       describe: function(v) { return v ? tuneName(rags()[v - 1]) + ". Plays now; the band follows it." : "Each map's own tune. A higher number tries another on every map."; },
       after: function() { readTheme(); if (ctx && section && themeOn() && part("rag")) { nextSection = "rag"; sectionBar = section.len; lastRagAt = now(); } } });

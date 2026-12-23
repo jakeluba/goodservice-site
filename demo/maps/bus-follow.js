@@ -176,6 +176,7 @@
 
   function onStopTile(svg, clientX, clientY) {
     try {
+      if (window.schematicTapStop && window.schematicTapStop(clientX, clientY)) return true;
       const tile = clientToTile(svg, clientX, clientY);
       return !!(tile && STOP_TILE_TO_NAME && STOP_TILE_TO_NAME[tile[0] + "," + tile[1]]);
     } catch (err) { return false; }

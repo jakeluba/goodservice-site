@@ -67,6 +67,9 @@
       "#gameMenu .line.across .stops{justify-content:center}",
       "#gameMenu .stop{width:26px;height:26px;padding:0;border:0;background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center}",
       "#gameMenu .stop:disabled{cursor:default}",
+      // A passed map's best efficiency under its mark, readable without a
+      // hover (touch has none). Percent only (owner, 2026-12-22).
+      "#gameMenu .stop.has-pct{height:auto;flex-direction:column;gap:1px}#gameMenu .stop .pct{font:600 9px/1 var(--sans);font-variant-numeric:tabular-nums;color:var(--muted);white-space:nowrap;letter-spacing:-.02em}",
       "#gameMenu .stop:focus-visible{outline:2px solid var(--accent);outline-offset:1px}",
       "#gameMenu .menu-tip{position:absolute;pointer-events:none;background:var(--panel-2);border:1px solid var(--border);border-left:3px solid var(--accent);",
       "padding:6px 10px;font:600 12px var(--sans);white-space:nowrap;display:none}",
@@ -137,12 +140,17 @@
     return svg;
   }
   const TIER_WORD = { gold: "Gold", silver: "Silver", pass: "Pass" };
+  // A passed map's best efficiency ("97.2%", "100%" for gold), or "".
+  function bestPct(m) {
+    if (!TIER_WORD[m.state]) return "";
+    if (m.state === "gold") return "100%";
+    const par = read(function() { return LEVEL_POOLS[m.index][0].parWitness.score; }, null);
+    return Number.isFinite(par) && m.best ? (Math.min(99.9, Math.floor(1000 * par / m.best + 1e-9) / 10)).toFixed(1) + "%" : "";
+  }
   function stopLabel(m, k) {
     if (m.state === "lock") return "Map " + (k + 1) + " · locked";
     if (m.state === "next") return "Map " + (k + 1) + " · play next";
-    const par = read(function() { return LEVEL_POOLS[m.index][0].parWitness.score; }, null);
-    const pct = m.state === "gold" ? "100%" :
-      (Number.isFinite(par) && m.best ? (Math.min(99.9, Math.floor(1000 * par / m.best + 1e-9) / 10)).toFixed(1) + "%" : "");
+    const pct = bestPct(m);
     return "Map " + (k + 1) + " · " + TIER_WORD[m.state] + (pct ? " " + pct : "");
   }
 
@@ -373,6 +381,12 @@
         const label = "Level " + (i + 1) + ", " + stopLabel(m, k);
         b.setAttribute("aria-label", label);
         b.appendChild(mark(m.state, 9));
+        const pct = bestPct(m);
+        if (pct) {
+          const p = document.createElement("span");
+          p.className = "pct"; p.textContent = pct; p.setAttribute("aria-hidden", "true");
+          b.classList.add("has-pct"); b.appendChild(p);
+        }
         b.disabled = m.state === "lock";
         const showTip = function() {
           tip.textContent = stopLabel(m, k);

@@ -21,7 +21,7 @@
   const BUS_SEAT_GAP_PX = 0.9;     // interior margin around the seat grid
   const BUS_SIDE_PX = 1.0;         // frame along the sides
   const BUS_FRONT_PX = 2.8;        // frame at the front, before its rounding
-  const BUS_REAR_PX = 2.4;         // straight rear bar, lighter than the front
+  const BUS_REAR_PX = 3.8;         // straight rear bar, heavier than the front (T1)
   const BUS_FRONT_BULGE = 0.35;    // depth of the rounded front / bus half-width
   const BUS_FRONT_INNER_BULGE = 0.3;
   const BUS_INTERIOR_BASE = [28, 33, 28], BUS_INTERIOR_TINT = 0.24;
@@ -39,6 +39,10 @@
   // same ratio.
   const SCHEMATIC_STOP_LONG_PX = 44, SCHEMATIC_STOP_SHORT_PX = 17, SCHEMATIC_STOP_CORNER_PX = 2;
   const SCHEMATIC_STOP_MAX_SHORT = 30;
+  // How far outside a drawn stop marker a tap still means that stop, in
+  // screen px (owner, 2026-12-23). Half of it while a route is being drawn,
+  // when the street beside a stop is a target of its own.
+  const STOP_TAP_REACH_TOUCH_PX = 12, STOP_TAP_REACH_MOUSE_PX = 4;
   const SCHEMATIC_ROUTE_LINE_PX = 4.5, SCHEMATIC_ROUTE_CASING_PX = 7;
   const SCHEMATIC_LANE_OFFSET_PX = 6.5, SCHEMATIC_LANE_OFFSET_MIN = 9, SCHEMATIC_LANE_OFFSET_MAX = 18;
 
@@ -72,7 +76,7 @@
   function sceneryFade(t) { const u = 1 - clamp(t, 0, 1); return 1 - u * u; }
   function smooth(e0, e1, x) { const u = clamp((x - e0) / (e1 - e0), 0, 1); return u * u * (3 - 2 * u); }
 
-  // Zoom-blend prototype (?zoomblend=1, off by default; docs/measurements/
+  // Zoom blend (on by default since 2026-12-22, ?zoomblend=0 off; docs/measurements/
   // zoom-blend/NOTES.md). maps/map-view-controls.js turns zooming out past
   // the whole-map fit into t, 0 (realistic) to 1 (schematic), and calls
   // window.schematicBlend.set(t). At t = 1 this is the schematic view itself;
@@ -158,12 +162,13 @@
       #mapWrap.schematic-mode #mapDynamic .private-cars{display:none!important}
       /* Zoom-blend prototype: the in-between state. */
       #mapZoomBlendBase{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;z-index:1}
-      #mapWrap.zoom-blend #mapZoomBlendBase{display:block;will-change:opacity}
+      #mapWrap.zoom-blend #mapZoomBlendBase{display:block;will-change:opacity,transform}
       #mapWrap.zoom-blend #mapSchematicTransit{display:block}
       #mapZoomBlendGesture{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;z-index:1;shape-rendering:geometricPrecision}
       #mapSchematicTransit.zb-scale *,#mapZoomBlendGesture.zb-scale *{vector-effect:none!important}
       #mapSchematicTransit.zb-bitmap-on > :not(.zb-bitmap){display:none!important}
-      #mapZoomBlendVeil{position:absolute;inset:0;background:var(--bg,#111310);opacity:0;pointer-events:none;will-change:opacity}
+      #mapZoomBlendVeil{position:absolute;inset:0;background:var(--bg,#111310);opacity:0;pointer-events:none;will-change:opacity;display:none}
+      #mapWrap.zoom-blend #mapZoomBlendVeil{display:block}
       #mapWrap.zoom-blend #mapDynamic{z-index:2}
       #mapWrap.zoom-blend .schematic-bus-body,#mapWrap.zoom-blend .schematic-bus-frame{stroke:none!important;shape-rendering:geometricPrecision}
       #mapWrap.zoom-blend #mapDynamic .schematic-bus-passenger-dot{stroke:var(--bg,#111310)!important;stroke-width:var(--schematic-bus-dot-outline-w,${BUS_DOT_OUTLINE_PX}px)!important;vector-effect:non-scaling-stroke}
@@ -701,8 +706,14 @@
       if (!ZOOM_BLEND || gesture) return;
       // Blend: the traffic lights and the cars fade out early.
       const o = blending() ? (1 - smooth(0, .55, blendT)).toFixed(3) : "";
+      // Faded right out they are not drawn at all: at no opacity each car
+      // sheet and light picture was still a layer of its own, 19 layers on a
+      // phone at the schematic end (tools/check-map-layers.cjs allows 14).
+      const d = o !== "" && Number(o) < .005 ? "none" : "";
       [g, dyn.querySelector(".private-cars")].forEach(function(el) {
-        if (el && el.style.opacity !== o) el.style.opacity = o;
+        if (!el) return;
+        if (el.style.opacity !== o) el.style.opacity = o;
+        if (el.style.display !== d) el.style.display = d;
       });
     }
 
@@ -751,10 +762,12 @@
 
     // Map labels in schematic view (owner, 2026-12-07: "feel free to change
     // the label size"). Place names lead and stop codes follow: the codes are
-    // smaller and muted. Both shrink a little on maps shown small, never
-    // below LABEL_MIN of the GUI size. The base is the GUI-sized map text
-    // (--map-text-user-size, syncMapTextScreenSize), in map units.
-    const LABEL_PLACE = 1.0, LABEL_CODE = 0.85, LABEL_MIN = 0.85;
+    // smaller and muted. The base is the map text (--map-text-user-size,
+    // syncMapTextScreenSize), in map units, which already shrinks a little
+    // on maps shown small, to 85% of the GUI size at most
+    // (mapIconZoomFactor, owner 2026-12-23); its own shrink here would count
+    // that twice.
+    const LABEL_PLACE = 1.0, LABEL_CODE = 0.85;
     const labelStyle = document.createElement("style");
     labelStyle.id = "schematicLabelSizes";
     document.head.appendChild(labelStyle);
@@ -764,7 +777,7 @@
       const base = layer && layer.style && typeof layer.style.getPropertyValue === "function" ?
         parseFloat(layer.style.getPropertyValue("--map-text-user-size")) : NaN;
       if (!(base > 0)) return;
-      const f = Math.max(LABEL_MIN, Math.sqrt(sizeFactor(scale)));
+      const f = 1;
       const t = viewT();
       const key = base.toFixed(4) + "|" + f.toFixed(3) + "|" + t.toFixed(3);
       if (key === labelKey) return;
@@ -872,6 +885,53 @@
     // A no-op (and false) while schematic mode isn't the active view, so a
     // realistic-mode drag never touches this layer at all.
     window.schematicModeEnabled = function() { return enabled; };
+    // The schematic view is on screen: by the button (blend off), or at the
+    // blend's schematic end. For the checks; the game's own drawing asks the
+    // two apart.
+    window.schematicViewShown = function() { return enabled || (ZOOM_BLEND && blendT >= 1); };
+    // The stop a tap at this screen point means in the schematic view, as its
+    // tile, or null: the drawn marker whose edge is nearest within reach (on
+    // overlapping markers, the nearest centre). The markers are drawn larger than the stop's own tile and shrink to
+    // a few px on a phone, so the tile under the finger is too strict. Just
+    // outside a marker, a bus nearer than the stop keeps its tap (follow).
+    // Asked by the click below, the press cue, the hover circle, bus follow
+    // and a tap on a route's line, so all of them agree.
+    let tapPointer = "mouse";
+    window.addEventListener("pointerdown", function(e) { tapPointer = e.pointerType || "mouse"; }, true);
+    window.schematicTapStop = function(clientX, clientY, pointerType) {
+      if (!window.schematicDragLook()) return null;
+      const p = clientToSvgPoint(map, clientX, clientY), s = screenScale();
+      if (!p) return null;
+      let drawingNow = false;
+      try { drawingNow = !!drawing; } catch (_) {}
+      const reach = ((pointerType || tapPointer) === "mouse" ? STOP_TAP_REACH_MOUSE_PX : STOP_TAP_REACH_TOUCH_PX) * (drawingNow ? .5 : 1);
+      let best = null;
+      overlay.querySelectorAll(".schematic-stop[data-stop-id]").forEach(function(el) {
+        const n = function(name) { return Number(el.getAttribute(name)); };
+        const w = n("width") / 2, h = n("height") / 2;
+        const dx = Math.abs(p.x - n("x") - w), dy = Math.abs(p.y - n("y") - h);
+        const edge = Math.hypot(Math.max(0, dx - w), Math.max(0, dy - h)) * s, centre = Math.hypot(dx, dy) * s;
+        if (edge > reach || (best && (edge > best.edge || (edge === best.edge && centre >= best.centre)))) return;
+        best = { id: el.getAttribute("data-stop-id"), edge: edge, centre: centre };
+      });
+      const tile = best && GRID_NODES[best.id];
+      if (!tile) return null;
+      if (best.edge > 0 && !drawingNow && window.GoodServiceBusFollow) {
+        const bus = window.GoodServiceBusFollow.busAt(clientX, clientY);
+        if (bus && Math.hypot(bus.drawnAt.x - p.x, bus.drawnAt.y - p.y) * s < best.centre) return null;
+      }
+      return [tile[0], tile[1]];
+    };
+    // Capture: before the map's own handlers, which read the tile under the
+    // point. A pan's click never gets here (maps/map-view-controls.js).
+    map.addEventListener("click", function(e) {
+      if (e.button !== 0 || (e.target && e.target.closest && e.target.closest(".stop-marker"))) return;
+      const tile = window.schematicTapStop(e.clientX, e.clientY, e.pointerType);
+      if (!tile) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      handleMapTileClick(tile[0], tile[1], map);
+    }, true);
     window.zoomBlendT = function() { return blending() ? blendT : 0; };
     // The screen scale a blend gesture froze its drawing at, or null.
     window.zoomBlendFrozenScale = function() { return gesture ? gesture.scale : null; };

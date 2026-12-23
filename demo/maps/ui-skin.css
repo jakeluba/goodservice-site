@@ -19,7 +19,7 @@ button,input,select,textarea{font:inherit}
 #statusLine{border-bottom:0!important;color:var(--muted)!important;font-family:var(--sans)!important;letter-spacing:.005em!important}
 h1{margin:0!important;color:var(--text)!important;font-family:var(--display)!important;font-weight:610!important;letter-spacing:-.025em!important;line-height:1!important;text-transform:none!important}
 .accent{color:var(--text)!important}.row{gap:9px!important}
-.card-title,#solutionHistoryLabel{color:var(--text)!important;font-family:var(--display)!important;font-size:14px!important;font-weight:580!important;letter-spacing:0!important;line-height:1.2!important;text-transform:none!important}
+.card-title{color:var(--text)!important;font-family:var(--display)!important;font-size:14px!important;font-weight:580!important;letter-spacing:0!important;line-height:1.2!important;text-transform:none!important}
 .remaining-label,.par-line,.hint,.od-section-title,.od-path{color:var(--muted)!important}
 .remaining-label{font-family:var(--sans)!important;font-size:12px!important}.hint{font-family:var(--sans)!important;font-size:var(--ui-small-text-size)!important;line-height:1.45!important}.par-line{font-size:12px!important}
 .icon-btn,.score-chip,.info-panel,.budget-btn,.action-btn,.chip,.chip button,.score-dist-chart,.clock-badge,.debug-toggle-btn,.solution-history-card,.od-edge-bar-wrap,.score-dist-swatch{border-radius:0!important;box-shadow:none!important}
@@ -63,7 +63,6 @@ h1{margin:0!important;color:var(--text)!important;font-family:var(--display)!imp
 .chip button{width:32px!important;height:32px!important;background:var(--surface)!important;border:0!important;color:var(--text)!important;font-family:var(--display)!important;font-size:18px!important;font-weight:400!important}.chip button:hover{background:var(--surface-hi)!important}
 #routesRow .chip .route-delete{color:var(--bad)!important}
 
-#solutionHistoryWrap{margin-top:18px!important;padding-top:14px!important;border-top:1px solid var(--border-soft)!important}#solutionHistoryLabel{margin:0 0 10px!important}#solutionHistory{gap:8px!important;padding-bottom:2px!important}
 .solution-history-card{background:rgba(255,255,255,.014)!important;border:1px solid var(--border-soft)!important;padding:6px!important;transition:background .12s,border-color .12s!important}.solution-history-card:hover{background:rgba(255,255,255,.035)!important;border-color:var(--border)!important}.solution-history-card svg{margin:0 auto!important}
 .solution-history-freqs{color:var(--muted)!important;font-family:var(--sans)!important;font-size:11.5px!important;line-height:1.25!important;margin-top:5px!important;opacity:.88!important}.solution-history-score{color:var(--text)!important;font-family:var(--display)!important;font-size:12.5px!important;font-weight:570!important;font-variant-numeric:tabular-nums;letter-spacing:-.01em!important;margin-top:4px!important}
 .od-row{border-color:var(--border-soft)!important;padding:9px 0!important}.od-head{font-family:var(--sans)!important;font-size:13px!important}.od-path{font-size:12px!important}.od-edge-bar-wrap{background:rgba(255,255,255,.045)!important}.tt-table{font-family:var(--mono)!important;font-size:12px!important}.tt-table th,.tt-table td{border-color:var(--border-soft)!important;padding:7px 8px!important}.tt-table th:first-child,.tt-table td:first-child{background:var(--panel-2)!important}
@@ -84,24 +83,18 @@ h1{margin:0!important;color:var(--text)!important;font-family:var(--display)!imp
   #statusLine{grid-column:1!important;grid-row:2!important;padding:0 clamp(16px,1.35vw,22px) 15px!important;text-align:left!important;font-size:12.5px!important;line-height:1.45!important;border-bottom:1px solid var(--border-soft)!important}
   #scoreDistChart{grid-column:1!important;grid-row:3!important;align-self:start!important;margin:0 clamp(16px,1.35vw,22px)!important;padding:12px 0!important;max-height:22vh!important;overflow-y:auto!important}
 
-  /* Existing bottom-bar children become direct grid items. Routes stay right;
-     Tried networks occupies the remaining lower-left space, as in template. */
+  /* Existing bottom-bar children become direct grid items. Routes stay right. */
   #bottomBar{display:contents!important}
   #bottomBar>.row.between{grid-column:3!important;grid-row:1!important;align-self:start!important;margin:0!important;padding:clamp(20px,1.65vw,28px) clamp(16px,1.35vw,22px) 10px!important;flex-direction:column!important;align-items:stretch!important;gap:9px!important}
   #bottomBar>.row.between>.row{justify-content:space-between!important;flex-wrap:wrap!important}#bottomBar .remaining-label{font-size:12px!important;line-height:1.25!important}#bottomBar .action-btn{min-height:34px!important;padding:7px 10px!important}
   #routesRow{grid-column:3!important;grid-row:2/-1!important;display:flex!important;flex-direction:column!important;gap:0!important;min-width:0!important;min-height:0!important;overflow-y:auto!important;overflow-x:hidden!important;padding:8px clamp(16px,1.35vw,22px) 18px!important}.chip{width:100%!important;flex:0 0 auto!important}
-  #solutionHistoryWrap{grid-column:1!important;grid-row:4!important;align-self:stretch!important;min-width:0!important;min-height:0!important;flex-direction:column!important;margin:0 clamp(16px,1.35vw,22px)!important;padding:14px 0 16px!important;overflow:hidden!important}
-  #solutionHistoryWrap:not([style*="display: none"]){display:flex!important}
-  #solutionHistoryWrap[style*="display: none"]{display:none!important}
-  #solutionHistory{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important;flex:1 1 auto!important;min-height:0!important;max-height:none!important;overflow-y:auto!important;overflow-x:hidden!important;align-content:start!important}
-  #solutionHistory .solution-history-card{width:auto!important;min-width:0!important}.solution-history-card svg{width:100%!important;height:auto!important;aspect-ratio:62/35!important}
 }
 
 @media (orientation:portrait){
   body{font-size:13px}#topBar{padding:11px 13px!important;gap:9px!important}#topBar h1{font-size:17px!important}#topBar>.row{gap:6px!important}.score-chip{width:auto;font-size:17px!important}.score-chip .score-unit{font-size:11px!important;margin-left:4px!important}.icon-btn{width:32px!important;height:32px!important;font-size:11px!important}#statusLine{padding:6px 13px 9px!important;font-size:12px!important}
   #bottomBar{display:block!important;padding:9px 10px calc(9px + env(safe-area-inset-bottom))!important}#bottomBar .remaining-label{font-size:11px!important}.action-btn,.budget-btn{min-height:32px!important;font-size:11.5px!important;padding:6px 9px!important}
   #routesRow{display:flex!important;flex-direction:row!important;gap:7px!important;overflow-x:auto!important;padding-top:8px!important}.chip{min-height:46px;border:1px solid var(--border-soft)!important;padding:7px!important;gap:6px!important;flex:0 0 auto!important}.chip-dot{width:4px!important;height:29px!important;flex-basis:4px!important}.chip-freq{font-size:11px!important}.chip-freq>div:first-child{font-size:12px!important}.chip-spare{font-size:10.5px!important;margin-top:2px!important}.chip .count{width:19px!important;font-size:15px!important}.chip button{width:27px!important;height:27px!important;font-size:15px!important}.chip .remove-btn{width:22px!important;font-size:13px!important}
-  #solutionHistoryWrap{display:block!important;position:static!important;margin:10px 0 0!important;padding:9px 0 0!important;overflow:visible!important}#solutionHistoryWrap[style*="display: none"]{display:none!important}#solutionHistoryLabel{font-size:12px!important;margin-bottom:7px!important}#solutionHistory{display:flex!important;flex-wrap:wrap!important;gap:6px!important;max-height:none!important;overflow-y:visible!important}.solution-history-card{padding:4px!important}.solution-history-score{font-size:11.5px!important;margin-top:3px!important}.solution-history-freqs{font-size:10.5px!important;margin-top:3px!important}
+  .solution-history-card{padding:4px!important}.solution-history-score{font-size:11.5px!important;margin-top:3px!important}.solution-history-freqs{font-size:10.5px!important;margin-top:3px!important}
   /* The always-on-top clock badge (top-left of the map, z-index 30) sits
      directly over a panel's top-left corner in portrait -- panels only
      dock to the side in landscape. Extra top padding here, instead of on

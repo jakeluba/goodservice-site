@@ -1,6 +1,8 @@
-/* Timetable overlay (owner, 2026-11-29). Display only: nothing here is read
-   by scoring, passengers' plans or bus physics, and it keeps its own memory
-   (WeakMaps and tables) instead of new fields on the bus states.
+/* Timetable overlay (owner, 2026-11-29). Nothing here is read by scoring,
+   passengers' plans or bus physics, and it keeps its own memory (WeakMaps
+   and tables) instead of new fields on the bus states. Its forecasts also
+   tell the passengers' happiness when a bus will come
+   (expectedDepartures, maps/passenger-happiness.js).
 
    Settings > Display > Timetable overlay switches on:
 
@@ -518,7 +520,7 @@
     const nowOn = enabled();
     if (nowOn !== on) { on = nowOn; syncButton(); }
     if (!on) { clear(); return; }
-    claimMemo = new Map(); readyMemo = new Map();
+    claimMemo = new Map(); readyMemo = new Map(); memoAt = null;
     // The clock stands still while paused, so it cannot tell a route edit
     // apart: work routes out afresh on each refresh (review of #391).
     infoMemo = { at: null, list: null };
@@ -586,9 +588,9 @@
     const clock = bs.dwelling && bs.dwellIsPrimary && nowMs >= bs.dwellMinUntil &&
       Number.isFinite(bs.dwellDepartureAtMs) && bs.dwellDepartureAtMs > nowMs;
     let x = pos.x, y = pos.y - halfHeight - font * 0.55, side = false;
-    if (clock && typeof LAYOVER_CLOCK_SCREEN_R === "number") {
+    if (clock && typeof layoverClockSize === "function") {
       const scale = typeof window.mapScreenScale === "function" && window.mapScreenScale() > 0 ? window.mapScreenScale() : 1;
-      const r = LAYOVER_CLOCK_SCREEN_R / scale, gap = LAYOVER_CLOCK_GAP_SCREEN_PX / scale;
+      const size = layoverClockSize(scale), r = size.r, gap = size.gap;
       x = pos.x + r + gap; y = pos.y - halfHeight - gap - r; side = true;
     }
     if (tag.side !== side) {
@@ -659,9 +661,47 @@
     document.head.appendChild(st);
   }
 
+  // The boards' forecasts at one stop, for the passengers' happiness
+  // (maps/passenger-happiness.js), whether or not the overlay is shown:
+  // [{routeId, sched, expected}], one per bus of each running route. Kept
+  // for a simulated minute: happiness needs them roughly, and cheaply
+  // (owner, 2026-12-20).
+  let memoAt = null;
+  const KEEP_MIN = 1;
+  let kept = new Map(), keptFor = "", keptChanges = null, keptResult = null, keptProvisional = null;  // stop -> {at, list}; what they are for
+  function expectedDepartures(stop, nowAbs) {
+    // An edit or a new timetable makes them stale at once: every edit counts
+    // in TIMETABLE_CHANGES (resetVisualSimulationForNetworkChange), and a new
+    // timetable, provisional or final, is a new result object, even when the
+    // routes keep their ids and bus counts (review of #506).
+    const net = routes.map(function(r) { return (r.route && r.route.id) + ":" + r.buses + ":" + (scheduled(r) ? 1 : 0); }).join(",");
+    const changes = typeof TIMETABLE_CHANGES !== "undefined" && TIMETABLE_CHANGES ? TIMETABLE_CHANGES.count : null;
+    const result = typeof lastFeasibleResult !== "undefined" ? lastFeasibleResult : null;
+    const provisional = typeof PROVISIONAL_TIMETABLE !== "undefined" ? PROVISIONAL_TIMETABLE : null;
+    if (net !== keptFor || changes !== keptChanges || result !== keptResult || provisional !== keptProvisional) {
+      kept = new Map(); keptFor = net; keptChanges = changes; keptResult = result; keptProvisional = provisional;
+      claimMemo = new Map(); readyMemo = new Map(); memoAt = nowAbs;  // claims of the old timetable, at this very moment
+    }
+    const had = kept.get(stop);
+    if (had && nowAbs >= had.at && nowAbs - had.at < KEEP_MIN) return had.list;
+    if (!on && memoAt !== nowAbs) { claimMemo = new Map(); readyMemo = new Map(); memoAt = nowAbs; }
+    const out = [];
+    routes.forEach(function(r) {
+      if (!scheduled(r) || stopsOn(r.route).indexOf(stop) < 0) return;
+      const rc = liveContextForRoute(r.route, r.buses);
+      if (!rc || rc.frequency < 1) return;
+      (r.busStates || []).forEach(function(bs) {
+        const c = busClaim(r, rc, bs, stop, nowAbs);
+        if (c) out.push({ routeId: r.route.id, sched: c.sched, expected: c.expected });
+      });
+    });
+    kept.set(stop, { at: nowAbs, list: out });
+    return out;
+  }
+
   window.timetableOverlayBusLabel = busLabel;
   window.timetableOverlayNoteDeparture = noteDeparture;
-  window.GoodServiceTimetableOverlay = { enabled: enabled, refresh: refresh, boardRows: boardRows, busDelay: busDelay, nextVisit: nextVisit, steadyRound: steadyRound, busClaim: function(r, bs, stop, nowAbs) { return busClaim(r, liveContextForRoute(r.route, r.buses), bs, stop, nowAbs); },
+  window.GoodServiceTimetableOverlay = { enabled: enabled, expectedDepartures: expectedDepartures, refresh: refresh, boardRows: boardRows, busDelay: busDelay, nextVisit: nextVisit, steadyRound: steadyRound, busClaim: function(r, bs, stop, nowAbs) { return busClaim(r, liveContextForRoute(r.route, r.buses), bs, stop, nowAbs); },
     lastDeparture: function(routeId, stop) {
       const r = routes.find(function(x) { return x.route && x.route.id === routeId; });
       return r ? historyOf(r).departed[stop] || null : null;

@@ -43,7 +43,7 @@
     return Object.keys(places).sort().filter(function(p) { return !have.has(p); });
   }
   // Groups of routes that share a place, where passengers can change buses
-  // (computeU: any stop of the same place).
+  // (a transfer may use any stop of the same place).
   function meetingGroups(places, routeList) {
     const placeOf = {};
     Object.keys(places).forEach(function(p) { places[p].forEach(function(st) { placeOf[st] = p; }); });
@@ -95,7 +95,8 @@
   //     cutStops (stops on the draft a tap cuts back to, latest first),
   //     reachable (a stop a tap reaches; null: none), reachUnknown (the
   //     search gave up, so null means unknown),
-  //     levelComplete, lastLevel, lastInLevel (the level's last map), entry
+  //     levelComplete, levelPassed (passed short of the planner's best),
+  //     happiness (the happiness meter shows), lastLevel, lastInLevel (the level's last map), entry
   //     (the course position; level is the course level), scored: {value, par} | null,
   //     gap (scoreGap), scoreStage (0-2), redo / busTo (a fix under way),
   //     blocked: {reason, fromPlace, toPlace, text} | null,
@@ -117,9 +118,21 @@
       // map or the next level. lastInLevel undefined (the step tests): a
       // stage of one map.
       const lastInLevel = s.lastInLevel !== false;
+      // A match passes once the passengers are happy (owner, 2026-12-23).
+      if (s.happiness && !s.levelPassed) {
+        return { id: "matchWait", text: "You matched the planner's best!", detail: (what ? what + " " : "") +
+          "The map passes when the face smiles.", when: "now", target: { control: "score" } };
+      }
       return (s.level === LAST_LEVEL && lastInLevel) || s.lastLevel
         ? { id: "finished", text: "You matched the planner's best!", detail: (what ? what + " " : "") + "That's the game. Good luck!", when: "now", target: { control: "next" }, finish: true }
         : { id: "complete", text: "You matched the planner's best!", detail: (what ? what + " " : "") + (lastInLevel ? "Tap Next Level →." : "Tap Next map →."), when: "now", target: { control: "next" } };
+    }
+    // Passed without matching the planner (happy passengers: DECISIONS.md
+    // 2026-12-20): say so, and that the next map is open.
+    // After a pause the score help still leads to the planner's best.
+    if (s.levelPassed && !s.drawing && !(s.gap && s.scoreStage > 0)) {
+      return { id: "passed", text: "Map passed! The next map is open.",
+        detail: "Tap Next map \u2192, or keep going to match the planner's best.", when: "now", target: { control: "next" } };
     }
     if (s.drawing) {
       const from = s.drawingFrom || "the start";
@@ -345,7 +358,8 @@
       }
     }
     return { id: "score", text: "Average trip " + s.scored.value.toFixed(2) + " min. Best " + s.scored.par.toFixed(2) + ".",
-      detail: "Change the routes" + (s.budget > 1 ? " or the buses" : "") + " to match it.", when: "now", target: { control: "score" } };
+      detail: "Change the routes" + (s.budget > 1 ? " or the buses" : "") + " to match it." +
+        (s.happiness ? " Or make the face below smile: happy passengers pass the map too." : ""), when: "now", target: { control: "score" } };
   }
   // The route the score tip's bus fix is filling (s.busTo), while it exists.
   function toRoute(s) {
@@ -513,6 +527,8 @@
       returningBuses: read(function() { return retiringBusCount(); }, 0),
       returningFrom: home ? (numberOf ? numberOf(home) : null) : null,
       levelComplete: !!read(function() { return levelComplete; }, false),
+      levelPassed: !!read(function() { return levelPassed; }, false),
+      happiness: !!read(function() { const m = document.getElementById("happinessMeter"); return m && !m.hidden; }, false),
       lastLevel: read(function() { return currentLevelIndex >= LEVEL_POOLS.length - 1; }, false),
       scored: scoreOk ? { value: cached.avgTravelTime, par: par } : null,
       gap: scoreOk && !read(function() { return levelComplete; }, false) ? scoreGap(list, pick, numberOf) : null,

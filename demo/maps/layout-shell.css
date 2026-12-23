@@ -156,6 +156,29 @@
 #layoutScoreStatus #scoreChip .score-tier:empty {display:none}
 #layoutScoreStatus #scoreChip .score-tier.tier-gold {color:var(--accent)!important;font-weight:650!important}
 #layoutScoreStatus #scoreChip .score-tier.tier-silver {color:var(--text)!important;font-weight:600!important}
+/* The happiness meter (maps/passenger-happiness.js): a face and a hairline bar under the score, with a tick at the pass line. The bar is on
+   a log scale and its colour goes from coral to green as it nears the line
+   (--happy-mix, set by the script; owner, 2026-12-22). */
+#layoutScoreStatus #happinessMeter {
+  display:block;padding:0 14px 10px;--happy-mix:0%;
+  --happy-colour:color-mix(in oklab,var(--good) var(--happy-mix),var(--bad));
+  font:500 var(--ui-small-text-size)/1.3 var(--sans);color:var(--happy-colour);
+}
+#layoutScoreStatus #happinessMeter[hidden] {display:none}
+#layoutScoreStatus #happinessMeter:not([hidden]) {display:flex;align-items:center;gap:8px}
+#happinessMeter .happiness-icon {flex:none;width:16px;height:16px;overflow:visible}
+#happinessMeter .happiness-face {fill:var(--happy-colour)}
+#happinessMeter .happiness-eye {fill:var(--bg,#111310)}
+#happinessMeter .happiness-mouth {fill:none;stroke:var(--bg,#111310);stroke-width:1.5;stroke-linecap:square;stroke-linejoin:miter}
+#happinessMeter .happiness-bar {
+  position:relative;display:block;flex:1;height:3px;background:var(--border-soft);
+}
+#happinessMeter .happiness-fill {position:absolute;left:0;top:0;bottom:0;background:var(--happy-colour)}
+/* The figure is smoothed in maps/passenger-happiness.js; the bar glides
+   between its updates. */
+#happinessMeter .happiness-fill {transition:width .15s linear}
+@media (prefers-reduced-motion:reduce){#happinessMeter .happiness-fill {transition:none}}
+#happinessMeter .happiness-line {position:absolute;top:-3px;bottom:-3px;width:1px;background:var(--text)}
 #layoutScoreStatus #statusLine {
   position:static!important;display:block!important;
   width:100%;min-width:0;max-width:none;
@@ -195,19 +218,6 @@
   border-top:0!important;
 }
 #layoutLeftPanel #solutionAxis {margin:4px 0 16px!important}
-#layoutLeftPanel #solutionHistoryWrap {
-  display:flex!important;position:static!important;
-  grid-column:auto!important;grid-row:auto!important;
-  flex-direction:column!important;min-height:0!important;
-  margin:12px 0 0!important;padding:14px 0 0!important;overflow:visible!important;
-}
-#layoutLeftPanel #solutionHistoryWrap[style*="display: none"] {display:none!important}
-#layoutLeftPanel #solutionHistory {
-  display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
-  gap:9px!important;flex:0 0 auto!important;
-  max-height:none!important;overflow:visible!important;align-content:start!important;
-}
-#layoutLeftPanel .solution-history-card {width:auto!important;min-width:0!important}
 
 #layoutRightRail {
   z-index:43;right:var(--shell-inset);top:var(--shell-inset);bottom:var(--shell-inset);
@@ -689,3 +699,41 @@ body.fleet-has-free #layoutRailRoutes .chip>button:nth-of-type(2):not(:disabled)
 /* The counter's score is in the text colour from the start (owner), not
    muted like the old estimate. */
 #layoutScoreStatus #scoreChip.provisional.counting {color:var(--text)!important}
+/* Phone notes line (maps/hud-notes.js; owner, 2026-12-22, option A): where
+   the score box is compact, the notes under the score fold into one line,
+   the most important note's headline and a button that opens them all.
+   The media query is COMPACT in maps/hud-notes.js. */
+#hudNotes {display:none}
+@media (orientation:portrait) and (max-width:600px), (max-height:520px) {
+  #layoutTopHud.has-notes #hudNotes {
+    display:flex;align-items:center;gap:10px;order:-1;
+    grid-column:1 / -1;grid-row:3;
+    margin:0 12px 10px;padding-top:8px;border-top:1px solid var(--border-soft);
+    font:13px/1.35 var(--sans);color:var(--text);
+  }
+  #layoutTopHud.has-notes:not(.notes-open) :is(#routeNote,#lessonDebrief,#hintLadder,#transitionStatus) {display:none!important}
+  #layoutTopHud.notes-open #hudNotes {justify-content:flex-end}
+  /* Opened, the notes scroll within the box's limit rather than being cut off. */
+  #layoutTopHud.has-notes.notes-open {overflow-y:auto}
+  #hudNotes .hud-notes-text {
+    flex:1 1 auto;min-width:0;overflow:hidden;
+    display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;
+  }
+  #layoutTopHud.notes-open #hudNotes .hud-notes-text {display:none}
+  #hudNotes .hud-notes-lesson {color:var(--accent);font-weight:600}
+  #hudNotes .hud-notes-btn {
+    flex:0 0 auto;min-height:44px;margin:0;padding:0 12px;
+    font:600 12px var(--sans);color:var(--text);background:transparent;
+    border:1px solid var(--border);border-radius:0;cursor:pointer;white-space:nowrap;
+  }
+  #hudNotes .hud-notes-btn:hover,#hudNotes .hud-notes-btn:focus-visible {border-color:var(--accent)}
+  /* A wide phone held sideways keeps the floating box (a flex column): the
+     line follows the score, the status and Next. */
+  #layoutTopHud.has-notes #layoutScoreStatus {order:-3}
+  #layoutTopHud.has-notes #nextLevelBtn {order:-2}
+}
+/* Portrait: the line takes the row under Next; the notes follow it. */
+@media (orientation:portrait) and (max-width:600px) {
+  #layoutTopHud.has-notes #lessonDebrief,#layoutTopHud.has-notes #routeNote {grid-row:4!important}
+  #layoutTopHud.has-notes #hintLadder {grid-row:5!important}
+}

@@ -37,15 +37,6 @@
     font-weight: 100 900; font-style: normal; font-display: block;
     unicode-range: U+2699;
   }
-  /* Promotes an animating element to its own GPU compositing layer,
-     instead of leaving it as regular paint content the browser has to
-     re-rasterize on the CPU every time its transform changes. This
-     matters specifically for a rotating bitmap image (the bus sprite) --
-     moving/rotating a vector shape is comparatively cheap to repaint,
-     but rotating a raster image every single frame without this hint is
-     exactly the kind of thing that's fine on a desktop GPU and visibly
-     janky on a phone's weaker one. */
-  .gpu-layer { will-change: transform; }
   /* Mirrors maps/ui-skin.css's own :root exactly (sanctioned duplication for
      load-order compatibility -- see UI_STYLE_GUIDE.md). ui-skin.css is linked
      as a real stylesheet below, so it still wins once loaded and stays the
@@ -114,7 +105,7 @@
   /* Own paint layer for the static map too: otherwise every repaint of its
      siblings (bus layer, clock) re-records the whole texture-heavy map
      (measured: ~3x paint work while buses run). One static layer, unlike
-     the rejected per-bus PERF.gpuLayer hint. See DECISIONS.md. */
+     the rejected (and removed) per-bus will-change hint. See DECISIONS.md. */
   svg#map { will-change: transform; }
   /* Vector geometry is deliberately antialiased. Pixel-art treatment belongs
      only to raster map assets/textures, not SVG lines, polygons, circles, etc. */
@@ -134,8 +125,8 @@
      will-change gives it its own compositing layer; without that, the
      browser painted both SVGs into one layer and re-rasterized the static
      map under every bus movement anyway (measured: ~12x raster work).
-     This is one layer for the whole overlay, unlike the rejected
-     per-bus PERF.gpuLayer hint. */
+     This is one layer for the whole overlay, unlike the rejected (and
+     removed) per-bus will-change hint. */
   svg#mapDynamic { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; will-change: transform; }
   /* Traffic lights and layover clocks: above the baked shadows and the
      buildings and trees that maps/map-bake.js puts at the top of
@@ -285,8 +276,8 @@
 <!-- Statically linked (render-blocking) so the real skin is what actually
      paints first, instead of being attached to the DOM well after window
      "load" the way it was before -- see the :root comment above. -->
-<link rel="stylesheet" href="maps/ui-skin.css?v=noeye-20261215a">
-<link rel="stylesheet" href="maps/layout-shell.css?v=freemerge-20261215a">
+<link rel="stylesheet" href="maps/ui-skin.css?v=nostrip-20261223a">
+<link rel="stylesheet" href="maps/layout-shell.css?v=happy-phonenotes-20261223a">
 </head>
 <body>
 <div id="app">
@@ -364,12 +355,11 @@
         <div class="row" style="gap:8px; margin-bottom:10px;">
           <button class="action-btn visibility-btn" id="junctionMarkersBtn" aria-pressed="false" onclick="toggleJunctionMarkers();">Junction markers</button>
         </div>
-        <p class="hint" style="margin-bottom:6px;">Performance test switches. GPU layer hint is off by default &mdash; confirmed to make things worse on real device testing. Everything else is back on now that the actual bottleneck (bus and map sharing one paint surface) is fixed.</p>
+        <p class="hint" style="margin-bottom:6px;">Performance test switches. All are on by default now that the actual bottleneck (bus and map sharing one paint surface) is fixed.</p>
         <div class="row wrap" style="gap:6px; margin-bottom:10px;">
           <button class="action-btn perf-btn active" id="perf-busSprite" onclick="togglePerf('busSprite');">Bus sprite</button>
           <button class="action-btn perf-btn active" id="perf-passengerDots" onclick="togglePerf('passengerDots');">Passenger dots</button>
           <button class="action-btn perf-btn active" id="perf-waitingDots" onclick="togglePerf('waitingDots');">Waiting dots</button>
-          <button class="action-btn perf-btn" id="perf-gpuLayer" onclick="togglePerf('gpuLayer');">GPU layer hint</button>
       </div>
       </div>
     </div>
@@ -393,9 +383,11 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=guard-20261217a"></script>
-<script src="maps/progress.js?v=freemerge-20261215b"></script>
+<script src="maps/index.js?v=face-pct-20261223a"></script>
+<script src="maps/progress.js?v=happy1-freemerge-20261215b"></script>
 <script src="maps/goals.js?v=panels-20261214a"></script>
+<script src="maps/happiness-yardsticks.js?v=med10-20261223a"></script>
+<script src="maps/passenger-happiness.js?v=happy-20261223a"></script>
 <script>
 
 // =====================================================================
@@ -649,10 +641,21 @@ const PX_PER_METER = VEHICLE_LENGTH / 12;
 const DOT_ROWS = 3, DOT_COLS = 10, NUM_DOTS = DOT_ROWS * DOT_COLS; // == BUS_CAPACITY: one dot per passenger
 const PASSENGER_DOT_R = 2.9, PASSENGER_DOT_STROKE = "#0E1A24", PASSENGER_DOT_STROKE_W = "0.9"; // shared between bus passenger circles and stop waiting circles, so a traveler looks like the same dot the whole time -- one on the bus, one still waiting
 
-// Layover countdown dial: fixed SCREEN-pixel size (see mapTextUserSizeForScale's
-// own screen-space convention for map text) so it stays legibly the same size
-// regardless of zoom, rather than shrinking to nothing on a zoomed-out map.
-const LAYOVER_CLOCK_SCREEN_R = 7.5, LAYOVER_CLOCK_GAP_SCREEN_PX = 4;
+// Layover countdown dial: sized like the other map icons (the passenger
+// patience bubble, maps/passenger-patience.js) from the map label size,
+// --map-text-user-size (mapTextUserSizeForScale): the GUI text size, changed
+// slightly with the zoom (owner, 2026-12-23). At 12 px text and 100% zoom it
+// is 7.5 px in radius, 4 px clear of the bus, as before.
+const LAYOVER_CLOCK_R_PER_TEXT = 0.625, LAYOVER_CLOCK_GAP_PER_TEXT = 1 / 3;
+// The dial's radius and gap in map units, for a map drawn at `scale`
+// screen px per unit. Shared with maps/timetable-overlay.js.
+function layoverClockSize(scale) {
+  const dyn = typeof document !== "undefined" && document.getElementById ? document.getElementById("mapDynamic") : null;
+  let text = dyn && dyn.style && typeof dyn.style.getPropertyValue === "function" ?
+    parseFloat(dyn.style.getPropertyValue("--map-text-user-size")) : NaN;
+  if (!(text > 0)) text = GUI_NORMAL_FONT_FALLBACK_PX / Math.max(scale, 1e-9);
+  return { r: LAYOVER_CLOCK_R_PER_TEXT * text, gap: LAYOVER_CLOCK_GAP_PER_TEXT * text };
+}
 // Absolute (not per-hold-relative) remaining-time scale for that same dial --
 // see its own render-site comment for the full derivation/calibration.
 // FULL_CIRCLE is DERIVED as 4x HALF_CIRCLE, not an independent constant:
@@ -1045,8 +1048,21 @@ function guiNormalFontPx() {
   }
   return GUI_NORMAL_FONT_FALLBACK_PX;
 }
+// Map text and the floating map icons sized from it (patience bubbles,
+// unserved-place marks, layover clocks, popups; not the stop markers) change
+// slightly with the zoom, between a constant size on screen and zooming with
+// the map (owner, 2026-12-23): the GUI size at 100% (MAP_ICON_ZOOM_REF_TILE_PX
+// screen px a tile, the zoom steps' 100%), times the zoom to the power
+// MAP_ICON_ZOOM_POWER, held within MAP_ICON_ZOOM_MIN..MAX. 85% at 50% zoom
+// and below, 123% at 200%.
+const MAP_ICON_ZOOM_REF_TILE_PX = 28, MAP_ICON_ZOOM_POWER = 0.3;
+const MAP_ICON_ZOOM_MIN = 0.85, MAP_ICON_ZOOM_MAX = 1.25;
+function mapIconZoomFactor(screenScale) {
+  const zoom = Math.max(screenScale, 1e-9) * TILE / MAP_ICON_ZOOM_REF_TILE_PX;
+  return Math.min(MAP_ICON_ZOOM_MAX, Math.max(MAP_ICON_ZOOM_MIN, Math.pow(zoom, MAP_ICON_ZOOM_POWER)));
+}
 function mapTextUserSizeForScale(screenScale, guiFontPx) {
-  const targetScreenPx = (guiFontPx === undefined ? guiNormalFontPx() : guiFontPx) * MAP_FONT_RATIO;
+  const targetScreenPx = (guiFontPx === undefined ? guiNormalFontPx() : guiFontPx) * MAP_FONT_RATIO * mapIconZoomFactor(screenScale);
   return targetScreenPx / Math.max(screenScale, 1e-9);
 }
 function syncMapTextScreenSize() {
@@ -1375,7 +1391,7 @@ function sampleDestinationPlace(originPlace) {
   // stop with heavy demand toward place X is proportionally more likely
   // to be given that destination, not just a uniform pick among all
   // other places. Reused both for the bus-passenger dot coloring
-  // fallback and for real traveler spawning (see spawnTravelers) -- in
+  // fallback and for real traveler spawning (maps/passenger-arrival-process.js) -- in
   // both cases it's WHICH destination a given individual happens to get,
   // not the aggregate demand math scoring is based on, so plain
   // Math.random is fine here, same precedent as shuffleArray's seat
@@ -1398,7 +1414,7 @@ function sampleDestinationPlace(originPlace) {
 // PLACE_ORIGIN_DEMAND (place -> outgoing demand rate) is computed once
 // per level inside loadLevel() via computePlaceOriginDemand(), instead
 // of being rescanned from all of DEMAND every single frame for every
-// place inside spawnTravelers() below.
+// place by the passenger spawner (maps/passenger-arrival-process.js).
 function computePlaceOriginDemand() {
   const result = {};
   Object.keys(GRAPH.places).forEach(function(p){ result[p] = 0; });
@@ -1446,6 +1462,34 @@ function bestEventAtStopClock(stopNid, destPlace, clock) {
 // same place when that saves at least this much (walk included), so a
 // re-plan cannot shuffle crowds back and forth over near-equal options.
 const STOP_SWITCH_MIN_GAIN_MINUTES = 1.0;
+// Passengers act on a timetable change only some time after it: each one
+// after their own delay, spread evenly between half and one and a half times
+// this (newsDelayMs), for hearing of it and for trusting it -- a player often
+// makes several edits on the way to the network they want. Until then a
+// passenger keeps to their stop, served or not.
+const TIMETABLE_NEWS_DELAY_MINUTES = 2.0;
+// A fixed number in [0,1) for a passenger id, so that per-passenger spreads
+// (walk-off spacing, news delay) never draw on the simulation's random
+// stream. A salt gives an unrelated number for the same id.
+function idJitter(id, salt) {
+  let n = Number(id);
+  if (!Number.isFinite(n)) { n = 0; const t = String(id); for (let i = 0; i < t.length; i++) n = (n*31 + t.charCodeAt(i)) % 2147483647; }
+  const x = Math.sin((n + (salt || 0)*1000.5)*12.9898)*43758.5453;
+  return x - Math.floor(x);
+}
+function newsDelayMs(traveler) {
+  return TIMETABLE_NEWS_DELAY_MINUTES*(0.5 + idJitter(traveler.id, 1))*PAD_SECONDS_PER_MIN*1000;
+}
+// Walking back must clearly pay: the walk is counted twice (once as time,
+// once as effort, and the queue left behind) on top of the usual stop-switch
+// margin. walkBackPays.
+function walkBackPays(destPlace, atStop, fromStop, clock) {
+  const here = bestEventAtStopClock(atStop, destPlace, clock);
+  if (!here) return true;
+  const walk = walkingMinutesBetweenStops(atStop, fromStop);
+  const back = bestEventAtStopClock(fromStop, destPlace, clock + walk);
+  return !!back && here.cost - (walk + back.cost) >= walk + STOP_SWITCH_MIN_GAIN_MINUTES;
+}
 
 // Passenger routing for ANY live network, including an incomplete one: the
 // same per-destination event policies the scorer builds, without the scorer's
@@ -1553,43 +1597,35 @@ function replanWaitingTravelersForCurrentTimetable() {
   if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   if (!lastFeasibleResult) return;
   const now = simClockMinutes();
-  const nowMs = gameClockMs();
-  const walkers = [];
   Object.entries(WAITING_TRAVELERS).forEach(function(ent){
     const stopNid=ent[0];
     WAITING_TRAVELERS[stopNid] = ent[1].filter(function(traveler){
       // A passenger a dwelling bus has already taken (reserved, mid-boarding
-      // animation) stays put; so does one whose arrival dot is still walking in.
+      // animation) stays put. One whose arrival dot is still walking in gets
+      // a look like anyone, taken once the dot is there.
+      // Every edit restarts the look: an entry queued by an earlier edit
+      // must not let them act before hearing of this one.
+      PENDING_STOP_LOOKS.delete(traveler.id);
       if (traveler.reserved && busIsBoardingTraveler(stopNid, traveler.id)) return true;
       traveler.reserved=false;
-      if (travelerStillArrivingVisually(traveler, nowMs)) {
-        const choice=bestEventAtStopClock(stopNid,traveler.destPlace,now);
-        traveler.targetEventId=choice?choice.eid:null;
-        return true;
-      }
       // Model-consistent: a passenger uses the best stop of the place they
       // are at, walking there when that is clearly better (or the current
-      // stop is no longer served at all).
+      // stop is no longer served at all) -- but only once they have heard of
+      // the change and trust it (checkPendingStopLooks). Until then they
+      // keep to this stop, even one the change has left without service: a
+      // player often needs several edits to reach the network they want, and
+      // each edit starts the wait again.
       const best=bestStopInPlaceFor(traveler.destPlace,stopNid,now);
-      // ...unless a bus standing right here takes them (see updateWalkingTravelers).
-      if (best.stop!==stopNid && !tryLateBoarding(traveler,stopNid)) { walkers.push([traveler,stopNid,best.stop]); return false; }
-      if (best.stop!==stopNid) return true;
+      if (best.stop!==stopNid) {
+        const here=bestEventAtStopClock(stopNid,traveler.destPlace,now);
+        traveler.targetEventId=here ? here.eid : null;
+        PENDING_STOP_LOOKS.set(traveler.id,{traveler:traveler, stop:stopNid,
+          fromStop:traveler.walkedFrom===undefined ? null : traveler.walkedFrom, changeAtMs:TIMETABLE_CHANGES.atMs});
+        return true;
+      }
       traveler.targetEventId=best.eid;
       return true;
     });
-  });
-  // Walkers leaving the same stop set off one after another, spaced about one
-  // passenger move apart with some randomness, like passengers alighting.
-  // The jitter comes from the passenger id, not Math.random: a purely visual
-  // spacing must not shift the simulation's own random stream.
-  const jitter = function(id){ const x = Math.sin(Number(id)*12.9898)*43758.5453; return x - Math.floor(x); };
-  const departAt = {};
-  walkers.forEach(function(w){
-    const r = jitter(w[0].id);
-    const delay = departAt[w[1]] === undefined ? r*0.5*PASSENGER_MOVE_MS
-      : departAt[w[1]] + (0.6 + r)*PASSENGER_MOVE_MS;
-    departAt[w[1]] = delay;
-    walkTravelerToStop(w[0],w[1],w[2],delay);
   });
   travelersDirty = true;
   // A walk already physically in progress is not rerouted mid-pavement.
@@ -1641,7 +1677,26 @@ function expectedPhysicalDepartureClock(bs) {
   }
   return simClockMinutes();
 }
-function boardingPlanForBus(traveler, routeId, stopNid, bs, skipFutureComparison) {
+// Minutes until this bus really leaves: at its timetable slot, but never
+// before its passenger service is done (dwellMinUntil at a timing stop,
+// dwellUntil elsewhere). A slot already passed reads as nearly an hour ahead,
+// and such a bus leaves as soon as it is ready.
+function minutesUntilBusLeaves(bs, departureClock) {
+  const ahead = mod(departureClock - simClockMinutes(),60.0);
+  const readyAt = bs && (bs.dwellIsPrimary ? bs.dwellMinUntil : bs.dwellUntil);
+  const readyIn = Number.isFinite(readyAt) ? Math.max(0, readyAt - gameClockMs())/1000/PAD_SECONDS_PER_MIN : 0;
+  return Math.max(ahead > 30 ? 0 : ahead, readyIn);
+}
+// The seats taken once this dwell's alighting and boarding are done. Counted
+// by seat, not by adding up the lists: an alighter has already left
+// seatOccupied on arrival, and a boarder enters it as they sit down, so
+// occupied - vacateSeats + boardTravelers counts both twice.
+function settledSeats(bs) {
+  const taken = new Set(bs.boardSeats || []);
+  bs.seatOccupied.forEach(function(v,i){ if (v && bs.vacateSeats.indexOf(i) === -1) taken.add(i); });
+  return taken;
+}
+function boardingPlanForBus(traveler, routeId, stopNid, bs, committedEid) {
   if (!lastFeasibleResult) return null;
   const departureClock = expectedPhysicalDepartureClock(bs);
   const matched = scheduledEventForPhysicalBus(traveler.destPlace,routeId,stopNid,departureClock);
@@ -1657,16 +1712,22 @@ function boardingPlanForBus(traveler, routeId, stopNid, bs, skipFutureComparison
   // compare its continuation value against the best future scheduled option.
   const policy = lastFeasibleResult.eventPolicies && lastFeasibleResult.eventPolicies[traveler.destPlace];
   if (!policy || !Number.isFinite(policy.values[matched.eid])) return null;
-  if (!skipFutureComparison) {
+  const leavesIn = minutesUntilBusLeaves(bs,departureClock);
+  if (matched.eid !== committedEid) {
     // A bus that's already holding specifically FOR this traveler (see
     // incomingConnectionWorthWaitingFor/bs.expectedTransferIds) skips this
-    // re-comparison: expectedPhysicalDepartureClock keeps shifting as the
+    // re-comparison, but only while it still runs as the timetable event
+    // that justified the hold (committedEid): a bus that has slipped onto
+    // another event of its route is a different trip, judged afresh. expectedPhysicalDepartureClock keeps shifting as the
     // dwell is held longer for THEM, and re-litigating "is this still the
     // best option" against that same shifting clock, right as they finally
     // walk up, can disagree with the earlier decision that justified
     // holding for them in the first place -- stranding them at a bus that
     // deliberately waited, with room, specifically to take them.
-    const bestFuture = bestEventAtStopClock(stopNid, traveler.destPlace, departureClock);
+    // Compared from when this bus really leaves, not from its timetable slot:
+    // from a slot already passed, departures since then still counted as to
+    // come and later ones as further off than they are.
+    const bestFuture = bestEventAtStopClock(stopNid, traveler.destPlace, simClockMinutes() + leavesIn);
     const thisBusCost = policy.values[matched.eid];
     if (bestFuture && thisBusCost > bestFuture.cost && !numericTie(thisBusCost,bestFuture.cost)) return null;
   }
@@ -1674,7 +1735,10 @@ function boardingPlanForBus(traveler, routeId, stopNid, bs, skipFutureComparison
   const action = chooseEventAction(traveler.destPlace,matched.eid);
   if (!action) return null;
   traveler.targetEventId = matched.eid;
-  return {eid:matched.eid, action:action};
+  // Minutes until this bus leaves, plus its continuation: what boarding it
+  // costs from now, for choosing among buses dwelling at the same stop
+  // (tryLateBoarding).
+  return {eid:matched.eid, action:action, cost:leavesIn + policy.values[matched.eid]};
 }
 
 // Whether a bus takes riders on at stopNid: any bus in service, and a bus
@@ -1695,7 +1759,14 @@ function tryLateBoarding(traveler, stopNid, excludeImmediateBus=null) {
   // moment a bus arrives) has no way to know about anyone who shows up
   // mid-dwell, so they'd always miss a bus that's still sitting right
   // there waiting.
+  // Several routes can dwell here at once: take the bus that is cheapest
+  // from now (its remaining dwell plus its continuation), not the first
+  // acceptable one in route order. Each bus's own check against future
+  // departures counts waits from ITS departure clock, so a better bus
+  // leaving at the same moment or a little sooner wraps to nearly an hour
+  // away and cannot veto it. Ties keep route order.
   if (!lastFeasibleResult) return false;
+  let chosen = null;
   for (const r of routes) {
     if (r.buses <= 0 || !r.busStates) continue;
     for (const bs of r.busStates) {
@@ -1703,28 +1774,30 @@ function tryLateBoarding(traveler, stopNid, excludeImmediateBus=null) {
       if (!bs.dwelling || bs.boardStopNid !== stopNid || !bs.boardTravelers) continue;
       // Room check: how many seats will actually be occupied once this
       // dwell's already-decided alighting/boarding plan settles.
-      const settledCount = bs.seatOccupied.filter(Boolean).length - bs.vacateSeats.length + bs.boardTravelers.length;
-      if (settledCount >= BUS_CAPACITY) continue;
-      const plan = boardingPlanForBus(traveler,r.route.id,stopNid,bs,!!(bs.expectedTransferIds && bs.expectedTransferIds.has(traveler.id)));
+      const taken = settledSeats(bs);
+      if (taken.size >= BUS_CAPACITY) continue;
+      const plan = boardingPlanForBus(traveler,r.route.id,stopNid,bs,bs.expectedTransferIds ? bs.expectedTransferIds.get(traveler.id) : undefined);
       if (!plan) continue;
-      // An actually-free seat index: not settled-occupied, not already
-      // claimed by this dwell's existing boarding list.
-      const stillOccupied = new Set(bs.seatOccupied.map(function(v,i){ return (v && bs.vacateSeats.indexOf(i)===-1) ? i : -1; }).filter(function(i){ return i>=0; }));
-      const claimed = new Set(bs.boardSeats);
       let seatIdx = -1;
-      for (let i = 0; i < BUS_CAPACITY; i++) { if (!stillOccupied.has(i) && !claimed.has(i)) { seatIdx = i; break; } }
-      if (seatIdx === -1) continue;  // shouldn't happen given the room check above, but stay defensive
-      traveler.reserved = true;
-      bs.boardSeats.push(seatIdx);
-      bs.boardTravelers.push({ id: traveler.id, destPlace: traveler.destPlace, spawnedAt: traveler.spawnedAt,
-        alightAt: plan.action.alight, transferTo: plan.action.target, nextEventId: plan.action.nextEvent,
-        boardEventId: plan.eid, tripOrigin: traveler.originPlace || traveler.tripOrigin, _visualState: traveler._visualState || null });
-      // The dwell formula uses the final realized passenger count, so a
-      // passenger who reaches the open doors mid-dwell extends the service
-      // deadline by exactly one per-passenger increment.
-      refreshNormalDwellDeadline(bs, false);
-      return true;
+      for (let i = 0; i < BUS_CAPACITY; i++) { if (!taken.has(i)) { seatIdx = i; break; } }
+      if (seatIdx === -1) continue;  // the room check above rules this out
+      const cost = Number.isFinite(plan.cost) ? plan.cost : Infinity;
+      if (!chosen || (cost < chosen.cost && !numericTie(cost,chosen.cost))) chosen = {bs:bs, plan:plan, seatIdx:seatIdx, cost:cost};
     }
+  }
+  if (chosen) {
+    const bs = chosen.bs, plan = chosen.plan, seatIdx = chosen.seatIdx;
+    traveler.targetEventId = plan.eid;  // each candidate's check overwrote it
+    traveler.reserved = true;
+    bs.boardSeats.push(seatIdx);
+    bs.boardTravelers.push({ id: traveler.id, destPlace: traveler.destPlace, spawnedAt: traveler.spawnedAt,
+      alightAt: plan.action.alight, transferTo: plan.action.target, nextEventId: plan.action.nextEvent,
+      boardEventId: plan.eid, tripOrigin: traveler.originPlace || traveler.tripOrigin, _visualState: traveler._visualState || null });
+    // The dwell formula uses the final realized passenger count, so a
+    // passenger who reaches the open doors mid-dwell extends the service
+    // deadline by exactly one per-passenger increment.
+    refreshNormalDwellDeadline(bs, false);
+    return true;
   }
   return false;
 }
@@ -1749,7 +1822,7 @@ function incomingConnectionWorthWaitingFor(bs, route) {
     ? bs.transferHold.until : null;
   const limitMs = prior === null ? capMs : prior - nowMs;
   if (limitMs <= 0) return false;
-  const settledCount = bs.seatOccupied.filter(Boolean).length - bs.vacateSeats.length + bs.boardTravelers.length;
+  const settledCount = settledSeats(bs).size;
   const room = BUS_CAPACITY - settledCount;
   if (room <= 0) return false;
   const near = [];
@@ -1764,17 +1837,19 @@ function incomingConnectionWorthWaitingFor(bs, route) {
   let hold = 0;
   for (const c of near) {
     if (coming.length >= room) break;
-    if (!boardingPlanForBus(c.w.traveler, route.id, bs.dwellStopNid, bs)) continue;
-    coming.push(c.w);
+    const plan = boardingPlanForBus(c.w.traveler, route.id, bs.dwellStopNid, bs);
+    if (!plan) continue;
+    coming.push({w:c.w, eid:plan.eid});
     if (coming.length * headwayMs >= HOLD_FACTOR * aboard * c.remainingMs) hold = coming.length;
   }
   if (!hold) return false;
   if (prior === null) bs.transferHold = { dwell: bs.dwellStartedAt, stop: bs.dwellStopNid, until: nowMs + capMs };
-  // Remember exactly who this hold is for, so tryLateBoarding can honor the
-  // commitment once they actually walk up instead of re-deciding against a
-  // departureClock that's shifted since this moment.
-  if (!bs.expectedTransferIds) bs.expectedTransferIds = new Set();
-  for (let i = 0; i < hold; i++) bs.expectedTransferIds.add(coming[i].traveler.id);
+  // Remember exactly who this hold is for, and for which timetable event
+  // (traveler id -> eid), so tryLateBoarding can honor the commitment once
+  // they actually walk up instead of re-deciding against a departureClock
+  // that's shifted since this moment -- as long as the bus is still that trip.
+  if (!bs.expectedTransferIds) bs.expectedTransferIds = new Map();
+  for (let i = 0; i < hold; i++) bs.expectedTransferIds.set(coming[i].w.traveler.id, coming[i].eid);
   return true;
 }
 function busHasPendingVisualArrival(bs) {
@@ -1794,52 +1869,28 @@ function busHasPendingVisualArrival(bs) {
 function shouldHoldForTransferPassengers(bs, route) {
   return incomingConnectionWorthWaitingFor(bs, route) || busHasPendingVisualArrival(bs);
 }
-function spawnTravelers(dt) {
-  // Real traveler agents, spawned at a rate matching each place's actual
-  // OD demand -- accumulates fractional "spawn credit" per place rather
-  // than rolling a per-frame probability, so it stays accurate whether
-  // dt is small (most frames) or occasionally large (a slow frame), and
-  // naturally spawns more than one at once if enough credit built up.
-  // Spawning never pauses: stops start empty at level load and passengers
-  // keep appearing from then on, also while the network is edited. Without a
-  // plan (no network, or no route to their destination yet) they wait at a
-  // stop of their place, uncapped, and are re-planned as soon as a timetable
-  // exists (replanWaitingTravelersForCurrentTimetable). The live game swaps
-  // in maps/passenger-arrival-process.js (same rules, Poisson timing).
-  const dtSimHours = dt / (PAD_SECONDS_PER_MIN * 60);
-  Object.keys(GRAPH.places).forEach(function(place){
-    const rate = (PLACE_ORIGIN_DEMAND[place] || 0) * (window.privateCarTraffic ? 1.5 : 1);
-    if (rate <= 0) return;
-    travelerSpawnAccum[place] = (travelerSpawnAccum[place] || 0) + rate * dtSimHours;
-    while (travelerSpawnAccum[place] >= 1) {
-      travelerSpawnAccum[place] -= 1;
-      const destPlace = sampleDestinationPlace(place);
-      if (!destPlace) continue;
-      if (window.privateCarTraffic && window.privateCarTraffic.chooseCar(place,destPlace,gameClockMs())) continue;
-      const choice = bestOriginEventAtClock(place,destPlace,simClockMinutes());
-      const stops = GRAPH.places[place] || [];
-      const originStop = choice ? choice.event.stop : stops[Math.floor(Math.random() * stops.length)];
-      if (!originStop) continue;
-      travelerIdCounter++;
-      if (!WAITING_TRAVELERS[originStop]) WAITING_TRAVELERS[originStop] = [];
-      const newTraveler = { id: travelerIdCounter, destPlace: destPlace, spawnedAt: gameClockMs(),
-        targetEventId: choice ? choice.eid : null };
-      WAITING_TRAVELERS[originStop].push(newTraveler);
-      travelersDirty = true;
-      tryLateBoarding(newTraveler, originStop);
-    }
+// Passengers come from maps/passenger-arrival-process.js (Poisson arrivals at
+// each place's OD demand), which replaces this placeholder on the page's load
+// event and refuses to attach if it is missing. Until then nobody arrives.
+function spawnTravelers(dt) {}
+// If that script is missing (a 404, or left out of a staged build) this
+// placeholder stays and the city would run with no passengers at all. Say so
+// after every load handler has run, as loudly as a level that fails its PAR
+// check, instead of silently.
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("load", function(){
+    setTimeout(function(){
+      if (window.PASSENGER_ARRIVAL_MODEL === "homogeneous-poisson") return;
+      window.PASSENGER_ARRIVALS_MISSING = true;
+      console.error("FATAL: passenger arrivals did not load (maps/passenger-arrival-process.js); nobody will arrive");
+      const statusLine = document.getElementById("statusLine"), fatal = "Fatal error: passenger arrivals did not load.";
+      if (!statusLine) return;
+      // The status line is rewritten on every render: keep this in front.
+      const keep = function(){ if (statusLine.textContent.indexOf(fatal) !== 0) statusLine.textContent = fatal + " " + statusLine.textContent; };
+      keep();
+      if (typeof MutationObserver === "function") new MutationObserver(keep).observe(statusLine, { childList: true, characterData: true, subtree: true });
+    }, 0);
   });
-}
-function shadeHex(hex, factor) {
-  // Same math as shade() above, but returns a #hex string rather than
-  // rgb(...). No longer called by drawBuilding (roofs use real material
-  // textures now, not a computed flat color) -- kept as a general-purpose
-  // utility in case something else needs a #hex-format shaded color.
-  const n = parseInt(hex.slice(1), 16);
-  const clamp = function(v){ return Math.max(0, Math.min(255, Math.round(v))); };
-  const toHex = function(v){ return v.toString(16).padStart(2, "0"); };
-  const r = clamp(((n>>16)&255)*factor), g = clamp(((n>>8)&255)*factor), b = clamp((n&255)*factor);
-  return "#" + toHex(r) + toHex(g) + toHex(b);
 }
 function allBuildableCells() {
   // Generic replacement for the old MAP_LOOPS-based loopInteriorCells():
@@ -4046,177 +4097,14 @@ function numericTie(a, b) {
   if (scale < 1.0) scale = 1.0;
   return (d < 0 ? -d : d) <= 64 * Number.EPSILON * scale;
 }
-function sameHourTime(a, b) {
-  let d = Math.abs(mod(a,60.0)-mod(b,60.0));
-  d = Math.min(d, 60.0-d);
-  return d <= 64 * Number.EPSILON * 60.0;
-}
-function routesThroughStop(stop, contexts) {
-  return contexts.filter(function(rc){ return stopsOn(rc.route).includes(stop); });
-}
 
-// Exact timetable-aware generalized cost.  Unlike the old frequency-share
-// approximation, a passenger boards whichever attractive route actually
-// arrives next; simultaneous equally-good arrivals remain a capacity-neutral
-// tie that the later flow feasibility step is free to split.
-function timetableCost(stop, candidates) {
-  if (!candidates.length) return { cost: Infinity, events: [] };
-  const raw = [];
-  candidates.forEach(function(pair){
-    const val=pair[0], rc=pair[1];
-    dispatchTimesAtStop(rc, stop).forEach(function(t){ raw.push([mod(t,60.0), val, rc]); });
-  });
-  if (!raw.length) return { cost: Infinity, events: [] };
-  raw.sort(function(a,b){ return a[0]-b[0]; });
-  const groups=[];
-  raw.forEach(function(item){
-    if (groups.length && sameHourTime(groups[groups.length-1][groups[groups.length-1].length-1][0], item[0])) groups[groups.length-1].push(item);
-    else groups.push([item]);
-  });
-  if (groups.length>1 && sameHourTime(groups[0][0][0], groups[groups.length-1][groups[groups.length-1].length-1][0])) {
-    groups[0] = groups[groups.length-1].concat(groups[0]); groups.pop();
-  }
-  const deps=groups.map(function(g){
-    const t=g[0][0];
-    const best=Math.min.apply(null,g.map(function(x){return x[1];}));
-    return [t,best,g.filter(function(x){return numericTie(x[1],best);}).map(function(x){return x[2];})];
-  }).sort(function(a,b){return a[0]-b[0];});
-  let total=0; const events=[];
-  for (let i=0;i<deps.length;i++) {
-    let gap=mod(deps[i][0]-deps[(i-1+deps.length)%deps.length][0],60.0);
-    if (gap<=1e-12) gap=60.0; // one hourly departure has a 60-minute cyclic gap
-    total += 0.5*gap*gap + gap*deps[i][1];
-    events.push([gap/60.0,deps[i][2]]);
-  }
-  return { cost: total/60.0, events: events };
-}
-function optimalAttractivePolicies(stop, candidates) {
-  if (!candidates.length) return { cost: Infinity, policies: [] };
-  let best=Infinity, policies=[];
-  const n=candidates.length;
-  for (let mask=1; mask<(1<<n); mask++) {
-    const trial=[];
-    for (let i=0;i<n;i++) if (mask&(1<<i)) trial.push(candidates[i]);
-    const tc=timetableCost(stop,trial);
-    const policy={ chosen: trial.map(function(x){return x[1];}), events: tc.events };
-    if (tc.cost<best && !numericTie(tc.cost,best)) { best=tc.cost; policies=[policy]; }
-    else if (numericTie(tc.cost,best)) policies.push(policy);
-  }
-  return { cost: best, policies: policies };
-}
-function bestTransferValues(rc, u, penalty) {
-  const route=rc.route;
-  penalty = penalty===undefined ? TRANSFER_PENALTY : penalty;
-  const out={};
-  stopsOn(route).forEach(function(i){
-    let best=Infinity, tied=[];
-    stopsOn(route).forEach(function(x){
-      if (x===i || u[x]===Infinity || u[x]===undefined) return;
-      const val=rideTime(rc,i,x)+penalty+u[x];
-      if (val<best && !numericTie(val,best)) { best=val; tied=[x]; }
-      else if (numericTie(val,best)) tied.push(x);
-    });
-    tied.sort(); out[i]=[best,tied];
-  });
-  return out;
-}
 function walkingMinutesBetweenStops(a,b) {
   if (a===b) return 0.0;
   const pa=GRID_NODES[a], pb=GRID_NODES[b];
   if (!pa || !pb) return 0.0;
   return Math.hypot(pb[0]-pa[0], pb[1]-pa[1]) / WALK_TILES_PER_MINUTE;
 }
-function computeU(destPlace, allStops, contexts, places, maxIters) {
-  const destNodes=new Set(places[destPlace]);
-  let u=Object.fromEntries(allStops.map(function(st){return [st,destNodes.has(st)?0.0:Infinity];}));
-  const limit=maxIters || Math.max(100,10*Math.max(1,allStops.length));
-  for (let iter=0;iter<limit;iter++) {
-    const perRoute={};
-    contexts.forEach(function(rc){perRoute[rc.route.id]=bestTransferValues(rc,u,TRANSFER_PENALTY);});
-    const platformCost={};
-    allStops.forEach(function(st){
-      if (destNodes.has(st)) { platformCost[st]=0.0; return; }
-      const candidates=[];
-      routesThroughStop(st,contexts).forEach(function(rc){
-        const bv=perRoute[rc.route.id][st] || [Infinity,[]];
-        if (bv[0]<Infinity) candidates.push([bv[0],rc]);
-      });
-      platformCost[st]=optimalAttractivePolicies(st,candidates).cost;
-    });
-    // Same-site transfers are allowed, but platform changes take physical
-    // walking time.  From each alighting platform choose the onward platform
-    // minimizing walk + continuation cost; TRANSFER_PENALTY is charged
-    // separately for the bus change by bestTransferValues().
-    const next=Object.assign({},u), handled=new Set(); let unresolved=false, delta=0;
-    Object.entries(places).forEach(function(ent){
-      const place=ent[0], nodes=ent[1];
-      if (place===destPlace) {
-        nodes.forEach(function(st){ if (st in next) { next[st]=0.0; handled.add(st); } });
-        return;
-      }
-      nodes.forEach(function(st){
-        if (!(st in next)) return;
-        let siteCost=Infinity;
-        nodes.forEach(function(target){
-          const onward=platformCost[target]===undefined?Infinity:platformCost[target];
-          siteCost=Math.min(siteCost, walkingMinutesBetweenStops(st,target)+onward);
-        });
-        next[st]=siteCost; handled.add(st);
-      });
-    });
-    allStops.forEach(function(st){ if (!handled.has(st)) next[st]=platformCost[st]===undefined?Infinity:platformCost[st]; });
-    allStops.forEach(function(st){
-      const a=u[st],b=next[st];
-      if (!Number.isFinite(a)||!Number.isFinite(b)) { if (a!==b) unresolved=true; }
-      else delta=Math.max(delta,Math.abs(a-b));
-    });
-    u=next;
-    if (!unresolved && delta<=1e-10) return u;
-  }
-  return null;
-}
-function originFirstBoarding(origin, uD, contexts, perRouteBest) {
-  if (!uD) return { cost: Infinity, chosen: [], policies: [] };
-  const candidates=[], alightFor={};
-  if (!perRouteBest) {
-    perRouteBest={};
-    contexts.forEach(function(rc){perRouteBest[rc.route.id]=bestTransferValues(rc,uD,0.0);});
-  }
-  routesThroughStop(origin,contexts).forEach(function(rc){
-    const bv=(perRouteBest[rc.route.id]||{})[origin] || [Infinity,[]];
-    if (bv[0]<Infinity && bv[1].length) { candidates.push([bv[0],rc]); alightFor[rc.route.id]=bv[1]; }
-  });
-  const raw=optimalAttractivePolicies(origin,candidates);
-  const policies=raw.policies.map(function(p){
-    return { chosen:p.chosen.map(function(rc){return [rc,alightFor[rc.route.id]];}), events:p.events };
-  });
-  // Existing traveler animation needs one concrete choice.  Pick the first
-  // zero-cost policy deterministically and only routes with positive timetable
-  // event share; analytical scoring below retains ALL tied policies.
-  let chosen=[];
-  if (policies.length) {
-    const p=policies[0], activeIds=new Set();
-    p.events.forEach(function(ev){ if (ev[0]>1e-12) ev[1].forEach(function(rc){activeIds.add(rc.route.id);}); });
-    chosen=p.chosen.filter(function(pair){return activeIds.has(pair[0].route.id);})
-      .map(function(pair){return [pair[0],pair[1][0]];});
-  }
-  return { cost:raw.cost, chosen:chosen, policies:policies };
-}
 
-function bestPlatformAtSite(place, uD, contexts, fromStop) {
-  // At a trip origin there is no prior physical platform, so only onward
-  // transit cost matters.  At a transfer, include the real walk from the
-  // alighting platform to each candidate platform of this same site.
-  const stops=(GRAPH.places[place]||[]).slice().sort();
-  let best=Infinity,bestStop=stops.length?stops[0]:null;
-  stops.forEach(function(st){
-    const r=originFirstBoarding(st,uD,contexts);
-    const cost=r.cost + (fromStop ? walkingMinutesBetweenStops(fromStop,st) : 0.0);
-    if(cost<best && !numericTie(cost,best)){best=cost;bestStop=st;}
-    else if(numericTie(cost,best) && (bestStop===null || st<bestStop)){bestStop=st;}
-  });
-  return bestStop;
-}
 function edgeIndicesBetween(route, frm, to, T) {
   // Capacity is spatial: follow the route's real ordered tile edges from the
   // boarding platform until the physical alighting platform.  Reconstructing
@@ -5767,10 +5655,12 @@ function setFrontRoute(routeId) {
 }
 // A schematic route's dark casing and its line move as one kind, so the pair
 // stays together and the casing still masks the routes beneath it (review
-// of #458).
+// of #458). An arrow and its edge likewise, or the last arrow's edge of
+// another route stayed above the front route's arrows.
 function frontRouteKind(el) {
   const kind = el.classList[0];
-  return kind === "schematic-route-casing" ? "schematic-route-line" : kind;
+  return kind === "schematic-route-casing" ? "schematic-route-line" :
+    kind === "schematic-route-arrow-edge" ? "schematic-route-arrow" : kind;
 }
 // Moves the front route's drawn pieces to the top of their own kind in
 // each layer, in place: its line above the other lines but still under the
@@ -5917,11 +5807,10 @@ function toggleRouteVisibility(routeId) {
 // damage from the static map background and the animating bus sharing
 // one SVG paint surface (see svg#mapDynamic split), which forced a full
 // repaint of the texture-heavy background every frame regardless of
-// what changed. With that fixed, busSprite defaults back ON. gpuLayer
-// stays OFF: that was a separate, independently-confirmed-bad finding
-// on this device (will-change's own GPU-layer memory/management
-// overhead outweighed its benefit here), unrelated to the paint-surface
-// issue, so there's no new evidence to justify re-enabling it.
+// what changed. With that fixed, busSprite defaults back ON. A per-bus
+// will-change:transform hint was also tried and removed: it was a
+// separate, independently-confirmed-bad finding on this device (its own
+// GPU-layer memory/management overhead outweighed its benefit).
 let PERF = {
   busSprite: true,       // real bitmap sprite vs. a plain colored rect for the bus body
   passengerDots: true,  // occupancy circles drawn on the bus
@@ -5930,7 +5819,6 @@ let PERF = {
   groundTexture: true,  // grass/asphalt tiled texture overlay vs. flat color only
   roofTexture: true,    // real roof material patterns vs. a flat PLACE_COLORS-derived color
   trees: true,          // tree/bush sprites
-  gpuLayer: false,      // will-change:transform hint on the rotating bus group
   busLean: 15,          // body-roll view lead in turns, buses and cars: 0 off, 15 default (visual only; ?busLean= overrides)
 };
 try { const q = Number(new URLSearchParams(location.search).get("busLean")); if (isFinite(q) && q >= 0 && location.search.includes("busLean=")) PERF.busLean = q; } catch (e) {}
@@ -6360,6 +6248,10 @@ async function loadLevel(idx) {
   routes = [];
   RETIRING_ROUTES = [];
   OFFMAP_BUSES = [];
+  // Happy passengers pass this map (maps/passenger-happiness.js): judged
+  // from now; an edit later resets nothing.
+  if (window.GoodServiceHappiness) window.GoodServiceHappiness.reset();
+  lastRecordedTier = undefined;
   drawing = null;
   nextRouteUiId = 0;
   // The hint box (maps/hint-ladder.js) belongs to one map: clear it now, with
@@ -6381,14 +6273,12 @@ async function loadLevel(idx) {
   WAITING_TRAVELERS = {};
   WALKING_TRAVELERS = [];
   WALKING_DOTS = [];  // visual-only, own lifecycle: not cleared with WALKING_TRAVELERS
-  VALUE_FUNCTIONS = {};
+  PENDING_STOP_LOOKS = new Map();
   travelerIdCounter = 0;
-  travelerSpawnAccum = {};
   travelerNetworkSignature = null;
   travelersDirty = true;
   window.LAST_PAR_VIOLATION = null;
   window.LAST_PAR_NETWORK_MISMATCH = null;
-  window.LAST_PAR_ROUTE_SPACE_MISMATCH = null;
 
   clearLevelGuiForLoad();
 
@@ -7762,6 +7652,17 @@ function showBlockedActionHint(message, routeId) {
     };
     pop.appendChild(reveal);
   }
+  // Below the score box where the box reaches into the notice's column (a
+  // phone): at 16% it lay over the box's notes (DECISIONS.md 2026-12-22).
+  pop.style.top = "16%";
+  try {
+    const hud = document.getElementById("layoutTopHud"), wrapEl = document.getElementById("mapWrap");
+    if (hud && wrapEl && hud.getBoundingClientRect) {
+      const h = hud.getBoundingClientRect(), w = wrapEl.getBoundingClientRect(), p = pop.getBoundingClientRect();
+      if (h.width > 0 && h.left < p.right && h.right > p.left && h.bottom + 12 > p.top)
+        pop.style.top = Math.round(h.bottom - w.top + 12) + "px";
+    }
+  } catch (err) {}
   // Remain fully readable at first, then fade steadily so the remaining
   // time is perceptible. A new notice restores full opacity and resets both timers.
   pop._hintFadeTimer = setTimeout(function() {
@@ -8390,9 +8291,16 @@ let WALKING_TRAVELERS = []; // {traveler, fromStop, toStop, startedAt, durationM
 // on, and nothing truncates it early since its lifetime isn't tied to the
 // logical walk's bookkeeping at all.
 let WALKING_DOTS = [];
-let VALUE_FUNCTIONS = {};    // legacy scalar value functions retained only for old diagnostics/OD-panel fallbacks; authoritative scoring and traveler decisions use lastFeasibleResult.eventPolicies
+// Timetable changes (resetVisualSimulationForNetworkChange): how many, and
+// the game clock of the last one. A walk notes the count it started under.
+let TIMETABLE_CHANGES = {count:0, atMs:-Infinity};
+// Passengers who will look for a better stop of their place once they have
+// heard of a timetable change and trust it (newsDelayMs), by traveller id:
+// {traveler, stop, fromStop, changeAtMs}. fromStop is the stop they walked
+// from, if they did (walking back there must clearly pay, walkBackPays). Each
+// gets one look (checkPendingStopLooks).
+let PENDING_STOP_LOOKS = new Map();
 let travelerIdCounter = 0;
-let travelerSpawnAccum = {}; // stopNodeId -> fractional accumulated spawn probability carried between frames
 // Signature of the route/bus network that the current VISUAL traveler/bus
 // population was created against.  Waiting travelers can be replanned when
 // only timetable phases move, but onboard travelers cannot safely survive a
@@ -8502,6 +8410,7 @@ function matchesCertifiedNetwork(active, witness) {
 }
 function resetVisualSimulationForNetworkChange() {
   if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
+  TIMETABLE_CHANGES = {count:TIMETABLE_CHANGES.count + 1, atMs:gameClockMs()};
   // Any timetable/network edit invalidates schedule-control history, but
   // never the physical position of an existing bus. Both anchor history and
   // each bus's delay/trip identity are cleared together: the first bus ready
@@ -8623,12 +8532,45 @@ function startTravelerWalk(traveler, fromStop, toStop, visualState=null, exclude
   // kicked off) and when this traveler rejoins the destination platform's
   // queue below. The dot players actually SEE is a fully separate, purely
   // visual entry in WALKING_DOTS -- see that array's own comment for why.
-  const walk={traveler:clean,fromStop:fromStop,toStop:toStop,startedAt:gameClockMs(),durationMs:Math.max(1,durationMs)};
+  const walk={traveler:clean,fromStop:fromStop,toStop:toStop,startedAt:gameClockMs(),durationMs:Math.max(1,durationMs),
+    timetableChanges:TIMETABLE_CHANGES.count};
   WALKING_TRAVELERS.push(walk);
   return walk;
 }
+// Whether a passenger whose walk began under timetable change number `since`
+// has heard of a later change by `now`.
+function knowsTimetableChangeSince(since, now, traveler) {
+  return TIMETABLE_CHANGES.count !== since && now - TIMETABLE_CHANGES.atMs >= newsDelayMs(traveler);
+}
+// The look a passenger in PENDING_STOP_LOOKS takes once the news reaches
+// them: walk to a better stop of their place if there is one, back to where
+// they walked from only if that clearly pays. Someone who has boarded,
+// walked on or been moved meanwhile is gone from the queue. Several leaving
+// one stop set off one behind another, as re-planned walkers do.
+function checkPendingStopLooks(now) {
+  if (!PENDING_STOP_LOOKS.size) return;
+  const moves=[];
+  PENDING_STOP_LOOKS.forEach(function(p,id){
+    if (now - p.changeAtMs < newsDelayMs(p.traveler)) return;
+    const queue=WAITING_TRAVELERS[p.stop]||[], i=queue.indexOf(p.traveler);
+    if (i<0 || p.traveler.reserved) { PENDING_STOP_LOOKS.delete(id); return; }
+    if (travelerStillArrivingVisually(p.traveler, now)) return;
+    PENDING_STOP_LOOKS.delete(id);
+    const clock=simClockMinutes(), best=bestStopInPlaceFor(p.traveler.destPlace,p.stop,clock);
+    if (best.stop===p.stop) return;
+    if (best.stop===p.fromStop && !walkBackPays(p.traveler.destPlace,p.stop,p.fromStop,clock)) return;
+    if (tryLateBoarding(p.traveler,p.stop)) return;
+    queue.splice(i,1);
+    moves.push([p.traveler,p.stop,best.stop]);
+  });
+  moves.forEach(function(m){
+    let last=-Infinity;
+    WALKING_DOTS.forEach(function(d){ if (d.fromStop===m[1] && d.startedAt>last) last=d.startedAt; });
+    walkTravelerToStop(m[0],m[1],m[2],Math.max(0,last+(0.6+idJitter(m[0].id,0))*PASSENGER_MOVE_MS-now));
+  });
+}
 function updateWalkingTravelers(now) {
-  if (!WALKING_TRAVELERS.length) return;
+  if (!WALKING_TRAVELERS.length) { checkPendingStopLooks(now); return; }
   const remaining=[], walkOn=[];
   WALKING_TRAVELERS.forEach(function(w){
     if (now-w.startedAt+1e-9 < w.durationMs) { remaining.push(w); return; }
@@ -8639,14 +8581,28 @@ function updateWalkingTravelers(now) {
     // The network may have changed during the walk: if another stop of this
     // place is now clearly better (or this one lost its service), walk on.
     const best=bestStopInPlaceFor(w.traveler.destPlace,w.toStop,simClockMinutes());
-    // Never straight back to the stop this walk started from while the stop
-    // just reached still has service: a delay can briefly favour it, but
-    // doubling back is a second walk no plan (or the score) ever assumed.
-    const here=best.stop===w.fromStop ? bestEventAtStopClock(w.toStop,w.traveler.destPlace,simClockMinutes()) : null;
+    // A timetable change made during the walk counts only once the passenger
+    // has heard of it: until then they wait at the stop just reached, served
+    // or not, and look again then (checkPendingStopLooks). Straight back to
+    // the stop this walk started from, while the stop just reached still has
+    // service, needs such a change and must clearly pay (walkBackPays): with
+    // no change, a delay can briefly favour it, and doubling back is a second
+    // walk no plan (or the score) ever assumed.
+    let here=null, stay=false;
+    if (best.stop!==w.toStop) {
+      here=bestEventAtStopClock(w.toStop,w.traveler.destPlace,simClockMinutes());
+      const since=w.timetableChanges===undefined ? TIMETABLE_CHANGES.count : w.timetableChanges;
+      if (TIMETABLE_CHANGES.count===since) stay=!!here && best.stop===w.fromStop;
+      else if (!knowsTimetableChangeSince(since, now, w.traveler)) {
+        stay=true;
+        PENDING_STOP_LOOKS.set(w.traveler.id,{traveler:w.traveler, stop:w.toStop, fromStop:w.fromStop, changeAtMs:TIMETABLE_CHANGES.atMs});
+      } else stay=best.stop===w.fromStop && !walkBackPays(w.traveler.destPlace,w.toStop,w.fromStop,simClockMinutes());
+    }
+    w.traveler.walkedFrom=w.fromStop;
     if (!WAITING_TRAVELERS[w.toStop]) WAITING_TRAVELERS[w.toStop]=[];
     WAITING_TRAVELERS[w.toStop].push(w.traveler);
     travelersDirty=true;
-    if (best.stop!==w.toStop && !here) {
+    if (best.stop!==w.toStop && !stay) {
       // The timetable sees only scheduled departures; a bus standing here
       // that takes them (typically one held for them, running late) beats
       // walking on past it.
@@ -8655,12 +8611,13 @@ function updateWalkingTravelers(now) {
       walkOn.push([w.traveler,w.toStop,best.stop]);
       return;
     }
-    w.traveler.targetEventId=here ? here.eid : best.eid;
+    w.traveler.targetEventId=best.stop===w.toStop ? best.eid : (here ? here.eid : null);
     tryLateBoarding(w.traveler,w.toStop);
   });
   WALKING_TRAVELERS=remaining;
   // Started only now: walkTravelerToStop appends to WALKING_TRAVELERS.
   walkOn.forEach(function(x){ walkTravelerToStop(x[0],x[1],x[2]); });
+  checkPendingStopLooks(now);
 }
 function updateWalkingDots(now) {
   // Independent of updateWalkingTravelers above on purpose -- see WALKING_DOTS.
@@ -9299,7 +9256,6 @@ async function computeScore() {
   const freeBuses = budget - usedBuses();
   if (freeBuses !== 0) {
     installUnscoredLiveTimetable(active, networkSig, myToken, networkChanged);
-    VALUE_FUNCTIONS = {};
     scoringNetworkSignature = networkSig;
     return { status: "fleet_incomplete", freeBuses: freeBuses, returningBuses: retiringBusCount() };
   }
@@ -9308,7 +9264,7 @@ async function computeScore() {
   const missing = Object.keys(GRAPH.places).filter(function(p){ return !coveredPlaces.has(p); });
   if (missing.length > 0) {
     installUnscoredLiveTimetable(active, networkSig, myToken, networkChanged);
-    VALUE_FUNCTIONS = {}; scoringNetworkSignature = networkSig;
+    scoringNetworkSignature = networkSig;
     return { status: "incomplete", missing: missing };
   }
   // Always rebuild fresh from the CURRENT route/bus state -- frequency
@@ -9342,7 +9298,7 @@ async function computeScore() {
       clearProvisionalTimetable(myToken);
       if(networkChanged)resetVisualSimulationForNetworkChange();
       // Same as every other infeasible exit: no stale passenger policies.
-      lastFeasibleResult=null; VALUE_FUNCTIONS={}; scoringNetworkSignature=networkSig;
+      lastFeasibleResult=null; scoringNetworkSignature=networkSig;
       LIVE_TIMETABLE_ACTIVATION=null;
       return {status:"infeasible",detail:{reason:"schedule"}};
     }
@@ -9352,7 +9308,6 @@ async function computeScore() {
     // Passengers plan against exactly what the buses now run (the provisional
     // timetable) until the final score replaces it -- they never pause.
     lastFeasibleResult=travelerPolicyResultForContexts(PROVISIONAL_TIMETABLE.contexts);
-    VALUE_FUNCTIONS={};
     replanWaitingTravelersForCurrentTimetable();
     // Two phases. The progressive search only gives a quick preview score;
     // the full search -- the same one PAR is certified with -- decides the
@@ -9433,7 +9388,6 @@ async function computeScore() {
     clearProvisionalTimetable(myToken);
     lastFeasibleResult = null;
     LIVE_TIMETABLE_ACTIVATION = null;
-    VALUE_FUNCTIONS = {};
     scoringNetworkSignature = networkSig;
     return { status: "infeasible", detail: optimized || { reason: "schedule" } };
   }
@@ -9460,7 +9414,6 @@ async function computeScore() {
     } else {
       lastFeasibleResult = null;
       LIVE_TIMETABLE_ACTIVATION = null;
-      VALUE_FUNCTIONS = {};
     }
     scoringNetworkSignature = networkSig;
     return { status: "infeasible", detail: result || { reason: "unreachable" } };
@@ -9479,30 +9432,6 @@ async function computeScore() {
   // independently drawn copy of that same network is recognised as identical.
   const certifiedLevel = pickLevelForTier(currentLevelIndex);
   const certifiedWitness = certifiedLevel.parWitness;
-  const audit = certifiedWitness && certifiedWitness.audit;
-  // Legacy levels explicitly certified EVERY legal route, so an omitted drawn
-  // route still proves those old certificates stale.  New levels intentionally
-  // certify only the sensible demand-aware candidate set; a legal route outside
-  // that set is allowed and is judged normally by its score.
-  const legacyCompleteCertificate = !!(audit && audit.version === 2 && audit.routeSpaceComplete === true);
-  if (legacyCompleteCertificate) {
-    const certifiedRouteSet = new Set(certifiedLevel.certifiedRouteSpace || []);
-    const routeSpaceMisses = active.map(function(r){
-      return canonicalClosedTilePathSignature(r.route.tileSeq);
-    }).filter(function(sig){ return !certifiedRouteSet.has(sig); });
-    if (routeSpaceMisses.length) {
-      const mismatch = {
-        scoringVersion: PAR_SCORING_VERSION, searchVersion: PAR_SEARCH_VERSION,
-        reason: "legal_player_route_absent_from_complete_certificate",
-        certifiedPar: PAR, playerScore: result.avgTravelTime,
-        missingRouteSignatures: routeSpaceMisses.slice(),
-        certifiedRouteCount: certifiedRouteSet.size
-      };
-      window.LAST_PAR_ROUTE_SPACE_MISMATCH = mismatch;
-      console.error("PAR ROUTE-SPACE MISMATCH: player drew a legal route absent from the complete certificate", mismatch);
-      return {status:"par_bug", avgTravelTime:result.avgTravelTime, certifiedPar:PAR, detail:mismatch};
-    }
-  }
   const certifiedNetworkMatch = matchesCertifiedNetwork(active, certifiedWitness);
   const networkEps = 1e-8;
   if (certifiedNetworkMatch && Number.isFinite(PAR) &&
@@ -9592,15 +9521,6 @@ async function computeScore() {
            minutes: travelTimeBreakdown(result),
            platformPenalty:Number(result.platformPenalty||0), platformConflicts:result.platformConflicts||[],
            parViolation: parViolation, certifiedNetworkMatch: certifiedNetworkMatch };
-}
-function refreshValueFunctions(contexts) {
-  // Legacy diagnostic helper only. The live score, capacity assignment, OD
-  // panel and animated travelers are all event-timetable based now. Keep this
-  // callable for ad-hoc comparisons while old computeU tests remain in the
-  // file, but never invoke it from normal gameplay.
-  const next = {};
-  Object.keys(GRAPH.places).forEach(function(p){ next[p] = computeU(p, ALL_STOPS, contexts, GRAPH.places); });
-  VALUE_FUNCTIONS = next;
 }
 
 function routeLabel(routeId) {
@@ -11685,6 +11605,17 @@ function setScoreTier(mapId, tier, shown) {
   // far, once the player is close (nearPassText, maps/goals.js; item 12).
   el.textContent = tier ? "\u00b7 " + tier.charAt(0).toUpperCase() + tier.slice(1) : "";
 }
+// The tier last saved on this visit (renderControls), so a pass by happy
+// passengers, which brings no new score, is saved once.
+let lastRecordedTier = undefined;
+// This map is passed by happy passengers (it has yardsticks), not a score line.
+function happinessJudged() {
+  return typeof window !== "undefined" && !!(window.GoodServiceHappiness && window.GoodServiceHappiness.available());
+}
+// The first time the passengers are happy on this visit: show the pass.
+if (typeof window !== "undefined") window.onHappinessPassed = function() {
+  try { renderControls(); } catch (e) { console.error(e); }
+};
 function currentMapId() {
   const lv = sessionLevelPicks[currentLevelIndex];
   return lv && lv.mapId != null ? String(lv.mapId) : null;
@@ -12132,10 +12063,13 @@ const freeBuses = renderFleetAvailability();
         // Below the best, the percentage already says how far. Close to the
         // pass line (and short of it), the line says how far from passing
         // ("Only 2.1% left to pass."); otherwise it stays empty.
-        const nearPass = !meetsPar && typeof nearPassText === "function" ? nearPassText(currentMapId(), par, val) : "";
+        // On a map judged by happy passengers the score line is no pass line.
+        const nearPass = !meetsPar && !happinessJudged() && typeof nearPassText === "function" ? nearPassText(currentMapId(), par, val) : "";
         statusLine.textContent = meetsPar
           ? (globallyCertified ? "You matched the planner's proven optimum -- nice work!"
-                               : "You matched the planner's best -- nice work!")
+                               : "You matched the planner's best -- nice work!") +
+            // A match passes once the passengers are happy (owner, 2026-12-23).
+            (happinessJudged() && !window.GoodServiceHappiness.passed() ? " The map passes when the passengers are happy." : "")
           : nearPass;
         if (hasPlatformConflict) statusLine.textContent = (statusLine.textContent ? statusLine.textContent + " " : "") +
           platformConflictMessage(result) +
@@ -12145,7 +12079,12 @@ const freeBuses = renderFleetAvailability();
         }
       }
       // The tier (maps/goals.js): a match is gold; the pass line unlocks the next map.
-      const tier = typeof goalTier === "function" ? goalTier(currentMapId(), par, val, levelComplete) : (levelComplete ? "gold" : null);
+      // On a map with happiness yardsticks only happy passengers pass, a
+      // match too (owner, 2026-12-23; maps/passenger-happiness.js): the
+      // score is the grade once passed, gold for a match, silver from 98%.
+      const scoreTier = typeof goalTier === "function" ? goalTier(currentMapId(), par, val, levelComplete) : (levelComplete ? "gold" : null);
+      const tier = !happinessJudged() ? scoreTier :
+        window.GoodServiceHappiness.passed() ? (scoreTier || "pass") : null;
       levelPassed = !!tier;
       setScoreTier(currentMapId(), tier, true);
       // The Next button takes this network's tier colour (maps/layout-shell.css).
@@ -12155,12 +12094,31 @@ const freeBuses = renderFleetAvailability();
       // the next map. Only a newly computed score counts: a redraw that reuses the
       // cached result must not re-save it, e.g. after another tab's reset
       // (second review of #339).
-      if (window.GoodServiceProgress && !cachedScoreIsCurrent) {
+      // A pass by happy passengers comes without a new score
+      // (onHappinessPassed): a changed tier is saved too.
+      const tierChanged = tier !== lastRecordedTier;
+      lastRecordedTier = tier;
+      if (window.GoodServiceProgress && (!cachedScoreIsCurrent || tierChanged)) {
         const savedLv = sessionLevelPicks[currentLevelIndex];
-        window.GoodServiceProgress.recordScore(currentLevelIndex, savedLv && savedLv.mapId, val, levelComplete, LEVEL_POOLS.length, tier);
+        window.GoodServiceProgress.recordScore(currentLevelIndex, savedLv && savedLv.mapId, val, levelComplete && !!tier, LEVEL_POOLS.length, tier);
       }
       // The tier's sting, once per better tier on this visit (maps/game-audio.js).
-      if (window.GoodServiceAudio && !cachedScoreIsCurrent) window.GoodServiceAudio.tier(tier);
+      if (window.GoodServiceAudio && (!cachedScoreIsCurrent || tierChanged)) window.GoodServiceAudio.tier(tier);
+    }
+  }
+  // Happy passengers pass a judged map whether or not its network has a
+  // score yet (a bus still unassigned, a search still running): a pass with
+  // no grade (DECISIONS.md 2026-12-20).
+  if (!levelPassed && happinessJudged() && window.GoodServiceHappiness.passed()) {
+    levelPassed = true;
+    setScoreTier(currentMapId(), "pass", true);
+    const nextForPass = document.getElementById("nextLevelBtn");
+    if (nextForPass) nextForPass.setAttribute("data-tier", "pass");
+    if (lastRecordedTier !== "pass") {
+      lastRecordedTier = "pass";
+      const savedLv = sessionLevelPicks[currentLevelIndex];
+      if (window.GoodServiceProgress) window.GoodServiceProgress.recordScore(currentLevelIndex, savedLv && savedLv.mapId, NaN, false, LEVEL_POOLS.length, "pass");
+      if (window.GoodServiceAudio) window.GoodServiceAudio.tier("pass");
     }
   }
   if (drawingStatus) {
@@ -12171,19 +12129,20 @@ const freeBuses = renderFleetAvailability();
       ? activeNetworkStatus + " Draft: " + drawingStatus
       : "Draft: " + drawingStatus;
   }
-  // A pass (maps/goals.js) opens the next map; a match is a pass too.
-  if ((levelPassed || levelComplete) && currentLevelIndex < total - 1) {
+  // A pass (maps/goals.js) opens the next map; a match is a pass too, on a
+  // judged map once the passengers are happy.
+  if (levelPassed && currentLevelIndex < total - 1) {
     nextBtn.style.display = "inline-block";
     // The next map of this level, or the first of the next (maps/course.js).
     nextBtn.textContent = courseEntry(currentLevelIndex + 1).level === courseEntry(currentLevelIndex).level ? "Next map \u2192" : "Next Level \u2192";
     nextBtn.disabled = false;
     nextBtn.onclick = function(){ loadLevel(currentLevelIndex + 1).catch(function(err){ console.error("FATAL: level failed PAR witness verification", err); }); };
-  } else if ((levelPassed || levelComplete) && typeof tierModeRequested === "function" && tierModeRequested()) {
+  } else if (levelPassed && typeof tierModeRequested === "function" && tierModeRequested()) {
     // The tools' tier mode has no course, so no end screen (review of #364).
     nextBtn.style.display = "inline-block";
     nextBtn.textContent = "All levels complete!";
     nextBtn.disabled = true;
-  } else if (levelPassed || levelComplete) {
+  } else if (levelPassed) {
     // The course's last map passed: the end screen (maps/menu.js).
     nextBtn.style.display = "inline-block";
     nextBtn.textContent = (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD ? "Demo complete" : "Course complete") + " \u2192";
@@ -14763,6 +14722,7 @@ function animate() {
     updateClockBadge();
     updateNextDepartureLabels();
     updateBusTransitionStatus();
+    if (window.GoodServiceHappiness) window.GoodServiceHappiness.update();
   }
 
   const g = window.__busGroup;
@@ -14881,7 +14841,7 @@ function animate() {
           bs.debugLastRebuildAt = performance.now();
         }
         bs.lastRenderedSig = contentSig;
-        if (!bs.svgGroup) { bs.svgGroup = svgNS("g"); bs.svgGroup.setAttribute("class", PERF.gpuLayer ? "gpu-layer" : ""); }
+        if (!bs.svgGroup) { bs.svgGroup = svgNS("g"); }
         const bus = bs.svgGroup;
         // Body is drawn pointing along +x (angle 0) and rotated to face its
         // actual heading -- a turn follows a smoothly-curving path with
@@ -15082,8 +15042,8 @@ function animate() {
               const s = (sx + sy) / 2;
               if (s > 0) clockScale = s;
             }
-            const clockR = LAYOVER_CLOCK_SCREEN_R / Math.max(clockScale, 1e-9);
-            const clockGap = LAYOVER_CLOCK_GAP_SCREEN_PX / Math.max(clockScale, 1e-9);
+            const clockSize = layoverClockSize(clockScale);
+            const clockR = clockSize.r, clockGap = clockSize.gap;
             // Screen-space half-height of the bus's own (rotated) body, not
             // just halfW -- halfW alone is only correct when the bus faces
             // along +x/-x. A rotated axis-aligned bounding box's half-height
@@ -15529,7 +15489,8 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/network-replace.js?v=fixedstep-20261213a"></script>
 <script src="maps/search-worker.js?v=worker-20261213a"></script>
 <script src="maps/network-search.js?v=restore-20261130a"></script>
-<script src="maps/timetable-overlay.js?v=boards-20261215b"></script>
+<script src="maps/timetable-overlay.js?v=boards-clock-20261223a"></script>
+<script src="maps/network-picture.js?v=picture-20261223b"></script>
 <script>
 // Keep the fixed-height game inside the actually visible mobile viewport.
 // visualViewport tracks browser/system UI appearing and disappearing; the
@@ -15551,11 +15512,12 @@ requestAnimationFrame(nextAnimationFrame);
     window.visualViewport.addEventListener('resize', syncVisibleViewportHeight);
 })();
 </script>
-<script src="maps/layout-shell.js?v=statusline-20261214a"></script>
+<script src="maps/layout-shell.js?v=picture-nostrip-20261223a"></script>
+<script src="maps/hud-notes.js?v=phonenotes-20261222a"></script>
 <script src="maps/callout-place.js?v=refusal-20261130a"></script>
-<script src="maps/tutorial.js?v=redraw-20261213a"></script>
+<script src="maps/tutorial.js?v=happy-20261223a"></script>
 <script src="maps/action-feedback.js?v=minutes-20261215c"></script>
 <script src="maps/lesson-card.js?v=lessons-20261208a"></script>
-<script src="maps/menu.js?v=freemerge-20261215c"></script>
+<script src="maps/menu.js?v=pct-20261223c"></script>
 </body>
 </html>

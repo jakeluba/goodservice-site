@@ -101,8 +101,32 @@
     render();
     if (short && typeof showBlockedActionHint === "function")
       showBlockedActionHint("Undone, but " + short + (short === 1 ? " bus is" : " buses are") + " still on another route. Take one off there to add it back.");
+    else notice(s.label.replace(/^Undo /, "Undone: "));
     update();
     return true;
+  }
+
+  // What was undone, said briefly on the map: the button's name for it is a
+  // tooltip, which touch never shows (GUI backlog A6). Not a refusal, so not
+  // showBlockedActionHint (its sound); the same place and look.
+  function notice(text) {
+    const host = document.getElementById("mapWrap");
+    if (!host) return;
+    let el = document.getElementById("undoNotice");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "undoNotice";
+      el.setAttribute("role", "status");
+      el.style.cssText = "position:absolute;left:50%;top:16%;transform:translateX(-50%);z-index:70;max-width:min(340px,calc(100% - 32px));padding:10px 14px;background:var(--panel);color:var(--text);border:1px solid var(--border);font:12px/1.5 var(--sans);box-shadow:0 6px 18px #0008;pointer-events:none;transition:opacity .3s linear;";
+      host.appendChild(el);
+    }
+    const hint = document.getElementById("blockedActionHint");
+    if (hint) hint.style.opacity = "0";   // one notice at a time
+    clearTimeout(el._fade); clearTimeout(el._remove);
+    el.textContent = text;
+    el.style.opacity = "1";
+    el._fade = setTimeout(function() { el.style.opacity = "0"; }, 2200);
+    el._remove = setTimeout(function() { el.remove(); }, 2600);
   }
 
   function update() {

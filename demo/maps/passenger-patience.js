@@ -1,6 +1,9 @@
 /* Passenger patience: a small cue at a stop whose waiting passengers have
    waited longer than their timetable promised (RELEASE_PLAN M2, playtest
    item 8; DECISIONS.md 2026-12-12 "Passengers who waited too long").
+   On a map with happiness yardsticks it shows the happiness pass's late
+   passengers instead (maps/passenger-happiness.js, happinessStates;
+   DECISIONS.md 2026-12-20): one cue for "these passengers are unhappy".
 
    Display only. It reads WAITING_TRAVELERS, the live passenger policies
    (lastFeasibleResult.eventPolicies) and the clock; it writes none of them,
@@ -141,6 +144,20 @@
     return out;
   }
 
+  // Per stop, as stopStates, from the happiness pass's late passengers
+  // (happiness.lateIds(stop): late with a planned bus at its last sample).
+  function happinessStates(waiting, happiness, nowMs, visible) {
+    const out = {};
+    Object.keys(waiting || {}).forEach(function(stop) {
+      const list = (waiting[stop] || []).filter(function(t) { return t && (!visible || visible(t, nowMs)); });
+      if (!list.length) return;
+      const here = new Set(list.map(function(t) { return t.id; }));
+      const ids = happiness.lateIds(stop).filter(function(id) { return here.has(id); });
+      out[stop] = { waiting: list.length, overdue: ids.length, worstMin: NaN, overdueIds: ids };
+    });
+    return out;
+  }
+
   // The steady display set: a stop joins when it has an overdue passenger and
   // leaves once it has none and has shown for MIN_SHOW_MS. `shown` is
   // {stop: shownSinceMs}; returns the next one (a new object).
@@ -173,7 +190,7 @@
   }
 
   const api = { SLACK_MIN: SLACK_MIN, MIN_SHOW_MS: MIN_SHOW_MS, UPDATE_EVERY_MS: UPDATE_EVERY_MS, JUMP_EVERY_MS: JUMP_EVERY_MS, jumpsDue: jumpsDue,
-    plannedWaitBound: plannedWaitBound, waitingSince: waitingSince, stopStates: stopStates, nextShown: nextShown };
+    plannedWaitBound: plannedWaitBound, waitingSince: waitingSince, stopStates: stopStates, happinessStates: happinessStates, nextShown: nextShown };
   root.GoodServicePatience = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 
@@ -182,8 +199,8 @@
      tail pointing at the stop's queue, with a dark zigzag in it (Railbound's
      frustration scribble, drawn in the guide's sharp geometry). A shape, so
      colour-blind mode needs nothing more. Its side follows the map label
-     size (--map-text-user-size), so it reads the same at every zoom and at
-     phone size. It sits at the top of #mapDynamic, above buses, so a
+     size (--map-text-user-size), so it matches the labels at every zoom
+     (they change only slightly with it) and at phone size. It sits at the top of #mapDynamic, above buses, so a
      dwelling bus never hides it, and is hidden with the waiting dots
      (PERF.waitingDots). It fades in briefly (not with reduced motion) and
      goes at once.
@@ -207,6 +224,7 @@
       "#passengerPatience{pointer-events:none}" +
       "#passengerPatience .patience-bubble{fill:var(--bad,#f06e69);stroke:var(--bg,#111310);stroke-width:1.5px;stroke-linejoin:miter;vector-effect:non-scaling-stroke}" +
       "#passengerPatience .patience-scribble{fill:none;stroke:var(--bg,#111310);stroke-linecap:square;stroke-linejoin:miter}" +
+      "#passengerPatience .patience-face{fill:var(--bg,#111310)}" +
       "#passengerPatience .patience-cue{animation:patience-in .25s ease-out}" +
       "#mapDynamic circle.waiting-passenger-dot{transform-box:fill-box;transform-origin:center}" +
       "@keyframes patience-in{from{opacity:0}to{opacity:1}}" +
@@ -320,14 +338,19 @@
       // at its near edge.
       body.setAttribute("d", "M" + f(tx) + " " + f(ty) + "V" + f(y0) + "H" + f(tx + s * w) + "V" + f(y1) + "H" + f(tx + s * tail) + "Z");
       el.appendChild(body);
-      const zz = document.createElementNS(NS, "path");
-      zz.setAttribute("class", "patience-scribble");
-      zz.setAttribute("stroke-width", f(size * 0.14));
-      const left = Math.min(tx, tx + s * w) + w * 0.2, step = w * 0.15, top = y0 + h * 0.3, bot = y0 + h * 0.7;
-      let d = "M" + f(left) + " " + f(bot);
-      for (let i = 1; i <= 4; i++) d += "L" + f(left + i * step) + " " + f(i % 2 ? top : bot);
-      zz.setAttribute("d", d);
-      el.appendChild(zz);
+      // A frowning face, as on the happiness meter (owner, 2026-12-22: clearer
+      // than the zigzag it replaced): square eyes and a three-point mouth.
+      const x0 = Math.min(tx, tx + s * w), cx = x0 + w / 2, e = size * 0.2;
+      const face = document.createElementNS(NS, "path");
+      face.setAttribute("class", "patience-face");
+      face.setAttribute("d", "M" + f(cx - w * 0.22 - e / 2) + " " + f(y0 + h * 0.24) + "h" + f(e) + "v" + f(e) + "h" + f(-e) + "Z" +
+        "M" + f(cx + w * 0.22 - e / 2) + " " + f(y0 + h * 0.24) + "h" + f(e) + "v" + f(e) + "h" + f(-e) + "Z");
+      el.appendChild(face);
+      const mouth = document.createElementNS(NS, "path");
+      mouth.setAttribute("class", "patience-scribble");
+      mouth.setAttribute("stroke-width", f(size * 0.14));
+      mouth.setAttribute("d", "M" + f(cx - w * 0.27) + " " + f(y0 + h * 0.8) + "L" + f(cx) + " " + f(y0 + h * 0.6) + "L" + f(cx + w * 0.27) + " " + f(y0 + h * 0.8));
+      el.appendChild(mouth);
       g.appendChild(el);
     }
 
@@ -351,7 +374,12 @@
       }
       const dotsOn = read(function() { return PERF.waitingDots !== false; }, true);
       let states = {};
-      if (dotsOn && result && result.eventPolicies && Number.isFinite(now)) {
+      const happiness = root.GoodServiceHappiness && read(function() { return root.GoodServiceHappiness.available(); }, false) ? root.GoodServiceHappiness : null;
+      if (dotsOn && happiness) {
+        // On a map with yardsticks the cue shows the happiness pass's late
+        // passengers (maps/passenger-happiness.js; DECISIONS.md 2026-12-20).
+        states = happinessStates(read(function() { return WAITING_TRAVELERS; }, {}), happiness, now, visible);
+      } else if (dotsOn && result && result.eventPolicies && Number.isFinite(now)) {
         states = stopStates(read(function() { return WAITING_TRAVELERS; }, {}), result.eventPolicies, now, sinceMs,
           read(function() { return PAD_SECONDS_PER_MIN; }, 10.72) * 1000, visible);
       }
