@@ -1285,7 +1285,8 @@
         // A press on a bus, which drives on its route's line, follows the
         // bus (maps/bus-follow.js; it leaves stops and drawing their taps).
         if (window.GoodServiceBusFollow && window.GoodServiceBusFollow.tapAt(event.clientX, event.clientY)) return;
-        const tile = clientToTile(map, event.clientX, event.clientY);
+        const tile = (window.schematicTapStop && window.schematicTapStop(event.clientX, event.clientY, event.pointerType)) ||
+          clientToTile(map, event.clientX, event.clientY);
         if (tile) {
           if (typeof handleMapTileClick === "function") handleMapTileClick(tile[0], tile[1], map);
           else onTileClick(tile[0], tile[1], map);

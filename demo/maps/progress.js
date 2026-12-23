@@ -193,7 +193,10 @@
     // older caller), a match counts as gold and nothing else as a pass.
     recordScore: function(levelIndex, mapId, travelTime, matched, levelCount, tier) {
       if (tier === undefined) tier = matched ? "gold" : null;
-      if (mapId == null || !Number.isFinite(travelTime) || travelTime <= 0) return;
+      // Happy passengers can pass a map before its network has a score
+      // (DECISIONS.md 2026-12-20): a tier with no time keeps the best time.
+      const timed = Number.isFinite(travelTime) && travelTime > 0;
+      if (mapId == null || (!timed && !tier)) return;
       fresh();
       // A level the stored progress says is locked (another tab reset it)
       // records nothing (second review of #339).
@@ -203,8 +206,10 @@
       const rank = { pass: 1, silver: 2, gold: 3 };
       const prevTier = prev && rank[prev.tier] ? prev.tier : (prev && prev.matched ? "gold" : null);
       const bestTier = (rank[tier] || 0) > (rank[prevTier] || 0) ? tier : prevTier;
-      const entry = { best: prev && Number.isFinite(prev.best) ? Math.min(prev.best, travelTime) : travelTime,
+      const prevBest = prev && Number.isFinite(prev.best) ? prev.best : null;
+      const entry = { best: !timed ? prevBest : prevBest !== null ? Math.min(prevBest, travelTime) : travelTime,
                       matched: !!(prev && prev.matched) || !!matched };
+      if (entry.best === null) delete entry.best;
       if (bestTier) entry.tier = bestTier;
       let changed = !prev || entry.best !== prev.best || entry.matched !== !!prev.matched || entry.tier !== prev.tier;
       state.maps[id] = entry;

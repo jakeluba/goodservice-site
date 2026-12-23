@@ -1,6 +1,6 @@
 /* Visual extension loader. The existing bus/UI experiments live in the core file;
    this small wrapper adds the solver/player solution axis without touching game logic. */
-document.write('<script src="maps/bus-visual-experiments-core.js?v=gui-scale-20261129a"><\/script>');
+document.write('<script src="maps/bus-visual-experiments-core.js?v=nostrip-20261223a"><\/script>');
 document.write('<script src="maps/graphics-quality.js?v=budget-20261130a"><\/script>');
 document.write('<script src="maps/private-car-data.js?v=cars-20261025a"><\/script>');
 if(location.protocol==='file:')document.write('<script src="assets/cars/offline-atlases.js?v=cars-20261025a"><\/script>');
@@ -12,12 +12,12 @@ document.write('<script src="maps/private-car-traffic.js?v=freemerge-20261215b">
 
 document.write('<script src="maps/passenger-arrival-process.js?v=merge-20261215a"><\/script>');
 document.write('<script src="maps/passenger-stop-layout.js?v=zoomblend-20261214a"><\/script>');
-document.write('<script src="maps/passenger-patience.js?v=polish-20261214a"><\/script>');
+document.write('<script src="maps/passenger-patience.js?v=face-clock-20261223a"><\/script>');
 document.write('<script src="maps/view-mode-policy.js?v=zoomblend-20261214a"><\/script>');
-document.write('<script src="maps/map-view-controls.js?v=follow-20261216b"><\/script>');
+document.write('<script src="maps/map-view-controls.js?v=bus-t1-20261223b"><\/script>');
 document.write('<script src="maps/map-labels.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/schematic-label-layout.js?v=zoomblend-20261214a"><\/script>');
-document.write('<script src="maps/route-draw-feedback.js?v=tap-latency-20261213b"><\/script>');
+document.write('<script src="maps/route-draw-feedback.js?v=stop-taps-20261223a"><\/script>');
 document.write('<script src="maps/route-served-rings.js?v=cross-20261130c"><\/script>');
 document.write('<script src="maps/unserved-place-marks.js?v=review-20261130a"><\/script>');
 document.write('<script src="maps/chart-dot-error.js?v=streaks-20261213-5003"><\/script>');
@@ -27,15 +27,15 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
   "use strict";
 
   window.addEventListener("load", function() {
-    // maps/index.js creates the tried-network history in its own load handler.
-    // Defer one task so that DOM exists before the axis is attached.
+    // maps/index.js publishes the tried networks (GoodServiceTriedNetworks)
+    // in its own load handler. Defer one task so they exist before the axis.
     setTimeout(initSolutionAxis, 0);
   });
 
   function initSolutionAxis() {
-    const host = document.getElementById("solutionHistory");
-    const wrap = document.getElementById("solutionHistoryWrap");
-    if (!host || !wrap || document.getElementById("solutionAxis")) return;
+    const tried = window.GoodServiceTriedNetworks;
+    const routesRow = document.getElementById("routesRow");
+    if (!tried || !routesRow || document.getElementById("solutionAxis")) return;
 
     const style = document.createElement("style");
     style.textContent = `
@@ -174,13 +174,8 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
             0 0 8px rgba(242,180,65,.48);
         }
       }
-      /* The tried networks live on the axis now: a dot's miniature appears on
-         hover (mouse) or tap (touch), instead of the old card strip. The
-         cards are still built (maps/index.js) as the data source. */
-      #solutionHistoryWrap[hidden],
-      #layoutLeftPanel #solutionHistoryWrap[hidden] {
-        display:none!important;
-      }
+      /* The tried networks live on the axis: a dot's miniature appears on
+         hover (mouse) or tap (touch). */
       .solution-axis-popover {
         position:fixed;
         z-index:60;
@@ -238,22 +233,6 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
         font-size:9px;
         text-align:center;
       }
-      .solution-history-card.axis-selected {
-        border-color:var(--accent)!important;
-        background:rgba(242,180,65,.07)!important;
-      }
-      /* The live network's card: a narrow accent bar along its bottom edge,
-         distinct from the selected card's full accent border. */
-      .solution-history-card.axis-current::after {
-        content:"";
-        position:absolute;
-        left:-1px;
-        right:-1px;
-        bottom:-1px;
-        height:3px;
-        background:var(--accent);
-        pointer-events:none;
-      }
     `;
     document.head.appendChild(style);
 
@@ -264,22 +243,22 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
       // The disclosure row above is titled "Solution space" (maps/layout-
       // shell.js); the chart itself only carries its solution count.
       '<div class="solution-axis-head">' +
-        '<p class="solution-axis-note">Each dot is a network, placed by its average trip: faster to the left. ' +
+        '<p class="solution-axis-note">Each dot is a network, placed by its score: better to the left. ' +
           'Grey: networks the planner scored. <span class="key-gold">Gold</span>: yours; the ring is the one on the map.</p>' +
         '<div class="solution-axis-total"></div>' +
       '</div>' +
-      '<div class="solution-axis-track" title="Across: travel time (log scale). Up and down: similar networks sit close together.">' +
+      '<div class="solution-axis-track" title="Across: score, better to the left. Up and down: similar networks sit close together.">' +
         '<div class="solution-axis-line"></div>' +
         '<div class="solution-axis-known"></div>' +
         '<div class="solution-axis-found"></div>' +
       '</div>' +
-      // The axis's two ends: its scale is the average trip, log scale.
+      // The axis's two ends, as scores (the scale is the average trip, log scale).
       '<div class="solution-axis-ends" aria-hidden="true"><span class="solution-axis-lo"></span><span class="solution-axis-hi"></span></div>' +
       '<div class="solution-axis-caption"></div>';
 
-    // Keep the axis visible even before the first player attempt. The tried-
-    // network wrapper itself is hidden while its history is empty.
-    wrap.insertAdjacentElement("beforebegin", axis);
+    // Visible even before the first network is tried. maps/layout-shell.js
+    // moves it into the left panel.
+    routesRow.insertAdjacentElement("afterend", axis);
 
     const knownHost = axis.querySelector(".solution-axis-known");
     const foundHost = axis.querySelector(".solution-axis-found");
@@ -291,40 +270,38 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
     popover.className = "solution-axis-popover";
     popover.hidden = true;
     document.body.appendChild(popover);
-    wrap.hidden = true;
     // Restore, shown under the selected network's miniature only. One node,
     // re-attached on each redraw, so a press on it is never lost to one.
     const restoreBtn = document.createElement("button");
     restoreBtn.type = "button";
     restoreBtn.className = "action-btn solution-axis-restore";
     restoreBtn.textContent = "Restore";
-    let restoreCard = null;    // the selected card the popover shows, if any
-    let popoverCard = null;    // the card the popover was last built from
+    let restoreKey = null;     // the selected network the popover shows, if any
+    let popoverKey = null;     // the network the popover was last built from
     restoreBtn.addEventListener("click", function() {
-      const card = restoreCard;
-      if (!card || restoreBtn.disabled || typeof window.restoreTriedNetwork !== "function") return;
+      if (restoreKey === null || restoreBtn.disabled || typeof window.restoreTriedNetwork !== "function") return;
       // The network, its buses and its score request are all in place on the
       // next frame, and the button is then off: "This is the network on the map."
       restoreBtn.disabled = true;
-      window.restoreTriedNetwork(card.dataset.ordinal);
+      window.restoreTriedNetwork(restoreKey);
       syncRestoreButton();
       queueRender();
     });
 
-    // Cards are tracked by their permanent ordinal (card.dataset.ordinal),
-    // never by display position: the history is ordered best-first, so a
-    // newly tried network can be inserted anywhere and shift every card
-    // after it. An index would then point at a different network.
+    // Tried networks are tracked by their permanent ordinal, never by list
+    // position: the list is ordered best-first, so a newly tried network can
+    // be inserted anywhere and shift every one after it. An index would then
+    // point at a different network.
     let selectedKey = null;
     let hoverKey = null;
     let recentKey = null;
     let currentKey = null;
     let currentNetworkKey = null;
-    let previousCardCount = 0;
+    let previousCount = 0;
     let recentTimer = null;
     let levelKey = currentLevelKey();
     let renderQueued = false;
-    // Card ordinals in similarity order (see insertIntoPath).
+    // Network ordinals in similarity order (see insertIntoPath).
     let similarityPath = [];
     // Where each found dot was drawn: {key, pct (of track width), top (px)}.
     let markPoints = [];
@@ -352,24 +329,18 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
       }
     }
 
-    function scoreOf(card) {
-      const exact = Number.parseFloat(card.dataset.score);
-      if (Number.isFinite(exact)) return exact;
-      const score = card.querySelector(".solution-history-score");
-      const value = score ? Number.parseFloat(score.textContent) : NaN;
-      return Number.isFinite(value) ? value : null;
+    function scoreOf(net) {
+      return Number.isFinite(net.score) ? net.score : null;
     }
 
-    // The player re-created a network that's already one of the existing
-    // cards (rememberCurrentSolution dedups by signature, so re-creating an
-    // already-tried network never adds a new card for it -- see
-    // renderAxis's own "cards.length > previousCardCount" branch, which is
-    // the only other way currentKey gets set). Each card carries its own
-    // signature (maps/index.js's renderSolutionHistory sets it), so this
-    // just finds the one that matches the live network.
-    function matchExistingCardIndex(cards, liveKey) {
+    // The player re-created a network that's already been tried
+    // (rememberCurrentSolution dedups by signature, so re-creating one never
+    // adds it again -- see renderAxis's own "nets.length > previousCount"
+    // branch, which is the only other way currentKey gets set). Each tried
+    // network carries its signature, so this finds the one on the map.
+    function matchExistingIndex(nets, liveKey) {
       if (!liveKey) return -1;
-      return cards.findIndex(function(card) { return card.dataset.signature === liveKey; });
+      return nets.findIndex(function(net) { return net.signature === liveKey; });
     }
 
     function parseDistribution(source) {
@@ -658,8 +629,8 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
       }, 1800);
     }
 
-    function cardKey(card) {
-      return card.dataset.ordinal || null;
+    function netKey(net) {
+      return net.ordinal || null;
     }
 
     function clearCurrent() {
@@ -667,13 +638,8 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
       currentNetworkKey = null;
     }
 
-    function segmentsOf(card) {
-      try {
-        const parsed = JSON.parse(card.dataset.segments || "{}");
-        return parsed && typeof parsed === "object" ? parsed : {};
-      } catch (err) {
-        return {};
-      }
+    function segmentsOf(net) {
+      return net.segments && typeof net.segments === "object" ? net.segments : {};
     }
 
     // How different two networks are, 0 (same) to 1 (nothing in common):
@@ -766,7 +732,7 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
         hoverKey = null;
         recentKey = null;
         clearCurrent();
-        previousCardCount = 0;
+        previousCount = 0;
         similarityPath = [];
         if (recentTimer !== null) {
           clearTimeout(recentTimer);
@@ -774,48 +740,46 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
         }
       }
 
-      const cards = Array.from(host.children).filter(function(child) {
-        return child.classList && child.classList.contains("solution-history-card");
-      });
-      if (!cards.length) {
-        previousCardCount = 0;
+      const nets = tried.list();
+      if (!nets.length) {
+        previousCount = 0;
         recentKey = null;
         clearCurrent();
         if (recentTimer !== null) {
           clearTimeout(recentTimer);
           recentTimer = null;
         }
-      } else if (cards.length > previousCardCount) {
-        // The newly tried network is the card with the highest ordinal,
+      } else if (nets.length > previousCount) {
+        // The newly tried network is the one with the highest ordinal,
         // wherever its score placed it in the best-first order.
         let newest = null;
-        cards.forEach(function(card) {
-          if (newest === null || Number(card.dataset.ordinal) > Number(newest.dataset.ordinal)) newest = card;
+        nets.forEach(function(net) {
+          if (newest === null || Number(net.ordinal) > Number(newest.ordinal)) newest = net;
         });
-        currentKey = cardKey(newest);
+        currentKey = netKey(newest);
         currentNetworkKey = liveNetworkKey();
         announceRecent(currentKey);
       } else {
-        // No new card was added -- but the player may have re-created a
-        // network that's already one of the existing cards. Mark that one
-        // current, without the "just found" pulse an actually-new card gets.
+        // No new network was added -- but the player may have re-created
+        // one already tried. Mark that one current, without the "just found"
+        // pulse an actually-new network gets.
         const liveKey = liveNetworkKey();
         if (liveKey && liveKey !== currentNetworkKey) {
-          const matchIndex = matchExistingCardIndex(cards, liveKey);
+          const matchIndex = matchExistingIndex(nets, liveKey);
           if (matchIndex >= 0) {
-            currentKey = cardKey(cards[matchIndex]);
+            currentKey = netKey(nets[matchIndex]);
             currentNetworkKey = liveKey;
           }
         }
       }
-      previousCardCount = cards.length;
+      previousCount = nets.length;
 
       if (currentKey !== null) {
         const liveKey = liveNetworkKey();
         if (!liveKey || liveKey !== currentNetworkKey) clearCurrent();
       }
 
-      const keys = cards.map(cardKey);
+      const keys = nets.map(netKey);
       function indexOfKey(key) {
         const index = key === null ? -1 : keys.indexOf(key);
         return index >= 0 ? index : null;
@@ -829,7 +793,7 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
       const currentIndex = indexOfKey(currentKey);
       if (currentIndex === null) clearCurrent();
 
-      const scores = cards.map(scoreOf);
+      const scores = nets.map(scoreOf);
       const validScores = scores.filter(function(value) { return value !== null; });
       const space = solverSpace();
       const dist = space ? null : solverDistribution();
@@ -851,19 +815,21 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
       // the same 0%/100% edge as any other out-of-range score.
       const domain = axisDomain(solverSlots.concat(foundSlots));
       const lo = domain[0], hi = domain[1];
-      // The two ends of the axis, in minutes of average trip: exactly the
-      // domain the dots are placed on (pctFor), so a dot at the right end is
-      // at the right label's time (review of #454: the slowest network's
-      // time misplaced the scale when the domain is padded).
-      loEl.textContent = Number.isFinite(lo) && lo > 0 ? lo.toFixed(1) + " min \u00b7 faster" : "faster";
-      hiEl.textContent = Number.isFinite(hi) && hi > 0 ? "slower \u00b7 " + hi.toFixed(1) + " min" : "slower";
+      // The two ends of the axis: exactly the domain the dots are placed on
+      // (pctFor), so a dot at the right end is at the right label's score
+      // (review of #454: the slowest network's time misplaced the scale when
+      // the domain is padded).
+      // Shown as the score's percentage (owner, 2026-12-22: percentages on
+      // the chart, no minutes).
+      loEl.textContent = Number.isFinite(lo) && lo > 0 && axisPercent(lo) ? axisPercent(lo) + " \u00b7 better" : "better";
+      hiEl.textContent = Number.isFinite(hi) && hi > 0 && axisPercent(hi) ? "worse \u00b7 " + axisPercent(hi) : "worse";
       axis.style.setProperty("--solution-known-size", knownDotSize(solverSlots.length) + "px");
 
       // Similarity path: the map's solver networks in their stored order, with
       // the player's networks inserted where each fits best (insertIntoPath).
       const segmentsByKey = new Map();
       if (space) space.forEach(function(net) { segmentsByKey.set(net.key, net.segments); });
-      cards.forEach(function(card) { segmentsByKey.set(cardKey(card), segmentsOf(card)); });
+      nets.forEach(function(net) { segmentsByKey.set(netKey(net), segmentsOf(net)); });
       const distance = function(a, b) { return segmentDistance(segmentsByKey.get(a) || {}, segmentsByKey.get(b) || {}); };
       similarityPath = similarityPath.filter(function(key) { return segmentsByKey.has(key); });
       if (space && (!similarityPath.length || similarityPath.indexOf(space[0].key) < 0)) {
@@ -871,9 +837,9 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
         similarityPath = space.map(function(net) { return net.key; });
         players.forEach(function(key) { similarityPath = insertIntoPath(similarityPath, key, distance); });
       }
-      cards.slice().sort(function(a, b) { return Number(a.dataset.ordinal) - Number(b.dataset.ordinal); })
-        .forEach(function(card) {
-          const key = cardKey(card);
+      nets.slice().sort(function(a, b) { return Number(a.ordinal) - Number(b.ordinal); })
+        .forEach(function(net) {
+          const key = netKey(net);
           if (key !== null && similarityPath.indexOf(key) < 0) similarityPath = insertIntoPath(similarityPath, key, distance);
         });
       const fractions = pathFractions(similarityPath, distance);
@@ -903,9 +869,9 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
       // segments, same score) is one solution, not two.
       let coinciding = 0;
       if (space) {
-        cards.forEach(function(card, index) {
+        nets.forEach(function(net, index) {
           if (scores[index] === null) return;
-          const own = segmentsByKey.get(cardKey(card)) || {};
+          const own = segmentsByKey.get(netKey(net)) || {};
           if (space.some(function(net) { return Math.abs(net.score - scores[index]) <= 1e-6 && segmentDistance(net.segments, own) === 0; }))
             coinciding++;
         });
@@ -946,20 +912,21 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
 
       foundHost.innerHTML = "";
       let validFoundIndex = 0;
-      cards.forEach(function(card, index) {
-        card.classList.toggle("axis-selected", selectedIndex === index);
-        card.classList.toggle("axis-current", currentIndex === index);
+      nets.forEach(function(net, index) {
         const value = scores[index];
         if (value === null) return;
         const slot = foundSlots[validFoundIndex++];
         const mark = document.createElement("span");
         mark.className = "solution-axis-mark";
         const pct = pctFor(slot.value, lo, hi);
-        const fraction = fractions.has(cardKey(card)) ? fractions.get(cardKey(card)) : 0.5;
+        const key = netKey(net);
+        // Which network this dot is (the browser checks read it).
+        mark.dataset.ordinal = key;
+        const fraction = fractions.has(key) ? fractions.get(key) : 0.5;
         const top = BAND_TOP_PX + fraction * band;
         mark.style.left = pct.toFixed(3) + "%";
         mark.style.top = top.toFixed(1) + "px";
-        markPoints.push({ key: cardKey(card), pct: pct, top: top });
+        markPoints.push({ key: key, pct: pct, top: top });
         if (currentIndex === index) mark.classList.add("current");
         if (hoverIndex === index || selectedIndex === index) mark.classList.add("active");
         if (recentIndex === index) mark.classList.add("recent");
@@ -970,40 +937,48 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
         (selectedIndex !== null ? selectedIndex : recentIndex);
       if (focusIndex !== null && scores[focusIndex] !== null) {
         // "#N" is the network's permanent creation-order number (maps/
-        // index.js's solutionOrdinalCounterByLevel/card.dataset.ordinal),
-        // NOT focusIndex+1 -- cards render best-first, so a card's own
-        // array/DOM position shifts whenever a better network is tried.
-        const ordinal = cards[focusIndex].dataset.ordinal;
-        captionEl.textContent = "#" + (ordinal || (focusIndex + 1)) + "   " + scores[focusIndex].toFixed(2) + " min";
+        // index.js's solutionOrdinalCounterByLevel), NOT focusIndex+1 -- the
+        // list is best-first, so a network's own position in it shifts
+        // whenever a better network is tried.
+        const ordinal = nets[focusIndex].ordinal;
+        captionEl.textContent = "#" + (ordinal || (focusIndex + 1)) + "   " + (axisPercent(scores[focusIndex]) || "");
       } else {
         captionEl.textContent = "";
       }
       // The miniature of the dot under the pointer, or of the selected one.
       const popIndex = hoverIndex !== null ? hoverIndex : selectedIndex;
-      showPopover(popIndex === null ? null : cards[popIndex]);
+      showPopover(popIndex === null ? null : netKey(nets[popIndex]));
     }
 
-    function showPopover(card) {
-      const point = card && markPoints.find(function(p) { return p.key === cardKey(card); });
+    // A travel time as the score's percentage (scorePercentText: 100% only
+    // for a match, else floored), or "" with no planner's best yet.
+    function axisPercent(minutes) {
+      const par = typeof PAR === "undefined" ? NaN : Number(PAR);
+      if (!(par > 0 && minutes > 0) || typeof scorePercentText !== "function") return "";
+      return scorePercentText(par, minutes);
+    }
+
+    function showPopover(key) {
+      const point = key !== null && markPoints.find(function(p) { return p.key === key; });
       if (!point) {
         popover.hidden = true;
         popover.innerHTML = "";
-        popoverCard = null;
-        restoreCard = null;
+        popoverKey = null;
+        restoreKey = null;
         return;
       }
-      const selected = cardKey(card) === selectedKey ? card : null;
-      if (card !== popoverCard || selected !== restoreCard) {
-        const clone = card.cloneNode(true);
-        clone.classList.remove("axis-selected", "axis-current");
+      const selected = key === selectedKey ? key : null;
+      // Shown before the miniature is built: its drawn size sets the lane gap.
+      popover.hidden = false;
+      // A tried network never changes, so its miniature is built once per showing.
+      if (key !== popoverKey || selected !== restoreKey) {
         popover.innerHTML = "";
-        popover.appendChild(clone);
-        if (selected) popover.appendChild(restoreBtn);
-        popoverCard = card;
-        restoreCard = selected;
+        tried.miniature(key, popover);
+        if (selected !== null) popover.appendChild(restoreBtn);
+        popoverKey = key;
+        restoreKey = selected;
       }
       syncRestoreButton();
-      popover.hidden = false;
       const rect = trackEl.getBoundingClientRect();
       const x = rect.left + rect.width * point.pct / 100, y = rect.top + point.top * trackZoom(rect);
       const w = popover.offsetWidth || 140, h = popover.offsetHeight || 100;
@@ -1015,14 +990,15 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
     // Restore's state, in its label and title: what a press will do, or why
     // it cannot now (the same guards as undo: maps/route-undo.js).
     function syncRestoreButton() {
-      const card = restoreCard;
-      if (!card) return;
-      const name = "network #" + (card.dataset.ordinal || "");
+      if (restoreKey === null) return;
+      const net = tried.list().find(function(n) { return n.ordinal === restoreKey; });
+      if (!net) return;
+      const name = "network #" + net.ordinal;
       let text = "Restore", title = "Restore " + name + " as one edit. Undo takes it back.";
       const reason = window.GoodServiceUndo && window.GoodServiceUndo.blockedReason ? window.GoodServiceUndo.blockedReason() : null;
       let disabled = true;
-      if (card.dataset.restorable !== "1") title = "This network was saved without its route shapes, so it cannot be restored.";
-      else if (typeof window.triedNetworkOnMap === "function" ? window.triedNetworkOnMap(card.dataset.ordinal) : liveNetworkKey() === card.dataset.signature) title = "This is the network on the map.";
+      if (!net.restorable) title = "This network was saved without its route shapes, so it cannot be restored.";
+      else if (typeof window.triedNetworkOnMap === "function" ? window.triedNetworkOnMap(net.ordinal) : liveNetworkKey() === net.signature) title = "This is the network on the map.";
       else if (reason) title = "Restore \u2014 " + reason;
       else disabled = false;
       if (restoreBtn.textContent !== text) restoreBtn.textContent = text;
@@ -1067,30 +1043,8 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
       queueRender();
     });
 
-    host.addEventListener("pointerover", function(event) {
-      const card = event.target.closest && event.target.closest(".solution-history-card");
-      if (!card || !host.contains(card) || card.contains(event.relatedTarget)) return;
-      hoverKey = cardKey(card);
-      queueRender();
-    });
-
-    host.addEventListener("pointerout", function(event) {
-      const card = event.target.closest && event.target.closest(".solution-history-card");
-      if (!card || !host.contains(card) || card.contains(event.relatedTarget)) return;
-      hoverKey = null;
-      queueRender();
-    });
-
-    host.addEventListener("click", function(event) {
-      const card = event.target.closest && event.target.closest(".solution-history-card");
-      if (!card || !host.contains(card)) return;
-      const key = cardKey(card);
-      selectedKey = selectedKey === key ? null : key;
-      queueRender();
-    });
-
     // Keep the subtle current marker in sync even when an edit changes the
-    // live network without adding a new history card (for example while an
+    // live network without adding a new tried network (for example while an
     // allocation is being adjusted). maps/index.js has already wrapped this
     // function by the time this deferred initializer runs, so preserve that
     // behavior and only queue the visual refresh afterwards.
@@ -1100,7 +1054,7 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
       // point -- see its own comment) must be awaited before queueing the
       // axis refresh, or queueRender() runs against whatever DOM state
       // existed the instant this wrapper started (typically the pending
-      // "..." score, no new history card yet) instead of the network this
+      // "..." score, nothing new tried yet) instead of the network this
       // render actually resolved to.
       renderControls = async function() {
         const result = await originalRenderControlsForAxis.apply(this, arguments);
@@ -1118,8 +1072,7 @@ document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/scrip
       }).observe(trackEl);
     }
 
-    const observer = new MutationObserver(queueRender);
-    observer.observe(host, { childList: true });
+    tried.onChange(queueRender);
     queueRender();
   }
 })();

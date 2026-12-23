@@ -188,7 +188,8 @@
           const gp = marker ? GRID_NODES[marker.getAttribute("data-stop")] : null;
           if (gp) tile = [gp[0], gp[1]];
           else if (e.target && e.target.closest && e.target.closest("#mapWrap > svg")) {
-            const t = clientToTile(mapSvg, e.clientX, e.clientY);
+            const t = (window.schematicTapStop && window.schematicTapStop(e.clientX, e.clientY, e.pointerType)) ||
+              clientToTile(mapSvg, e.clientX, e.clientY);
             if (t && stopName(t[0], t[1])) tile = t;
           }
         } catch (err) { tile = null; }

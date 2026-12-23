@@ -1,6 +1,6 @@
-document.write('<script src="maps/schematic-mode.js?v=scenery-20261215m"><\/script>');
+document.write('<script src="maps/schematic-mode.js?v=bus-t1-20261223b"><\/script>');
 document.write('<script src="maps/route-drag-pathfinder-gate.js?v=pan-20261020a"><\/script>');
-document.write('<script src="maps/route-drag-edit.js?v=follow-20261216b"><\/script>');
+document.write('<script src="maps/route-drag-edit.js?v=stop-taps-20261223a"><\/script>');
 /* Two-level map camera: whole-map fit plus fixed-tile detail view.
    View-only: no route, timetable, simulation, passenger, or solver state changes. */
 (function() {
@@ -10,20 +10,21 @@ document.write('<script src="maps/route-drag-edit.js?v=follow-20261216b"><\/scri
   const ZOOM_SETTLE_MS = 200;
   // The smallest scale a zoom preview may show the drawn stage at.
   const PREVIEW_MIN_SCALE = 0.7;
-  // Zoom-blend prototype flag: ?zoomblend=1 turns it on and remembers it
-  // (the web demo reloads without the query), ?zoomblend=0 turns it off.
-  // Read by maps/schematic-mode.js too (window.zoomBlendEnabled).
+  // Zoom blend (zooming out past the whole-map fit becomes the schematic
+  // view): on by default (owner, 2026-12-22). ?zoomblend=0 turns it off and
+  // remembers that (the web demo reloads without the query), ?zoomblend=1
+  // turns it back on. Read by maps/schematic-mode.js too (window.zoomBlendEnabled).
   const ZOOM_BLEND_KEY = "lineDispatchZoomBlend";
   window.zoomBlendEnabled = (function() {
     const search = typeof location !== "undefined" ? location.search || "" : "";
     const m = /[?&]zoomblend=([01])(&|$)/.exec(search);
     try {
       if (m) {
-        if (m[1] === "1") localStorage.setItem(ZOOM_BLEND_KEY, "on"); else localStorage.removeItem(ZOOM_BLEND_KEY);
+        if (m[1] === "0") localStorage.setItem(ZOOM_BLEND_KEY, "off"); else localStorage.removeItem(ZOOM_BLEND_KEY);
         return m[1] === "1";
       }
-      return localStorage.getItem(ZOOM_BLEND_KEY) === "on";
-    } catch (err) { return !!m && m[1] === "1"; }
+      return localStorage.getItem(ZOOM_BLEND_KEY) !== "off";
+    } catch (err) { return !m || m[1] === "1"; }
   })();
   const PAN_THRESHOLD_PX = 4;
 
@@ -45,7 +46,7 @@ document.write('<script src="maps/route-drag-edit.js?v=follow-20261216b"><\/scri
     // Up to 200% (owner, 2026-12-11: "After that pixels become too large").
     const REALISTIC_ZOOMS = [0.5, 0.6666666667, 0.8, 1, 1.25, 1.5, 2];
     let realisticZoom = 1;
-    // Zoom-blend prototype (?zoomblend=1, off by default; docs/measurements/
+    // Zoom blend (on by default since 2026-12-22, ?zoomblend=0 off; docs/measurements/
     // zoom-blend/NOTES.md). The zoom here is absolute: 28 * zoom / TILE CSS px
     // per map unit on every window, so a bus (VEHICLE_LENGTH) is
     // BUS_PX_PER_ZOOM * zoom CSS px long. The blend follows how big things
@@ -712,6 +713,21 @@ document.write('<script src="maps/route-drag-edit.js?v=follow-20261216b"><\/scri
         snapping: function() { return !!snapFrame; },
       };
     }
+
+    // The camera's centre in map units; given a point, the detail camera is
+    // put there (within the pan limits) at once. For maps/network-picture.js,
+    // which takes the view to the schematic and back where the player was.
+    window.mapViewCentre = function(point) {
+      if (!point) return camera ? boxCenter(camera) : null;
+      if (mode !== "detail" || !camera || !(wrapWidth() > 0)) return null;
+      const now = boxCenter(camera), fixed = clampCenter({ x:Number(point.x), y:Number(point.y) }, camera.w, camera.h);
+      if (Math.abs(fixed.x - now.x) < 0.01 && Math.abs(fixed.y - now.y) < 0.01) return now;
+      leaveRest();
+      camera = { x:fixed.x - camera.w / 2, y:fixed.y - camera.h / 2, w:camera.w, h:camera.h };
+      detailCenter = fixed;
+      applyBox(camera, zoomPreviewing);
+      return fixed;
+    };
 
     // For maps/bus-follow.js: get() gives the point in map units, or null
     // once it is gone; onStop runs however following ends.

@@ -99,20 +99,20 @@ function tierModeRequested() {
   if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return false;
   try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
 }
-document.write('<script src="maps/bus-visual-experiments.js?v=freemerge-20261216b"><\/script>');
-document.write('<script src="maps/bus-follow.js?v=follow-20261216b"><\/script>');
+document.write('<script src="maps/bus-visual-experiments.js?v=face-pct-20261223a"><\/script>');
+document.write('<script src="maps/bus-follow.js?v=stop-taps-20261223a"><\/script>');
 document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
-document.write('<script src="maps/route-undo.js?v=fixedstep-20261213a"><\/script>');
-document.write('<script src="maps/lesson-traps.js?v=scoring18-20261211a"><\/script>');
+document.write('<script src="maps/route-undo.js?v=pct-20261223c"><\/script>');
+document.write('<script src="maps/lesson-traps.js?v=trap4002-20261223a"><\/script>');
 document.write('<script src="maps/lesson-debrief.js?v=lessons-20261208a"><\/script>');
 document.write('<script src="maps/hint-ladder.js?v=hintcolour-20261215a"><\/script>');
 document.write('<script src="maps/rule-checks-lib.js?v=rules-20261207a"><\/script>');
 document.write('<script src="maps/rule-checks.js?v=rules-20261207a"><\/script>');
 document.write('<script src="maps/route-notes.js?v=lessons-20261208a"><\/script>');
-document.write('<script src="maps/rag-phrases.js?v=rags-20261215a"><\/script>');
-document.write('<script src="maps/theme-tunes.js?v=themes-20261215a"><\/script>');
+document.write('<script src="maps/rag-phrases.js?v=rags-20261222b"><\/script>');
+document.write('<script src="maps/theme-tunes.js?v=themes-20261222a"><\/script>');
 document.write('<script src="maps/crowd-recordings.js?v=crowd-20261214b"><\/script>');
-document.write('<script src="maps/game-audio.js?v=audio-20261217a"><\/script>');
+document.write('<script src="maps/game-audio.js?v=audio-20261223e"><\/script>');
 document.write('<script src="maps/citaro-bus-data.js?v=arms-20261022a"><\/script>');
 document.write('<script src="maps/map-bake-data.js?v=freebake-20261216a"><\/script>');
 document.write('<script src="maps/map-bake.js?v=freebake-20261216a"><\/script>');
@@ -156,10 +156,7 @@ window.addEventListener("load", function() {
   routeStyle.textContent =
     ".route-line{stroke-linecap:round;stroke-linejoin:round;}" +
     ".clock-badge{z-index:30!important;}" +
-    "#solutionHistoryWrap{display:none;padding-top:5px;border-top:1px solid var(--border);margin-top:5px;}" +
-    "#solutionHistoryLabel{font-family:var(--mono);font-size:8px;color:var(--muted);margin-bottom:3px;text-transform:uppercase;letter-spacing:.06em;}" +
-    "#solutionHistory{display:flex;gap:4px;overflow-x:auto;padding-bottom:1px;}" +
-    ".solution-history-card{position:relative;flex:0 0 auto;width:68px;background:#0E1A24;border:1px solid var(--border);border-radius:6px;padding:2px;}" +
+    ".solution-history-card{position:relative;background:#0E1A24;border:1px solid var(--border);border-radius:6px;padding:2px;}" +
     ".solution-history-card svg{display:block;width:62px;height:35px;}" +
     ".solution-history-freqs{display:flex;justify-content:center;gap:3px;flex-wrap:wrap;font-family:var(--mono);font-size:7px;line-height:1.05;margin-top:1px;}" +
     ".solution-history-score{font-family:var(--mono);font-size:8px;color:var(--text);text-align:center;margin-top:1px;}" +
@@ -175,8 +172,12 @@ window.addEventListener("load", function() {
     ".tt-note{color:var(--muted);font-size:9px;margin:3px 0 0;}";
   document.head.appendChild(routeStyle);
 
+  // The networks the player has tried on each level, best first. Nothing
+  // lists them on the page: the Solution space chart
+  // (maps/bus-visual-experiments.js) plots them and shows one's miniature on
+  // hover or tap, through window.GoodServiceTriedNetworks below.
   const solutionHistoryByLevel = {};
-  // Tried networks render best-first (see rememberCurrentSolution's sorted
+  // Tried networks are kept best-first (see rememberCurrentSolution's sorted
   // insert), but their "#N" numbering (the solution axis caption -- see
   // maps/bus-visual-experiments.js's renderAxis) must stay pinned to the
   // order each network was actually FIRST tried, not to display position --
@@ -185,11 +186,6 @@ window.addEventListener("load", function() {
   // forever instead of staying "#1". Each entry gets its ordinal once, at
   // creation, from this per-level counter; nothing else may renumber it.
   const solutionOrdinalCounterByLevel = {};
-  const routesRow = document.getElementById("routesRow");
-  const solutionHistoryWrap = document.createElement("div");
-  solutionHistoryWrap.id = "solutionHistoryWrap";
-  solutionHistoryWrap.innerHTML = '<div id="solutionHistoryLabel">Tried networks</div><div id="solutionHistory"></div>';
-  if (routesRow) routesRow.insertAdjacentElement("afterend", solutionHistoryWrap);
 
   const odBtn = document.getElementById("odBtn");
   const timetableBtn = document.createElement("button");
@@ -777,9 +773,13 @@ window.addEventListener("load", function() {
 
   // Put a tried network back as one edit (the Solution space chart's Restore,
   // maps/bus-visual-experiments.js). False if it cannot be restored now.
-  function restoreTriedNetwork(ordinal) {
+  function triedNetworkEntry(ordinal) {
     const history = solutionHistoryByLevel[currentLevelIndex] || [];
-    const entry = history.find(function(e) { return String(e.ordinal) === String(ordinal); });
+    return history.find(function(e) { return String(e.ordinal) === String(ordinal); }) || null;
+  }
+
+  function restoreTriedNetwork(ordinal) {
+    const entry = triedNetworkEntry(ordinal);
     if (!entry || !entry.network || !window.GoodServiceReplaceNetwork) return false;
     if (window.GoodServiceUndo && window.GoodServiceUndo.blockedReason()) return false;
     const ok = window.GoodServiceReplaceNetwork.replace(entry.network.map(function(r) {
@@ -795,8 +795,7 @@ window.addEventListener("load", function() {
   // buses (PR review: the chart's signature ignores colours, so two routes
   // redrawn in swapped order must still be restorable).
   function triedNetworkOnMap(ordinal) {
-    const history = solutionHistoryByLevel[currentLevelIndex] || [];
-    const entry = history.find(function(e) { return String(e.ordinal) === String(ordinal); });
+    const entry = triedNetworkEntry(ordinal);
     if (!entry || !entry.network) return false;
     const key = function(color, buses, tiles) { return color + "|" + buses + "|" + tiles.map(function(t) { return t.join(","); }).join(";"); };
     const saved = entry.network.map(function(r) { return key(r.color, r.buses, r.tiles); });
@@ -805,96 +804,89 @@ window.addEventListener("load", function() {
   }
   window.triedNetworkOnMap = triedNetworkOnMap;
 
-  function renderSolutionHistory() {
-    const history = solutionHistoryByLevel[currentLevelIndex] || [];
-    const host = document.getElementById("solutionHistory");
-    if (!host) return;
-    host.innerHTML = "";
-    solutionHistoryWrap.style.display = history.length ? "block" : "none";
-    const pending = [];
-    history.forEach(function(entry) {
-      const card = document.createElement("div");
-      card.className = "solution-history-card";
-      // Exposed so the solution axis (maps/bus-visual-experiments.js) can
-      // recognize when the player re-creates a network that's already a
-      // card here, even though no NEW card gets added for it (see
-      // rememberCurrentSolution's dedup check just above).
-      card.dataset.signature = entry.signature;
-      // The network's permanent creation-order number (see
-      // solutionOrdinalCounterByLevel) -- renderAxis reads this for its "#N"
-      // caption instead of this card's current DISPLAY position, which
-      // changes whenever a better network is tried (best-first).
-      card.dataset.ordinal = entry.ordinal;
-      // Exact score for the solution axis: the visible text is rounded to
-      // 2 decimals, which on a narrow histogram (map 1002's spans 0.25 min)
-      // is enough to miss the matching solver dot and shift the axis scale.
-      card.dataset.score = String(entry.score);
-      // Served stop segments, for the axis's similarity ordering (see
-      // currentNetworkSegments).
-      card.dataset.segments = JSON.stringify(entry.segments || {});
-      // Whether Restore can put it back: a card saved without route shapes cannot.
-      if (entry.network && entry.network.length) card.dataset.restorable = "1";
-      const mini = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      mini.setAttribute("viewBox", entry.viewBox.join(" "));
-      mini.setAttribute("preserveAspectRatio", "xMidYMid meet");
-      const lines = entry.routes.map(function(r) {
-        const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
-        line.setAttribute("fill", "none");
-        line.setAttribute("stroke", r.color);
-        line.setAttribute("stroke-width", "1.5");
-        line.setAttribute("stroke-linecap", "round");
-        line.setAttribute("stroke-linejoin", "round");
-        line.setAttribute("vector-effect", "non-scaling-stroke");
-        // offsetAllRoutePoints already places every point exactly (straight
-        // runs stay on-axis, corners sit at the true intersection -- see its
-        // own comment), so the separate DOM-based straightening pass in
-        // maps/bus-visual-experiments-core.js has nothing left to fix here;
-        // skip it rather than have it re-guess axes from already-correct
-        // points.
-        line.dataset.preciseMiniature = "1";
-        mini.appendChild(line);
-        return line;
-      });
-      card.appendChild(mini);
-      const freqs = document.createElement("div");
-      freqs.className = "solution-history-freqs";
-      entry.routes.forEach(function(r) {
-        const f = document.createElement("span");
-        f.style.color = r.color;
-        f.textContent = r.frequency + "/h";
-        freqs.appendChild(f);
-      });
-      card.appendChild(freqs);
-      const score = document.createElement("div");
-      score.className = "solution-history-score";
-      score.textContent = entry.score.toFixed(2) + " min";
-      card.appendChild(score);
-      host.appendChild(card);
-      pending.push({ entry: entry, mini: mini, lines: lines });
+  // What the Solution space chart reads: the current level's tried networks,
+  // best first (each with its permanent "#N" ordinal, exact score, served
+  // segments for the chart's similarity ordering, and whether Restore can put
+  // it back), a miniature of one for its popover, and a notice on change.
+  const triedNetworkListeners = [];
+  function notifyTriedNetworks() {
+    triedNetworkListeners.slice().forEach(function(fn) {
+      try { fn(); } catch (err) { console.error(err); }
     });
-    // Lane-separation gap must be computed from the SVG's TRUE on-screen
-    // size, not a hardcoded guess: .solution-history-card svg's CSS width is
-    // responsive (e.g. a 2-column grid cell in the landscape layout -- see
-    // maps/ui-skin.css), so it can render far larger than any fixed
-    // constant, and computing the tile-space offset against the wrong scale
-    // makes the on-screen gap read as a fixed screen-pixel target in name
-    // only -- it was actually several times too wide whenever the card
-    // rendered wider than that guess. getBoundingClientRect() forces a
-    // synchronous layout, but this only runs when the tried-network list
-    // actually changes, not per animation frame, so the cost is fine.
-    pending.forEach(function(c) {
-      const rect = c.mini.getBoundingClientRect();
-      const w = rect.width || 62, h = rect.height || 35;
-      const scale = Math.min(w / c.entry.viewBox[2], h / c.entry.viewBox[3]);
-      // Just above the 1.5px stroke width, so adjacent lanes stay visibly
-      // separate without the offset itself reading as an exaggerated spread.
-      const laneGapPx = 1.7;
-      const offsetAmount = scale > 0 ? laneGapPx / scale : 0;
-      const shiftedAll = offsetAllRoutePoints(c.entry.routes.map(function(r) { return r.points; }), offsetAmount);
-      shiftedAll.forEach(function(shifted, i) {
-        c.lines[i].setAttribute("points", shifted.map(function(p) { return p[0].toFixed(2) + "," + p[1].toFixed(2); }).join(" "));
+  }
+  window.GoodServiceTriedNetworks = {
+    list: function() {
+      return (solutionHistoryByLevel[currentLevelIndex] || []).map(function(entry) {
+        return {
+          ordinal: String(entry.ordinal),
+          signature: entry.signature,
+          score: entry.score,
+          segments: entry.segments || {},
+          // A network saved without route shapes cannot be restored.
+          restorable: !!(entry.network && entry.network.length)
+        };
       });
+    },
+    miniature: appendTriedNetworkMiniature,
+    onChange: function(fn) { if (typeof fn === "function") triedNetworkListeners.push(fn); }
+  };
+
+  // Appends a card with the network's miniature, frequencies and score to
+  // parent, which must be displayed (its size sets the lane gap). Returns
+  // the card, or null for an unknown ordinal.
+  function appendTriedNetworkMiniature(ordinal, parent) {
+    const entry = triedNetworkEntry(ordinal);
+    if (!entry || !parent) return null;
+    const card = document.createElement("div");
+    card.className = "solution-history-card";
+    card.dataset.ordinal = String(entry.ordinal);
+    const mini = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    mini.setAttribute("viewBox", entry.viewBox.join(" "));
+    mini.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    const lines = entry.routes.map(function(r) {
+      const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+      line.setAttribute("fill", "none");
+      line.setAttribute("stroke", r.color);
+      line.setAttribute("stroke-width", "1.5");
+      line.setAttribute("stroke-linecap", "round");
+      line.setAttribute("stroke-linejoin", "round");
+      line.setAttribute("vector-effect", "non-scaling-stroke");
+      mini.appendChild(line);
+      return line;
     });
+    card.appendChild(mini);
+    const freqs = document.createElement("div");
+    freqs.className = "solution-history-freqs";
+    entry.routes.forEach(function(r) {
+      const f = document.createElement("span");
+      f.style.color = r.color;
+      f.textContent = r.frequency + "/h";
+      freqs.appendChild(f);
+    });
+    card.appendChild(freqs);
+    const score = document.createElement("div");
+    score.className = "solution-history-score";
+    // The score's percentage, no minutes (owner, 2026-12-22).
+    score.textContent = typeof scorePercentText === "function" && PAR > 0 ? scorePercentText(PAR, entry.score) : "";
+    card.appendChild(score);
+    parent.appendChild(card);
+    // Lane-separation gap from the SVG's TRUE on-screen size, not a guess,
+    // so the gap between adjacent routes is a fixed number of screen pixels
+    // whatever size the miniature is drawn at. offsetAllRoutePoints places
+    // every point exactly (straight runs stay on-axis, corners sit at the
+    // true intersection -- see its own comment).
+    const rect = mini.getBoundingClientRect();
+    const w = rect.width || 130, h = rect.height || 74;
+    const scale = Math.min(w / entry.viewBox[2], h / entry.viewBox[3]);
+    // Just above the 1.5px stroke width, so adjacent lanes stay visibly
+    // separate without the offset itself reading as an exaggerated spread.
+    const laneGapPx = 1.7;
+    const offsetAmount = scale > 0 ? laneGapPx / scale : 0;
+    const shiftedAll = offsetAllRoutePoints(entry.routes.map(function(r) { return r.points; }), offsetAmount);
+    shiftedAll.forEach(function(shifted, i) {
+      lines[i].setAttribute("points", shifted.map(function(p) { return p[0].toFixed(2) + "," + p[1].toFixed(2); }).join(" "));
+    });
+    return card;
   }
 
   function rememberCurrentSolution() {
@@ -937,7 +929,7 @@ window.addEventListener("load", function() {
     let insertAt = history.findIndex(function(entry) { return entry.score > snapshot.score; });
     if (insertAt < 0) insertAt = history.length;
     history.splice(insertAt, 0, snapshot);
-    renderSolutionHistory();
+    notifyTriedNetworks();
   }
 
   if (typeof drawStopNode === "function") {
@@ -1000,19 +992,15 @@ window.addEventListener("load", function() {
     // verified -- fragile for any future caller that awaits loadLevel()
     // expecting the level to be fully ready.
     loadLevel = async function(idx) {
-      const host = document.getElementById("solutionHistory");
-      if (host) host.innerHTML = "";
-      solutionHistoryWrap.style.display = "none";
       solutionHistoryByLevel[idx] = [];
       solutionOrdinalCounterByLevel[idx] = 0;
       timetablePanel.classList.add("hidden");
       const result = await originalLoadLevel(idx);
-      renderSolutionHistory();
+      notifyTriedNetworks();
       return result;
     };
   }
 
-  renderSolutionHistory();
   if (typeof renderMap === "function") renderMap();
 
   function hideHoverTile() {
@@ -1215,7 +1203,8 @@ window.addEventListener("load", function() {
 
   svg.addEventListener("pointermove", function(e) {
     if (!drawing) { cancelRouteDrawHoverSearch(); hideHoverTile(); return; }
-    const tile = clientToTile(svg, e.clientX, e.clientY);
+    const tile = (window.schematicTapStop && window.schematicTapStop(e.clientX, e.clientY, e.pointerType)) ||
+      clientToTile(svg, e.clientX, e.clientY);
     if (!tile) { cancelRouteDrawHoverSearch(); hideHoverTile(); return; }
     const cell = cellAt(tile[0], tile[1]);
     if (!cell || cell.surfaceType !== SURFACE_ROAD) {

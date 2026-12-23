@@ -1099,6 +1099,14 @@
     const share=transitShare(originPlace,destPlace),u=Math.random();
     if(debugDoubleTraffic&&u>=1-share/2){counts.thinned++;return true;}
     if(u>=1-share){counts.transit++;return false;}
+    // A driver the network pushed off the bus counts as an unhappy passenger
+    // (maps/passenger-happiness.js; DECISIONS.md 2026-12-20).
+    // It is passed the bus share this trip would have at a given trip time.
+    if(window.GoodServiceHappiness&&window.GoodServiceHappiness.noteCarTrip){
+      const par=parOdTimes(),parMinutes=par&&par[originPlace+"|"+destPlace];
+      window.GoodServiceHappiness.noteCarTrip(originPlace,destPlace,share,
+        minutes=>shareAtRatio(parMinutes>0?PAR_RATIO*minutes/parMinutes:PAR_RATIO));
+    }
     if(!accessByPlace) buildAccess();
     const origin=pick(accessByPlace[originPlace]||[]);const destination=pick(accessByPlace[destPlace]||[]);
     const car=makeCar(originPlace,destPlace,spawnedAt,origin);

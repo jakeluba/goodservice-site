@@ -69,12 +69,11 @@
     // Developer controls belong with the other tool icons, not behind the
     // expandable left information box. Keep the same DOM nodes and handlers.
     // The Levels button (maps/menu.js) comes first: the way out of a map.
-    const toolbarIds = ["menuBtn", "undoBtn", "schematicModeBtn", "realisticZoomBtn", "realisticZoomOutBtn", "odBtn", "timetableBtn", "networkSearchBtn", "infoBtn", "settingsBtn",
+    const toolbarIds = ["menuBtn", "undoBtn", "schematicModeBtn", "realisticZoomBtn", "realisticZoomOutBtn", "odBtn", "timetableBtn", "networkPictureBtn", "networkSearchBtn", "infoBtn", "settingsBtn",
                         "debugToggleBtn"];
     const toolbarButtons = toolbarIds.map(function (id) {
       return document.getElementById(id);
     }).filter(Boolean);
-    const history = document.getElementById("solutionHistoryWrap");
     const axis = document.getElementById("solutionAxis");
     const chart = document.getElementById("scoreDistChart");
 
@@ -156,7 +155,6 @@
     topHud.insertBefore(nextBtn, leftToggle);
     if (chart) leftPanel.appendChild(chart);
     if (axis) leftPanel.appendChild(axis);
-    if (history) leftPanel.appendChild(history);
     toolbarButtons.forEach(function (button) { railActions.appendChild(button); });
     quick.appendChild(clock);
     if (quickActions) quick.appendChild(quickActions);
