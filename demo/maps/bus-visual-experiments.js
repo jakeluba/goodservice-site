@@ -12,7 +12,8 @@ document.write('<script src="maps/private-car-traffic.js?v=freemerge-20261215b">
 
 document.write('<script src="maps/passenger-arrival-process.js?v=merge-20261215a"><\/script>');
 document.write('<script src="maps/passenger-stop-layout.js?v=zoomblend-20261214a"><\/script>');
-document.write('<script src="maps/passenger-patience.js?v=face-clock-20261223a"><\/script>');
+document.write('<script src="maps/passenger-patience.js?v=face-clock-figures-20261223a"><\/script>');
+document.write('<script src="maps/passenger-figures.js?v=figures-20261223g"><\/script>');  // the realistic view's little people; ?figures=0 for the dots
 document.write('<script src="maps/view-mode-policy.js?v=zoomblend-20261214a"><\/script>');
 document.write('<script src="maps/map-view-controls.js?v=blendupper-20261223a"><\/script>');
 document.write('<script src="maps/map-labels.js?v=merge-20261202a"><\/script>');

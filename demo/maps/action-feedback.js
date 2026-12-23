@@ -31,6 +31,11 @@
       "#scoreDeltaParts{position:absolute;right:14px;top:28px;z-index:2;pointer-events:none;text-align:right;",
       "font:500 12px/1.1 var(--sans);color:var(--muted);opacity:0;transition:opacity .25s linear}",
       "#scoreDeltaParts.show{opacity:1}#scoreDeltaParts span{display:block;white-space:nowrap}#scoreDeltaParts .faster{color:var(--good)}#scoreDeltaParts .slower{color:var(--bad)}",
+      // A portrait phone: the "Solution space" label sits just under the
+      // total, in a column too short for a list, so the parts run on one
+      // line leftwards from it (DECISIONS.md 2026-12-23).
+      "@media (orientation:portrait) and (max-width:600px){#scoreDelta{top:8px}#scoreDeltaParts{top:23px;white-space:nowrap}",
+      "#scoreDeltaParts span{display:inline}#scoreDeltaParts span+span::before{content:' \u00b7 ';color:var(--muted)}}",
       ".bus-flying{position:fixed;z-index:80;pointer-events:none;margin:0!important;",
       "transition:transform .38s cubic-bezier(.3,.7,.4,1),opacity .38s linear}",
     ].join("");
@@ -76,16 +81,26 @@
   }
   // On a phone the note shares a column with the "Solution space" label: drop
   // the smallest parts until the lines clear it, rather than cover it or the map.
+  // On a portrait phone the parts run on one line leftwards, so they must
+  // also clear the score's own text and stay inside the box (2026-12-23).
   function fitParts(list) {
+    const rects = [];
     const toggle = document.getElementById("layoutLeftToggle");
-    if (!toggle || !toggle.firstChild || !document.createRange) return;
-    const range = document.createRange();
-    range.selectNodeContents(toggle);
-    const label = range.getBoundingClientRect();
-    if (!label || label.width <= 0) return;
+    if (toggle && toggle.firstChild && document.createRange) {
+      const range = document.createRange();
+      range.selectNodeContents(toggle);
+      const label = range.getBoundingClientRect();
+      if (label && label.width > 0) rects.push({ l: label.left, r: label.right, t: label.top - 2, b: label.bottom + 2 });
+    }
+    Array.prototype.forEach.call(document.querySelectorAll("#scorePercent > *:not(.counter-sr), #scoreNum, #scoreChip .score-unit, #scoreTier"), function(el) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0) rects.push({ l: r.left, r: r.right, t: r.top, b: r.bottom });
+    });
+    const host = list.offsetParent && list.offsetParent.getBoundingClientRect();
     const hits = function(el) {
       const b = el.getBoundingClientRect();
-      return b.left < label.right && label.left < b.right && b.top < label.bottom + 2 && label.top - 2 < b.bottom;
+      if (host && host.width > 0 && b.width > 0 && b.left < host.left) return true;
+      return rects.some(function(x) { return b.left < x.r && x.l < b.right && b.top < x.b && x.t < b.bottom; });
     };
     // Any line can cross it (an earlier one may be wider than the last): trim
     // from the smallest until none does (review of #462).
@@ -167,6 +182,9 @@
         const original = renderControls;
         renderControls = function() {
           const out = original.apply(this, arguments);
+          // An edit hides the note at once, not when the new score is in:
+          // the score can take longer than a frame (immediate feedback).
+          if (shownSig !== null && networkSig() !== shownSig) hideDelta();
           if (out && typeof out.then === "function") out.then(scoreUpdate, scoreUpdate); else scoreUpdate();
           return out;
         };

@@ -255,6 +255,8 @@
         d.animate([{ transform: "scale(1)" }, { transform: "scale(" + JUMP_SCALE + ")", offset: .35 }, { transform: "scale(1)" }],
           { duration: JUMP_MS, delay: i * JUMP_STAGGER_MS, easing: "ease-out" });
       });
+      // Where the passengers are drawn as figures, those jump (maps/passenger-figures.js): the dots are hidden there.
+      if (typeof root.passengerFiguresJump === "function") try { root.passengerFiguresJump(dots, JUMP_MS, JUMP_STAGGER_MS); } catch (_) {}
       root.__passengerJumps = (root.__passengerJumps || 0) + dots.length;
       return dots.length;
     }

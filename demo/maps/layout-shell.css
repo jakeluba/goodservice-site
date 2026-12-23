@@ -581,6 +581,10 @@ body.fleet-has-free #layoutRailRoutes .chip>button:nth-of-type(2):not(:disabled)
   #layoutTopHud #layoutLeftToggle {
     width:auto!important;padding:8px 12px!important;
     border-top:0!important;border-left:1px solid var(--border-soft)!important;
+    /* The label sits at the foot of the score row, leaving the space above
+       it for the score note's parts (maps/action-feedback.js). Centred, it
+       rose into them once the notes folded (DECISIONS.md 2026-12-23). */
+    align-items:flex-end!important;
   }
   #layoutTopHud #nextLevelBtn {grid-column:1 / -1;grid-row:2;margin:8px 12px!important}
   #layoutLeftPanel {grid-column:1 / -1;overflow-y:auto}
