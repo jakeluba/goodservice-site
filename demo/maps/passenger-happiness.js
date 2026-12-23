@@ -11,10 +11,18 @@
 // The late share is the share of passengers seen waiting in the last WINDOW
 // simulated minutes who were late at some moment in them, so a city whose
 // network gets better recovers by itself. The city is happy when that share
-// is at most LINE percent and every place has had a passenger judged since
-// the map was loaded (owner, 2026-12-21: no clock to wait out; the whole map
-// is looked at instead); the first time, the map is passed for this visit.
-// An edit resets nothing.
+// is at most LINE percent and every place has been served on time since the
+// map was loaded (owner, 2026-12-21: no clock to wait out; the whole map is
+// looked at instead); the first time, the map is passed for this visit. An
+// edit resets nothing.
+//
+// A place is served on time once, for each of its destinations, someone
+// setting off from it would be on time: a real passenger judged on time, or
+// a stand-in, a passenger imagined setting off now at the best of the
+// place's stops and judged the same way (owner, 2026-12-23). The stand-in
+// spares the wait for a quiet place's first trip (on 5003, P08's 4 trips an
+// hour held a happy city's pass back to minute 27), and a place the network
+// leaves unserved or late is not counted by someone merely being seen there.
 //
 // People who drive because the network is worse than the planner's for
 // their trip count too (owner, 2026-12-22): they never wait at a stop, so
@@ -22,8 +30,7 @@
 // read as happy. Of a pair's car trips, the share (s* - s) / (1 - s) is
 // counted as late passengers from that place, s the pair's bus share now
 // and s* its share if the trip took its yardstick plus SLACK, the time a
-// rider is judged by (noteCarTrip, called by maps/private-car-traffic.js);
-// every car trip also counts as its place judged.
+// rider is judged by (noteCarTrip, called by maps/private-car-traffic.js).
 //
 // The share is the rule diagnostics/happiness_judge.py measured as maxAll,
 // 10-minute window, 5% line (docs/measurements/happiness-raw/); the
@@ -44,10 +51,10 @@
   // from the first sample, which let a few lucky early passengers pass one
   // bus short on 2001 at minute 3. From START to the line takes at least
   // SMOOTH_MIN * ln(START / LINE), 1.5 minutes, and every place must have
-  // had a passenger judged.
+  // been served on time.
   const SMOOTH_MIN = 1, START = Math.sqrt(LINE * 100);
   let mapId = null, startAbs = 0, nextSample = 0, passed = false;
-  let placesJudged = new Set();  // origin places with a passenger judged since load
+  let pairsOnTime = new Set();   // "origin|dest" pairs someone was on time for since load
   let seen = new Map();          // passenger id -> {stop, last, lastLate, w}; w: weight, 1 for a rider
   let carTrips = 0;
   // stop nid -> ids of passengers late at the last sample who have a planned
@@ -64,7 +71,7 @@
     mapId = typeof currentMapId === "function" ? currentMapId() : null;
     startAbs = typeof simClockAbsoluteMinutes === "function" ? simClockAbsoluteMinutes() : 0;
     nextSample = startAbs; passed = false; seen = new Map(); lateAtStop = new Map(); lastShare = null; smoothShare = START; smoothAt = null;
-    placesJudged = new Set();
+    pairsOnTime = new Set();
   }
   // The projected trip of a passenger waiting at `stop`, or null with no plan:
   // the best first departure from here, its wait taken from the departure
@@ -87,13 +94,27 @@
     });
     return best;
   }
-  // Origin places of the map's trips with no passenger judged yet.
+  // Origin places of the map's trips not yet served on time to every
+  // destination.
   function placesLeft(yard) {
     if (!yard) return Infinity;
-    const all = new Set(Object.keys(yard).map(function (k) { return k.split("|")[0]; }));
-    let left = 0;
-    all.forEach(function (p) { if (!placesJudged.has(p)) left++; });
-    return left;
+    const left = new Set();
+    Object.keys(yard).forEach(function (k) { if (!pairsOnTime.has(k)) left.add(k.split("|")[0]); });
+    return left.size;
+  }
+  // The stand-ins: for each pair nobody was on time for yet, a passenger
+  // setting off now from the best of the origin place's stops.
+  function standIns(yard, clock, now) {
+    const places = typeof GRAPH !== "undefined" && GRAPH.places || {};
+    Object.keys(yard).forEach(function (k) {
+      if (pairsOnTime.has(k) || !Number.isFinite(yard[k])) return;
+      const i = k.indexOf("|"), origin = k.slice(0, i), dest = k.slice(i + 1);
+      const onTime = (places[origin] || []).some(function (stop) {
+        const proj = projected(stop, dest, clock, now, 0);
+        return proj !== null && proj <= yard[k] + SLACK;
+      });
+      if (onTime) pairsOnTime.add(k);
+    });
   }
   function sample(now) {
     const yard = yardsticks(), clock = simClockMinutes(), nowMs = gameClockMs(), msPerMin = PAD_SECONDS_PER_MIN * 1000;
@@ -109,7 +130,7 @@
         const y = yard[origin + "|" + t.destPlace];
         const late = proj === null || (Number.isFinite(y) && proj > y + SLACK);
         s.last = now;
-        placesJudged.add(origin);
+        if (!late) pairsOnTime.add(origin + "|" + t.destPlace);
         if (late) {
           s.lastLate = now;
           if (proj !== null) { if (!atStop.has(stop)) atStop.set(stop, []); atStop.get(stop).push(t.id); }
@@ -117,6 +138,7 @@
       }
     }
     lateAtStop = atStop;
+    if (yard) standIns(yard, clock, now);
     let n = 0, l = 0;
     seen.forEach(function (s, id) {
       if (s.last <= now - WINDOW) { seen.delete(id); return; }
@@ -150,7 +172,7 @@
       smooth(now);
     },
     // {share: % late in the window (null before the first sample), happy,
-    //  passed, placesLeft: places with no passenger judged yet}
+    //  passed, placesLeft: places not yet served on time to every destination}
     state: function () {
       const left = placesLeft(yardsticks());
       return { share: lastShare === null ? null : smoothShare, sampled: lastShare, placesLeft: left, passed: passed,
@@ -161,7 +183,6 @@
     // pair's bus share now, and the share at a given trip time.
     noteCarTrip: function (origin, dest, share, shareAtMinutes) {
       if (!origin || !api.available()) return;
-      placesJudged.add(origin);
       const y = yardsticks()[origin + "|" + dest];
       if (!Number.isFinite(y)) return;
       const expected = shareAtMinutes(y + SLACK);
@@ -178,8 +199,7 @@
      "93% passengers happy", "pass at 95%" at the right, over a hairline bar from 0 to
      100 % happy with a tick at the line (owner, 2026-12-21: the full scale,
      and passengers happy rather than late). At the right "keep it up" at or
-     over the line until every place has had a passenger
-     judged, then "passed"; the good colour at or over the line, the bad
+     over the line until every place has been served on time, then "passed"; the good colour at or over the line, the bad
      colour under it with "pass at 95%". Hidden on a map without yardsticks and
      before the first route. Text first, so colour is never the only cue. */
   const PASS_AT = 100 - LINE;
@@ -246,7 +266,7 @@
       m.querySelector(".happiness-mouth").setAttribute("d", "M4.2 " + (10.6 - k / 2).toFixed(2) + "L8 " + (10.6 + k / 2).toFixed(2) + "L11.8 " + (10.6 - k / 2).toFixed(2));
     }
     m.title = spoken ? spoken + ". The share of passengers in the last " + WINDOW + " minutes whose trips are on time; " + PASS_AT +
-      "% or more, once passengers from every place have been seen, passes the map." : "";
+      "% or more, once every place is served on time, passes the map." : "";
   };
   const update = api.update;
   api.update = function () { update(); api.render(); };
