@@ -43,9 +43,9 @@
     if (!wrap || !layer || !overlay) return;
 
     let queued = false, lastKey = "";
-    // The zoom-blend prototype (?zoomblend=1) moves the labels part way:
-    // each move is kept whole and drawn times the blend's t.
-    function schematic() { return wrap.classList.contains("schematic-mode") || wrap.classList.contains("zoom-blend"); }
+    // The zoom blend moves the labels part way: each move is kept whole and
+    // drawn times the blend's t.
+    function schematic() { return wrap.classList.contains("zoom-blend"); }
     function blendFactor() {
       return wrap.classList.contains("zoom-blend") && typeof window.zoomBlendT === "function" ? Number(window.zoomBlendT()) || 0 : 1;
     }

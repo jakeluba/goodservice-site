@@ -147,6 +147,8 @@
     },
     // One vehicle, its middle at x, y (map units), this frame.
     place: function (kind, owner, x, y, degrees, length, width, metres, opacity) {
+      // What stands over it is drawn over it (maps/map-bake.js).
+      if (window.cityMapBake && window.cityMapBake.cover) window.cityMapBake.cover(x, y);
       const set = sets.get(kind);
       if (!set || !holder) return;
       let s = set.items.get(owner);

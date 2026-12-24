@@ -38,7 +38,8 @@
   } catch (e) { enabled = false; }
   // ---- MANIFEST (checked by tools/check-search-worker.cjs) --------------
   // functions: their text. constants: their values (JSON-like, Infinity and
-  // NaN allowed). caches: pure memos, a fresh WeakMap each. derived: a
+  // NaN allowed). caches: pure memos, each a fresh one of the page's kind
+  // (WeakMap, or Map for one keyed by numbers). derived: a
   // constant whose value is made by calling a manifest function. data: level
   // data, sent once per map. live: switches, sent with every job. own: the
   // worker's own state, with its starting value. externals: window properties
@@ -60,18 +61,19 @@
       "positionsFromTiles", "chooseScoringAnchor", "lazyRouteField", "buildRoutePath", "chooseDisplayDwellPoint",
       "minimumPrimaryExtraLayover", "secondAnchorFor", "scheduledDepartureTime", "dispatchTimes", "layoverAtStop",
       "sameBusRoundTripForEvent", "normalTailProbability", "eventRideTime", "departureTime", "walkingMinutesBetweenStops", "exactExp",
-      "transferActionOf", "cellAt", "isLaneChangeHop", "cellCenter", "buildTurnSamples", "buildJunctionMovements",
+      "transferActionOf", "cellAt", "isLaneChangeHop", "cellCenter", "buildTurnSamples", "withLaneShifts", "laneShiftGroups", "laneShiftTurn", "buildJunctionMovements",
       "giveWayMainRoadCheckCells", "sameTile", "sameBusRoundTripMinutes", "roundedDispatchMinutes", "rideTime", "routeRootStop",
       "directionBitForDelta", "movementBitFor", "project", "routeConnectionAt", "approachSideFromPosition", "tileKey", "connectionTurn",
-      "scheduledArrivalTime"],
+      "scheduledArrivalTime", "fastTransferStart", "balancedLegalLayoverFraction", "fastStartPaths", "fastStartCompile",
+      "fastStartObjective", "fastStartAvgTransferPenalty", "fastStartNeutralRide"],
     "constants": ["LADDER_START_SHARES", "SEARCH_CANCELLED", "BUS_CAPACITY", "OFFSET_COARSE_THRESHOLD", "BASE_DWELL", "DWELL_MARGIN",
       "TRANSFER_PENALTY", "SEARCH_YIELD_BUDGET_MS", "LAYOVER_RATIO", "PLATFORM_ARRIVAL_UNCERTAINTY", "PLATFORM_REVERSAL_MIN_PROB",
       "TRANSFER_COMFORT", "TRANSFER_MISS_A", "TRANSFER_MISS_B", "CITY_STOP_DEPARTURE_DELAY", "TILES_PER_SIM_MINUTE", "CONTROL_GIVE_WAY",
       "CITY_GIVE_WAY_DELAY", "CONTROL_SIGNAL_1", "CONTROL_SIGNAL_2", "CITY_SIGNAL_DELAY", "CITY_ROAD_TURN_DELAY",
       "CITY_STOP_APPROACH_DELAY", "TILE", "CONTROL_LINE_FORWARD_TILES", "TRAFFIC_LIGHT_LINE_FORWARD_TILES", "WALK_TILES_PER_MINUTE",
-      "MAX_SPEED", "PAD_SECONDS_PER_MIN", "TURN_TANGENT_DIST", "CONTROL_NONE", "CONTROL_MAIN", "DIR_DELTA", "MOVEMENT_BITS",
-      "DIR_NORTH", "DIR_EAST", "DIR_SOUTH", "DIR_WEST"],
-    "caches": ["PARSED_DEMAND_CACHE", "ROUTE_ROOT_STOP_CACHE"],
+      "MAX_SPEED", "PAD_SECONDS_PER_MIN", "TURN_TANGENT_DIST", "LANE_SHIFT_TILES", "CONTROL_NONE", "CONTROL_MAIN", "DIR_DELTA", "MOVEMENT_BITS",
+      "DIR_NORTH", "DIR_EAST", "DIR_SOUTH", "DIR_WEST", "FAST_START_PLATFORM_WEIGHT", "FAST_START_MAX_SWEEPS"],
+    "caches": ["PARSED_DEMAND_CACHE", "ROUTE_ROOT_STOP_CACHE", "F_MAX_CACHE", "FAST_START_PENALTY_CACHE"],
     "derived": {"SEARCH_YIELD": "makeSearchYield"},
     "data": ["ALL_STOPS", "DEMAND", "GRAPH", "STOP_TILE_TO_NAME", "GRID_NODES", "CITY_TILES", "LANE_CHANGE_NEIGHBORS",
       "LANE_CHANGE_SOURCES", "TRAFFIC_LIGHT_TILE_PHASE", "GIVE_WAY_RULES", "JUNCTION_CONNECTION_INDEX"],
@@ -99,6 +101,14 @@
     if (typeof v === "object" && plainObject(v))
       return "{" + Object.keys(v).map(function(k) { return JSON.stringify(k) + ":" + literal(v[k]); }).join(",") + "}";
     throw new Error("search worker: constant is not plain data");
+  }
+  // A memo as source text: empty, of the page's kind. The search's memos
+  // hold nothing a job could not recompute, so the worker starts its own.
+  function emptyMemo(v) {
+    const tag = Object.prototype.toString.call(v);
+    if (tag === "[object WeakMap]") return "new WeakMap()";
+    if (tag === "[object Map]") return "new Map()";
+    throw new Error("search worker: cache is neither a WeakMap nor a Map");
   }
 
   // ---- The worker's source ----------------------------------------------
@@ -162,7 +172,7 @@
     parts.push("let " + lets.join(", ") + ";");
     Object.keys(M.own).forEach(function(n) { parts.push("let " + n + " = " + literal(M.own[n]) + ";"); });
     M.constants.forEach(function(n) { parts.push("const " + n + " = " + literal(pageValue(n)) + ";"); });
-    M.caches.forEach(function(n) { parts.push("const " + n + " = new WeakMap();"); });
+    M.caches.forEach(function(n) { parts.push("const " + n + " = " + emptyMemo(pageValue(n)) + ";"); });
     M.functions.forEach(function(n) {
       const f = n === "runTimetableSearchLadder" ? ORIGINAL : pageValue(n);
       if (typeof f !== "function") throw new Error("search worker: " + n + " is not a function");
@@ -258,9 +268,10 @@
     };
   }
 
-  function proxy(active, contexts, starts, progress, scoreCache, networkSig, myToken, only) {
+  function proxy(active, contexts, starts, progress, scoreCache, networkSig, myToken, only, demand) {
     const args = arguments;
-    if (!usable || (only !== undefined && only !== null) || myToken === null) {
+    // An unfinished network's search (its own demand) runs in place.
+    if (!usable || demand || (only !== undefined && only !== null) || myToken === null) {
       if (usable) stats.inPlace++;
       return ORIGINAL.apply(this, args);
     }

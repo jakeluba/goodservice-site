@@ -99,27 +99,29 @@ function tierModeRequested() {
   if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return false;
   try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
 }
-document.write('<script src="maps/bus-visual-experiments.js?v=figures-20261223c"><\/script>');
+document.write('<script src="maps/bus-visual-experiments.js?v=merge-20261224e"><\/script>');
 document.write('<script src="maps/bus-follow.js?v=stop-taps-20261223a"><\/script>');
 document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/route-undo.js?v=pct-20261223c"><\/script>');
-document.write('<script src="maps/lesson-traps.js?v=trap4002-20261223a"><\/script>');
+document.write('<script src="maps/lesson-traps.js?v=trap5002-20261223a"><\/script>');
 document.write('<script src="maps/lesson-debrief.js?v=lessons-20261208a"><\/script>');
-document.write('<script src="maps/hint-ladder.js?v=hintcolour-20261215a"><\/script>');
+document.write('<script src="maps/hint-ladder.js?v=livescore-20261224a"><\/script>');
 document.write('<script src="maps/rule-checks-lib.js?v=rules-20261207a"><\/script>');
 document.write('<script src="maps/rule-checks.js?v=rules-20261207a"><\/script>');
 document.write('<script src="maps/route-notes.js?v=lessons-20261208a"><\/script>');
 document.write('<script src="maps/rag-phrases.js?v=rags-20261223a"><\/script>');
 document.write('<script src="maps/theme-tunes.js?v=themes-20261223a"><\/script>');
 document.write('<script src="maps/crowd-recordings.js?v=crowd-20261214b"><\/script>');
-document.write('<script src="maps/game-audio.js?v=audio-20261223f"><\/script>');
+document.write('<script src="maps/game-audio.js?v=audio-20261224a"><\/script>');
 document.write('<script src="maps/citaro-bus-data.js?v=arms-20261022a"><\/script>');
-document.write('<script src="maps/map-bake-data.js?v=freebake-20261216a"><\/script>');
-document.write('<script src="maps/map-bake.js?v=freebake-20261216a"><\/script>');
+// Where planted trees stand at the kerb, for the cars (tools/kerb-trees.cjs).
+document.write('<script src="maps/kerb-trees.js?v=kerbtrees-20261223a"><\/script>');
+document.write('<script src="maps/map-bake-data.js?v=bake-20261223a"><\/script>');
+document.write('<script src="maps/map-bake.js?v=oneview-20261223a"><\/script>');
 document.write('<script src="maps/vehicle-shadows.js?v=soft-20261215b"><\/script>');
 document.write('<script src="maps/citaro-bus-tints.js?v=tints-20261108a"><\/script>');
-document.write('<script src="maps/citaro-bus.js?v=zoomblend-20261214a"><\/script>');
-document.write('<script src="maps/city-native-assets.js?v=stop-20261214c"><\/script>');
+document.write('<script src="maps/citaro-bus.js?v=oneview-20261223a"><\/script>');
+document.write('<script src="maps/city-native-assets.js?v=bends-20261223a"><\/script>');
 document.write('<script src="maps/city-entrance-assets.js?v=props-20261022b"><\/script>');
 document.write('<script src="maps/city-whole-building-assets.js?v=review-20261206a"><\/script>');
 document.write('<script src="maps/city-climate.js?v=wide-20261214d"><\/script>');
@@ -128,20 +130,19 @@ document.write('<script src="maps/city-building-calibration.js?v=roofs-20261201a
 document.write('<script src="maps/city-building-views.js?v=roofs-20261201a"><\/script>');
 document.write('<script src="maps/city-building-areas.js?v=roofs-20261201a"><\/script>');
 document.write('<script src="maps/city-scenery.js?v=noside-20261123a"><\/script>');
-document.write('<script src="maps/city-fallback-palette.js?v=plants-20261209a"><\/script>');
 document.write('<script src="maps/city-prop-views.js?v=stop-20261214c"><\/script>');
 document.write('<script src="maps/city-building-roofs.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/city-building-facades.js?v=light-20261209b"><\/script>');
-document.write('<script src="maps/city-textures.js?v=stop-20261215c"><\/script>');
-document.write('<script src="maps/city-traffic-signals.js?v=signals-20261209a"><\/script>');
+document.write('<script src="maps/city-textures.js?v=oneview-20261223a"><\/script>');
+document.write('<script src="maps/city-traffic-signals.js?v=mast-20261223a"><\/script>');
 document.write('<script src="maps/city-lot-details.js?v=light-20261209b"><\/script>');
-document.write('<script src="maps/city-street-art.js?v=marks-20261214g"><\/script>');
+document.write('<script src="maps/city-street-art.js?v=bends-20261223a"><\/script>');
 document.write('<script src="maps/city-ground-wear.js?v=wear-20261214a"><\/script>');
 document.write('<script src="maps/city-building-access.js?v=housing-20261201a"><\/script>');
-document.write('<script src="maps/city-driveways.js?v=review-20261206a"><\/script>');
+document.write('<script src="maps/city-driveways.js?v=nostandin-20261223a"><\/script>');
 document.write('<script src="maps/city-wide-pavements.js?v=wide-20261214d"><\/script>');
 document.write('<script src="maps/city-lot-fences.js?v=light-20261209b"><\/script>');
-document.write('<script src="maps/city-light.js?v=over-20261211a"><\/script>');
+document.write('<script src="maps/city-light.js?v=mast-20261223a"><\/script>');
 
 window.addEventListener("load", function() {
   const svg = document.getElementById("map");
@@ -896,8 +897,9 @@ window.addEventListener("load", function() {
     const scoreNum = document.getElementById("scoreNum");
     const scoreChip = document.getElementById("scoreChip");
     if (!scoreNum || !scoreChip) return;
-    // The preview's estimate while the full search runs is not a score.
-    if (/(^|\s)provisional(\s|$)/.test(scoreChip.className || "")) return;
+    // The preview's estimate while the full search runs is not a score, and
+    // an unfinished network's is not a try.
+    if (/(^|\s)(provisional|unfinished)(\s|$)/.test(scoreChip.className || "")) return;
     // The rolling-digit counter (ScoreCounter) fills the chip with digit
     // wheels; its plain text is in .counter-sr, as screen readers read it.
     const sr = scoreNum.querySelector ? scoreNum.querySelector(".counter-sr") : null;

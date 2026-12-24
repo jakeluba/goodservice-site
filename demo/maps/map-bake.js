@@ -10,8 +10,8 @@
    A detail level (16-tile chunks) is shown when the map is drawn at more
    than OVERVIEW_MAX device pixels per tile, only the chunks in view plus
    a margin, so only those are decoded; the ground's overview picture is
-   always underneath. Any setting the bake was not made with (a texture switch off,
-   the schematic view, the building debug view) draws the live scenery
+   always underneath. Any setting the bake was not made with (roof pictures
+   or trees switched off, the building debug view) draws the live scenery
    instead.
 
    Two more sets of pictures lie above the vehicles and under the traffic
@@ -24,7 +24,7 @@
    hold everything. */
 (function() {
   "use strict";
-  const data = window.cityMapBakeData, NS = "http://www.w3.org/2000/svg", VERSION = "bake-20261216a";
+  const data = window.cityMapBakeData, NS = "http://www.w3.org/2000/svg", VERSION = "bake-20261223a";
   const OVERVIEW_MAX = 20;
   // Detail pictures are shown this far beyond the view. A whole chunk of
   // margin kept up to 25 pictures of a set decoded on a phone.
@@ -47,18 +47,19 @@
     if (!data || disabled) return null;
     try {
       const e = data.maps[String(pick.mapId)];
-      if (!e || !PERF.groundTexture || !PERF.roofTexture || !PERF.trees) return null;
+      if (!e || !PERF.roofTexture || !PERF.trees) return null;
       if (DEBUG_BUILDING_OWNER) return null;
-      if (window.schematicModeEnabled && window.schematicModeEnabled()) return null;
       if (GRID_BOUNDS.maxCol - GRID_BOUNDS.minCol + 1 !== e.tiles[0] || GRID_BOUNDS.maxRow - GRID_BOUNDS.minRow + 1 !== e.tiles[1]) return null;
       return Object.assign({ id: String(pick.mapId) }, e);
     } catch (err) { return null; }
   }
   // The pictures need none of the textures, so a map is drawn from them while
-  // the core is still arriving: the first map never shows the plain drawing.
+  // the core is still arriving, and also if it never arrives: only the live
+  // traffic lights are missing then. Not with the pictures switched off for
+  // the session (?textures=legacy).
   function entry() {
     const e = match(), s = window.cityTexturesStatus;
-    return e && s && !s.unavailable ? e : null;
+    return e && s && !s.off ? e : null;
   }
   function url(id, file) { return data.base + id + "/" + file + data.ext + "?v=" + VERSION; }
 
@@ -145,10 +146,13 @@
           fill: "#000", "fill-opacity": "0.004", "data-city-baked-cover": "" }));
         groups.shadow.appendChild(pictureSet(e, e.shadow.chunks, "overview-s", "s"));
       }
+      cells = null;
       if (id && e.over) groups.top.appendChild(overTiles(e));
       if (!id) { groups.shadow.remove(); groups.top.remove(); }
       updateDetail();
     }
+    // The routes may have changed with the redraw.
+    pinRoutes();
     attachOver(document.getElementById("mapDynamic"));
   }
   // The tiles of what stands over a vehicle, each cut from the one picture
@@ -158,14 +162,64 @@
     const o = e.over, T = TILE, src = url(e.id, "over"), inner = o.px - 2 * o.pad, k = T / inner, lap = .5;
     const W = o.cols * o.px, H = Math.ceil(o.tiles.length / o.cols) * o.px, side = inner + 2 * lap;
     const g = el("g", { "data-city-baked-map": e.id, "data-city-baked-over": o.tiles.length });
+    cells = new Map();
     o.tiles.forEach(function(t, i) {
       const ax = (i % o.cols) * o.px + o.pad - lap, ay = Math.floor(i / o.cols) * o.px + o.pad - lap;
       const cell = el("svg", { x: (t[0] * T - lap * k).toFixed(3), y: (t[1] * T - lap * k).toFixed(3), width: (side * k).toFixed(3), height: (side * k).toFixed(3),
         viewBox: ax + " " + ay + " " + side + " " + side, preserveAspectRatio: "none" });
       cell.appendChild(el("image", { href: src, x: 0, y: 0, width: W, height: H, preserveAspectRatio: "none" }));
-      g.appendChild(cell);
+      cells.set(t[0] + "," + t[1], { el: cell, g: g, until: 0, pinned: false });
     });
+    pinRoutes();
     return g;
+  }
+
+  // A tile of #mapOver draws what the ground under it already shows; it
+  // matters only where something lies between the two. Every vehicle (and
+  // its shadow) does, and so do the route lines of #map. Painted every frame
+  // with the vehicles, 1,222 tiles of map 16501 took 15 fps to 22 at a 4x
+  // slower processor when left out (2026-12-16), so a tile is shown only
+  // near a route, or while a vehicle is near (cover(), from
+  // maps/vehicle-shadows.js), and for HOLD_MS after.
+  let cells = null, sweeping = false;
+  const HOLD_MS = 1500, REACH = 2;
+  // Out of the document while hidden: left in with display none, they still
+  // cost about half of what they cost drawn (16501, 2026-12-16).
+  function show(c, on) { if (on) { if (!c.el.parentNode) c.g.appendChild(c.el); } else if (c.el.parentNode) c.el.remove(); }
+  function pinRoutes() {
+    if (!cells) return;
+    const near = new Set(), add = function(seq) {
+      (seq || []).forEach(function(p) { for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) near.add((+p[0] + dx) + "," + (+p[1] + dy)); });
+    };
+    // Without the shadow group no vehicle reports where it is (maps/vehicle-shadows.js).
+    if (!over || !over.shadow.firstChild) { cells.forEach(function(c) { c.pinned = true; show(c, true); }); return; }
+    try {
+      (typeof routes !== "undefined" ? routes : []).forEach(function(r) { if (r && r.route) add(r.route.tileSeq); });
+      (typeof RETIRING_ROUTES !== "undefined" ? RETIRING_ROUTES : []).forEach(function(r) { if (r && r.route) add(r.route.tileSeq); });
+      if (typeof drawing !== "undefined" && drawing) add(drawing.tileSeq);
+    } catch (err) { cells.forEach(function(c) { c.pinned = true; show(c, true); }); return; }
+    const now = performance.now();
+    cells.forEach(function(c, key) { c.pinned = near.has(key); show(c, c.pinned || c.until > now); });
+  }
+  function sweep() {
+    sweeping = false;
+    if (!cells) return;
+    const now = performance.now();
+    let held = false;
+    cells.forEach(function(c) { if (c.pinned || !c.until) return; if (c.until > now) held = true; else { c.until = 0; show(c, false); } });
+    if (held) { sweeping = true; requestAnimationFrame(sweep); }
+  }
+  // A vehicle's middle at x, y (map units) this frame.
+  function cover(x, y) {
+    if (!cells) return;
+    const tx = Math.floor(x / TILE), ty = Math.floor(y / TILE), until = performance.now() + HOLD_MS;
+    for (let dx = -REACH; dx <= REACH; dx++) for (let dy = -REACH; dy <= REACH; dy++) {
+      const c = cells.get((tx + dx) + "," + (ty + dy));
+      if (!c) continue;
+      c.until = until;
+      if (!c.pinned) show(c, true);
+    }
+    if (!sweeping) { sweeping = true; requestAnimationFrame(sweep); }
   }
   // Under every layer of the map: its overview once more, as one plain
   // picture that the compositor moves with them. The map's layers are drawn
@@ -301,6 +355,10 @@
     update: updateDetail,
     syncOver: syncOver,
     attachOver: attachOver,
+    // A vehicle at x, y (map units) this frame: the tiles over it are shown.
+    cover: cover,
+    // After the routes are drawn again: the tiles over them stay drawn.
+    pinRoutes: pinRoutes,
     // The group of shadows over the vehicles, while it is shown (maps/vehicle-shadows.js).
     shadowGroup: function() { return over && over.map && over.shadow.parentNode && over.shadow.firstChild ? over.shadow : null; },
     disable: function() { disabled = true; },
@@ -309,7 +367,7 @@
       const layer = function(svg) { return svg ? svg.querySelectorAll('[data-city-baked-detail] image[display="inline"]').length : 0; };
       return { available: !!data, active: !!(shown && shown.isConnected), map: e && e.id, detailChunksShown: d,
         overMap: over ? over.map : "", shadowChunksShown: layer(over && over.shadow),
-        overShown: over ? over.top.querySelectorAll("svg").length : 0,
+        overShown: over ? over.top.querySelectorAll("svg").length : 0, overTiles: cells ? cells.size : 0,
         underlay: !!(under && under.isConnected && under.style.display === "block") };
     },
   };

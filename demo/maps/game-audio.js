@@ -110,7 +110,7 @@
   ];
   const CLIMATE = { temperate: { key: 0, bright: 1, bpm: 84 }, mediterranean: { key: 2, bright: 1.25, bpm: 92 }, boreal: { key: -2, bright: 0.8, bpm: 76 } };
   let ctx = null, master = null, lift = null, ceiling = null, meter = null, partMeters = {}, echo = null, fxEcho = null, musicBus = null, fxBus = null, fxDepth = 0, padSwell = null, noise = null, padBus = null, padFilter = null, padVoices = [];
-  let gestured = false, lastRefuse = -1, lastDraw = -1, tickTimer = null, lastTier = null, mapKey = null, tierKey = null, afterglowDue = false;
+  let gestured = false, lastRefuse = -1, lastDraw = -1, tickTimer = null, lastTier = null, mapKey = null, tierKey = null, settled = false;
   let chord = CHORDS[0], tension = 0, tensionAt = 0, moodTarget = 0, crowdOverdue = 0;
   let moodHold = null;  // the checks hold the mood (tools/check-audio.cjs); null: the crowd's
   let climate = CLIMATE.temperate, climateId = "temperate", firstSeen = new Map(), crowds = new Map();
@@ -321,8 +321,13 @@
   // engines volume x2").
   const ENGINE_PEAK = 0.024, MAX_ENGINES = 48, MASS_EXPONENT = 2.2;
   // The output's lift over the old level (+5 dB), and the cars' trim that
-  // keeps them where they were (see start()).
-  const LIFT = 1.8, CAR_TRIM = 1 / LIFT;
+  // kept them where they were (see start()). Raised 4 dB more, the cars
+  // too (owner, 2026-12-24: "the city sounds (vehicles, people) and the
+  // music were too quiet. Every time I turn on the game I turn up the
+  // volume"): normal play had measured -38.5 dBFS (median) on the output.
+  // Not 6 dB: at 100 % volumes, zoomed in on 5003, that reached 0.284, the
+  // guard's limit 0.3 (RUNAWAY_RMS).
+  const LIFT = 2.85, CAR_TRIM = 1 / 1.8;
   const ENGINE_BASE = 45, BUS_SPEED_SEMITONES = 2, SIZE_SEMITONES = 18, PULSE_HZ = [1.5, 9];  // 2x slower than first tried (owner, 2026-12-11)
   let engineVoices = new Map(), engineLoop = 0, unheardUntil = new WeakMap(), lastSpeed = new WeakMap(), brakingUntil = new WeakMap();
   function busLength() { try { return VEHICLE_LENGTH; } catch (e) { return 68; } }
@@ -1178,8 +1183,6 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   //   ride   full drums, bass, keys, melody      (8 bars)
   //   glide  no drums, bass, melody over the pad (4 bars)
   //   hush   nothing but the stops and the road (8 bars, 21-25 s)
-  //   afterglow  the pad alone on the home chord, after the first score
-  //          this visit to pass and its tune (8 bars)
   //   rag    the map's rag (its theme, below; public domain,
   //          maps/rag-phrases.js), a phrase at its own tempo: its melody on
   //          the melodica, its bass, its offbeat chords on the organ, a
@@ -1209,16 +1212,16 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     // After a rest the long arrangement starts again from the pad alone, so a
     // calm reaches it within a glide and a rest (review of #488).
     hush: { len: 8, pad: 0, drums: 0, bass: 0, keys: 0, melody: 0, next: ["arc"] },
-    // The afterglow (owner, 2026-12-23): the first score this visit to pass
-    // (usually the pass itself, not a medal, which "may still not be the
-    // end") is followed, after its phrase and the map's tune, by eight bars
-    // of the pad alone on the home chord, the city heard under it; then the
-    // long arrangement from its start.
-    afterglow: { len: 8, pad: 1, drums: 0, bass: 0, keys: 0, melody: 0, next: ["arc"] },
     // A phrase of the map's rag (maps/rag-phrases.js, public domain):
     // its own melody, bass and chords; its length is the phrase's.
     rag: { len: 4, pad: 0, drums: 0.6, bass: 1, keys: 1, melody: 1, next: ["glide", "drift", "arc"] }
   };
+  // Passed (owner, 2026-12-24: "after the pass the music should feel more
+  // positive and stay that way"): from a map's first tier this visit, a calm
+  // band plays only its sections with a beat and the melody's glide, never
+  // the pad-alone arrangement, a rest or a drift (settled). Trouble is
+  // still the drift; healed, the band is back to these.
+  const SETTLED_NEXT = ["walk", "ride", "ride", "glide"];
   // The slowly developing arrangement (owner, 2026-12-22, from the review's
   // chart): eight blocks of four bars, each part's level in each. The pad
   // alone with a little organ; the bass comes in; the drums and the melodica
@@ -1673,20 +1676,15 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     // The long arrangement gives way at its next block to trouble, a
     // homecoming or a reveal (they would otherwise wait up to 32 bars).
     if (section.name === "arc" && sectionBar > 0 && sectionBar < section.len && sectionBar % 4 === 0 &&
-        (tense > 0.3 || homeDue || revealing || (wasTense && themeOn() && tense < 0.3))) sectionBar = section.len;
-    // So does the afterglow, to trouble.
-    if (section.name === "afterglow" && sectionBar > 0 && sectionBar % 4 === 0 && tense > 0.3) sectionBar = section.len;
+        (tense > 0.3 || homeDue || revealing || settled || (wasTense && themeOn() && tense < 0.3))) sectionBar = section.len;
     if (sectionBar >= section.len) {
       const ragDue = part("rag") && rags().length && tense < 0.3 && (revealed || !themeOn()) && ["arc", "walk", "ride", "glide"].indexOf(section.name) >= 0 &&
         now() - lastRagAt >= RAG_GAP_S && now() - lastTenseAt >= RAG_CALM_S && Math.random() < RAG_CHANCE;
       // Healed on this very boundary counts too (wasTense: the last bar's trouble).
       // A due reveal waits for a calm boundary (revealing stays until it plays).
-      const home = (homeDue || revealing || (wasTense && themeOn())) && !nextSection && tense < 0.3 && !afterglowDue;
-      const ar = arrangement(), next = ar && ar.next && ar.next[section.name] || section.next;
-      // The afterglow follows the score's tune (or, with no tune to play, the score itself).
-      const glow = afterglowDue && !nextSection && tense < 0.3 && (section.name === "rag" || !(themeOn() && part("rag")));
-      if (glow || tense >= 0.3) afterglowDue = false;
-      startSection(nextSection || (tense > 0.3 ? "drift" : glow ? "afterglow" : home ? "glide" : ragDue ? "rag" : pick(next)), home);
+      const home = (homeDue || revealing || (wasTense && themeOn())) && !nextSection && tense < 0.3;
+      const ar = arrangement(), next = settled ? SETTLED_NEXT : ar && ar.next && ar.next[section.name] || section.next;
+      startSection(nextSection || (tense > 0.3 ? "drift" : home ? "glide" : ragDue ? "rag" : pick(next)), home);
       if (home) {
         // Coming home: the whole strain, from its first bar, every bar of it
         // (once revealed; before, the band comes home to what it has heard).
@@ -1706,7 +1704,6 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     if (motif && section.name !== "rag" && motif.metre !== barLen) motif = makeMotif();
     plan = varyBar(section.barIndex);
     if (section.name === "rag") return;
-    if (section.name === "afterglow") { if (section.barIndex === 0) setChord(CHORDS[0], 1.5, at); return; }
     if (tense < 0.3 && themeOn() && !revealed) calmBar = barS();
     const fragment = themeFragment();
     // Unfinished: the cadence bar is skipped, back to the strain's first.
@@ -2325,8 +2322,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     if (musicNews && now() < musicNews.until) return musicNews.text;
     if (section.name === "rag" && ragNow) return tuneName(ragNow) + ", at its own tempo, bar " + bar;
     if (section.name === "hush") return "a rest, bar " + bar + " (silence)";
-    if (section.name === "afterglow") return "the afterglow after the first score to pass, bar " + bar + ": the pad alone on the home chord";
-    let text = (section.name === "arc" ? "the long arrangement" : section.name + " section") + (barLen === 12 ? " in 3/4" : "") + ", bar " + bar;
+    let text = (section.name === "arc" ? "the long arrangement" : section.name + " section") + (barLen === 12 ? " in 3/4" : "") + ", bar " + bar + (settled && section.name !== "drift" ? " (passed: the band stays)" : "");
     if (plan && plan.theme !== null && plan.theme !== undefined && theme)
       text += ", the map's theme " + tuneName(theme.rag) + (plan.fragment ? " unfinished (trouble)" : section.reveal ? " revealed in full" : section.home ? " coming home" : " slowed down") +
         (!plan.fragment && themeStage() < 2 ? (themeStage() === 0 ? ", its opening notes" : ", half of each phrase") + " (whole after " + Math.round(revealS() / 60) + " min of calm, " + Math.floor(calmS) + " s so far)" : "");
@@ -2409,15 +2405,15 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     // for the map left behind is dropped, one playing ends at the next bar:
     // either would play the tune whole before its reveal (review of #486).
     visit: function() {
-      tierKey = null; lastTier = null; afterglowDue = false; resetReveal();
+      tierKey = null; lastTier = null; settled = false; resetReveal();
       if (nextSection === "rag") nextSection = null;
       if (section && section.name === "rag") sectionBar = section.len;
     },
     tier: function(tier) {
       const key = mapKeyNow();
-      if (key !== tierKey) { tierKey = key; lastTier = null; afterglowDue = false; }  // its own key: watch() reads the new map's theme on mapKey
+      if (key !== tierKey) { tierKey = key; lastTier = null; settled = false; }  // its own key: watch() reads the new map's theme on mapKey
       const better = (TIER_RANK[tier] || 0) > (TIER_RANK[lastTier] || 0);
-      if (better && !lastTier) afterglowDue = true;  // the first tier this visit
+      if (better) settled = true;  // passed: the band stays (SETTLED_NEXT)
       if (better) lastTier = tier;  // the highest this visit: silver, a pass, silver again is one sting (review of #456)
       if (!better) return;
       revealed = true; revealing = false;  // the medal plays the map's tune in full
@@ -2566,7 +2562,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   const UNSERVED_WAIT_MIN = 10;
   function watch() {
     const key = mapKeyNow();
-    if (key !== mapKey) { mapKey = key; firstSeen = new Map(); resetReveal(); readClimate(); readTheme(); }
+    if (key !== mapKey) { mapKey = key; firstSeen = new Map(); resetReveal(); readClimate(); readTheme(); if (tierKey !== key) settled = false; }
     let nowMin, live;
     try { nowMin = gameMinutes(); live = routes.filter(function(r) { return r.buses > 0 && !r.retiring; }); } catch (e) { return; }
     const headway = {};

@@ -321,7 +321,7 @@
     let anchorCache = {};
     function anchorFor(stop, count, size) {
       const wrap = document.getElementById("mapWrap");
-      const k = count + "|" + !!(wrap && wrap.classList.contains("schematic-mode")) + "|" + size.toFixed(2);
+      const k = count + "|" + !!(wrap && wrap.classList.contains("zb-late")) + "|" + size.toFixed(2);
       const c = anchorCache[stop];
       if (c && c.k === k) return c.a;
       const a = anchor(stop, size);

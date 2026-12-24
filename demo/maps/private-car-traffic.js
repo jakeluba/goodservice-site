@@ -530,12 +530,24 @@
   }
   // Kerb points: a free pavement cell crossed straight onto a usable lane,
   // like a one-cell drive with no building behind it.
+  // A tile a planted tree stands on is not free (owner, 2026-12-23: "since
+  // we've put roadside trees some cars drive through them when accessing a
+  // building"). The street trees stand on the pavement tiles at the kerb, a
+  // quarter of all kerb points. Where they stand is the planting plan's to
+  // say, and that takes seconds to work out, so the game reads a list made
+  // from it beforehand (maps/kerb-trees.js, tools/kerb-trees.cjs). Drives
+  // need none of this: the planting keeps off them.
+  function plantedCells() {
+    const lv=typeof sessionLevelPicks==='undefined'?null:sessionLevelPicks[currentLevelIndex];
+    const entry=lv&&window.cityKerbTrees&&window.cityKerbTrees.maps[String(lv.mapId)];
+    return new Set(entry&&entry.tiles?entry.tiles.split(' '):[]);
+  }
   function buildKerbs() {
-    const blocked=blockedCells();
+    const blocked=blockedCells(),planted=plantedCells();
     kerbs=[];
     for(let row=CITY_TILES.minRow;row<=CITY_TILES.maxRow;row++)
       for(let col=CITY_TILES.minCol;col<=CITY_TILES.maxCol;col++) {
-        if(blocked.has(col+","+row) || ![0,3,5,6].includes(surfaceTypeAt(col,row))) continue;
+        if(blocked.has(col+","+row) || planted.has(col+","+row) || ![0,3,5,6].includes(surfaceTypeAt(col,row))) continue;
         for(const dir of DIRS) {
           const cells=crossing([col,row],dir,blocked);
           if(!cells || cells.length!==2) continue;
@@ -914,7 +926,7 @@
     const bus={...path,vehicleLength:VEHICLE_LENGTH,vehicleWidth:VEHICLE_WIDTH,rearAxleOffset:VEHICLE_LENGTH/2-ROTATION_OFFSET};
     const turns=[];
     indices.forEach((index,n)=>{
-      const a=path.segVecs[index-1],b=path.segVecs[index],d=path.cellDist[index],original=path.turns[n];
+      const a=path.segVecs[index-1],b=path.segVecs[index],d=path.cellDist[index],original=(path.cornerTurns||path.turns)[n];
       if(Math.abs(a.x*b.x+a.y*b.y)>1e-6){turns.push(original);return;}
       const right=a.x*b.y-a.y*b.x>0;
       const before=n?d-path.cellDist[indices[n-1]]:closed?d+path.totalLength-path.cellDist[indices.at(-1)]:d;
@@ -940,7 +952,9 @@
       if(closed&&turn.entryDist<0)turns.push({...turn,entryDist:turn.entryDist+path.totalLength,exitDist:turn.exitDist+path.totalLength});
       if(closed&&turn.exitDist>path.totalLength)turns.push({...turn,entryDist:turn.entryDist-path.totalLength,exitDist:turn.exitDist-path.totalLength});
     });
-    return turns.sort((a,b)=>a.entryDist-b.entryDist);
+    // A lane change is one sideways shift (withLaneShifts, the game's).
+    turns.sort((a,b)=>a.entryDist-b.entryDist);
+    return typeof withLaneShifts==='function'?withLaneShifts(path,turns):turns;
   }
   function carCorneringCap(path,distance) {
     const radius=turnRadiusAtDistance(path,distance);
@@ -1137,7 +1151,7 @@
     for(const c of records||cars) {
       const gp=c.path;if(!gp || !c.released) continue;
       const points=busBodyPoints(gp,c.dist,false);
-      obstacles.push({key:"car:"+c.id,routeId:"car:"+c.id,path:gp,dist:c.dist,speed:c.speed,acceleration:c.speed>.01?(c.measuredAcceleration||0):0,
+      obstacles.push({key:"car:"+c.id,routeId:"car:"+c.id,path:gp,dist:c.dist,speed:c.speed,acceleration:c.speed>.01?(c.measuredAcceleration||0):0,laneRestAhead:c.tier==='lane'?c.laneRestAhead:undefined,
         stopped:c.speed<=0.01,giveWayHolding:c.giveWayHolding,redLightBoxHold:c.redLightBoxHold,committedLightStopDist:c.committedLightStopDist,turnHold:!!c.turnHold||!!c.reversing,
         accessHolding:!!c.accessWaiting&&c.speed<=.01&&c.dist>=gp.roadStart&&isFinite(c.accessHoldAt)&&c.dist>=c.accessHoldAt-.05,
         privateApproach:!c.mergeReservation&&c.dist<=departureStopDist(c)+1e-6,
@@ -1665,12 +1679,23 @@
       const end=o.dist+t.exitDist-t.entryDist-into(t),overhang=(roadVehicleLength(gp)-off)/2,footprints=[],exempt=new Set();
       cars=cars||obstacles.filter(c=>!c.reservation&&c.path&&String(c.key).startsWith('car:')).map(c=>({key:String(c.key),body:c.footprint||roadVehicleFootprint(c.path,c.dist)}));
       let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
-      for(let d=o.dist,step=roadCollisionStep(gp);d<end+step;d+=step){
-        const pose=roadVehicleFootprint(gp,Math.min(d,end));
-        for(const c of cars)if(!exempt.has(c.key)&&roadFootprintsOverlap(pose,c.body,ROAD_VEHICLE_GAP))exempt.add(c.key);
+      // The poses first, then each car against them only when it is within
+      // reach of all of them together: roadFootprintsOverlap's own exact
+      // early reject, taken over the poses' bounding box (same set; 16501
+      // profile, 2026-12-23: these pair tests were most of 4% of a step).
+      const poses=[];
+      for(let d=o.dist,step=roadCollisionStep(gp);d<end+step;d+=step){const at=Math.min(d,end);poses.push(roadVehicleFootprint(gp,at));poses[poses.length-1].at=at;}
+      let px0=Infinity,px1=-Infinity,py0=Infinity,py1=-Infinity,pr=0;
+      for(const q of poses){px0=Math.min(px0,q.x);px1=Math.max(px1,q.x);py0=Math.min(py0,q.y);py1=Math.max(py1,q.y);pr=Math.max(pr,q.halfLength+q.halfWidth);}
+      for(const c of cars){
+        const r=(pr+c.body.halfLength+c.body.halfWidth+ROAD_VEHICLE_GAP)*(1+1e-9);
+        if(c.body.x<px0-r||c.body.x>px1+r||c.body.y<py0-r||c.body.y>py1+r)continue;
+        for(const q of poses)if(roadFootprintsOverlap(q,c.body,ROAD_VEHICLE_GAP)){exempt.add(c.key);break;}
+      }
+      for(const pose of poses){
         // The body behind the rear axle: the pose's centre shifted back.
         const shift=pose.halfLength-overhang,b={x:pose.x-pose.ux*shift,y:pose.y-pose.uy*shift,ux:pose.ux,uy:pose.uy,
-          halfLength:overhang,halfWidth:pose.halfWidth,frontDist:Math.min(d,end)};
+          halfLength:overhang,halfWidth:pose.halfWidth,frontDist:pose.at};
         footprints.push(b);
         const x=Math.abs(b.ux)*b.halfLength+Math.abs(b.uy)*b.halfWidth,y=Math.abs(b.uy)*b.halfLength+Math.abs(b.ux)*b.halfWidth;
         minX=Math.min(minX,b.x-x);maxX=Math.max(maxX,b.x+x);minY=Math.min(minY,b.y-y);maxY=Math.max(maxY,b.y+y);
@@ -1698,6 +1723,413 @@
   // exactly the same statements in the same order, so a sliced step ends in
   // the same state as update(); nothing may change the traffic in between
   // (the game finishes a sliced step before any edit, flushSimulationStep).
+  // ---- The lane model (two-tier traffic, docs/FREE_PLAY.md "Cars at 256
+  // tiles"). A car in it sees only the vehicle ahead of it in its lane (the
+  // same tile and direction along its path), the traffic lights, and a
+  // junction someone is crossing from another side (first come, first
+  // served): no footprints, no sweeps, no pair tests. Off unless switched on
+  // (setLaneModel): 'all' puts every car in it (step 2 of that plan).
+  // 'tiers' keeps full physics for the cars on tiles the buses mark
+  // (busMarkedTiles), and for TIER_HOLD_MS after they leave them.
+  // 'auto' (the default): the two tiers on a free-play map at least
+  // TIERS_FROM_TILES across, full physics everywhere else (owner, 2026-12-18;
+  // docs/FREE_PLAY.md, two-tier traffic). setLaneModel('off') forces full physics.
+  // Off by default from 2026-12-19 until the junction rules of 2026-12-21
+  // (DECISIONS.md): since then 16501 stays under 5 min on seeds 1-10 in
+  // both modes (docs/FREE_PLAY.md, "the stall chains").
+  let laneMode='auto';const TIERS_FROM_TILES=100;
+  function laneModeNow(){
+    if(laneMode!=='auto')return laneMode;
+    const t=typeof CITY_TILES!=='undefined'?CITY_TILES:null,big=!!t&&Math.max(t.maxCol-t.minCol+1,t.maxRow-t.minRow+1)>=TIERS_FROM_TILES;
+    return big&&typeof isFreePlay==='function'&&isFreePlay()?'tiers':'off';
+  }
+  // zone (diagnostics): {ahead, approach} in tiles, the size of the full-physics zone.
+  // boxSlack (diagnostics): tiles at the end of a junction box a lane car may
+  // still stand in when it enters (0: it must clear the whole box).
+  function setLaneModel(mode,zone){laneMode=mode==='all'||mode==='tiers'||mode==='auto'?mode:'off';
+    if(zone&&zone.ahead>0)TIER_AHEAD_TILES=zone.ahead;if(zone&&zone.approach>=0)TIER_APPROACH=zone.approach;
+    if(zone&&zone.boxSlack>=0)LANE_BOX_SLACK=zone.boxSlack*TILE;}
+  let LANE_BOX_SLACK=0;
+  // Seven tiles round a junction: a bus gives way to cars up to its look-ahead
+  // (6.2 tiles) away, and with three a car it waited for still drove by the
+  // lane model, which held the car for the bus (16501, 2026-12-19).
+  // In tiles, not px: this file loads before the game defines TILE, and a
+  // TILE here threw on load in the browser, so there were no cars at all
+  // there from 2026-12-17 to 2026-12-23 (the headless harness defines TILE
+  // first; diagnostics/free_play_realtime.cjs found it).
+  let TIER_AHEAD_TILES=10,TIER_APPROACH=7;const TIER_HOLD_MS=3000;
+  // The tiles where a car can matter to a bus soon: each bus's path ahead,
+  // and the tiles round every junction it enters on that stretch.
+  function busMarkedTiles(obstacles){
+    const set=new Set();
+    for(const o of obstacles){
+      if(!o||o.reservation||o.busTurn||!o.path||!o.path.points||!isFinite(o.dist)||String(o.key).startsWith('car:'))continue;
+      const gp=o.path,L=gp.totalLength,start=laneDist(gp,o.dist);
+      for(let s=0;s<=TIER_AHEAD_TILES*TILE;s+=TILE*.25){
+        const q=!gp.open?(start+s)%L:Math.min(start+s,L),p=pointAtDistance(gp,q);
+        set.add(Math.floor(p.x/TILE)+','+Math.floor(p.y/TILE));
+      }
+      for(const m of gp.junctionMovements||[]){
+        // From TIER_AHEAD_TILES before its line until the bus has cleared the
+        // movement: a bus half way through a long turn no longer marked the
+        // junction, and a car from the side drove into its sweep (16501, 2026-12-19).
+        let ahead=m.lineDist-start;if(!gp.open&&ahead<-L/2)ahead+=L;else if(!gp.open&&ahead>L/2)ahead-=L;
+        if(ahead>TIER_AHEAD_TILES*TILE||-ahead>movementClearDistance(gp,m)-m.lineDist+TILE)continue;
+        const p=pointAtDistance(gp,Math.min(m.junctionEntryDist,L)),cx=Math.floor(p.x/TILE),cy=Math.floor(p.y/TILE);
+        for(let dx=-TIER_APPROACH;dx<=TIER_APPROACH;dx++)for(let dy=-TIER_APPROACH;dy<=TIER_APPROACH;dy++)set.add((cx+dx)+','+(cy+dy));
+      }
+    }
+    return set;
+  }
+  function committedToJunction(c,d){
+    const reach=stoppingDistance(Math.max(0,c.speed),carMotion().decel)+(TILE/2);
+    for(const mv of c.path.junctionMovements||[]){
+      if(d>movementClearDistance(c.path,mv))continue;
+      // In the box, or moving and unable to stop short of the line; a car
+      // standing at the line is not committed.
+      if(d>mv.lineDist||c.speed>.01&&mv.lineDist-d<=reach)return true;
+    }
+    return false;
+  }
+  // Whether a car takes a full step now. A car leaving full physics drops the
+  // reservations it held, so it never keeps claiming a turn it no longer weighs.
+  function fullTier(c,job){
+    if(job.laneMode==='all')return false;
+    if(gridlockControl('car:'+c.id))return true;
+    const d=Math.max(0,Math.min(c.dist,c.path.totalLength)),p=pointAtDistance(c.path,d);
+    if(job.marked.has(Math.floor(p.x/TILE)+','+Math.floor(p.y/TILE)))c.fullUntil=trafficTimeMs+TIER_HOLD_MS;
+    let full=trafficTimeMs<(c.fullUntil||0);
+    // Not while it is closer to another body than full physics allows: a car
+    // passing in front of one waiting to cross comes that close, harmless in
+    // the lane model, and full physics then held both for good (16501,
+    // 2026-12-19). It is handed over once clear.
+    if(full&&c.tier==='lane'&&job.lanes&&laneBodyNear(c.path,d,'car:'+c.id,job.lanes))full=false;
+    // Nor back while committed to a junction: in its box, or nearer its line
+    // than it can stop. The lane model drops the reservations that let it go
+    // and, seeing the junction taken, stopped it dead at the line (13 of the
+    // 17 dead stops in the 2 s after a handback; 16501, 2026-12-22,
+    // diagnostics/tier_handover_check.cjs).
+    if(!full&&c.tier==='full'&&committedToJunction(c,d))full=true;
+    if(!full&&c.tier!=='lane'){c.turnReservation=null;c.approachReservation=null;if(c.released)c.mergeReservation=null;}
+    const tier=full?'full':'lane';if(c.tier!==tier)c.tierSince=trafficTimeMs;
+    c.tier=tier;
+    return full;
+  }
+  // A path's lane every half tile of its length, worked out once: the tile
+  // and the direction of travel (the heading rounded to the eight compass
+  // points). Two vehicles share a lane where these agree.
+  // LANE_STEP, half a tile, is written TILE/2 where used: TILE is not defined
+  // yet when this file loads (see TIER_AHEAD_TILES).
+  const laneKeys=new WeakMap();
+  // The gap full physics leaves between cars standing in a queue (16501,
+  // median 5.0 map units, 2026-12-17; its own minimum is ROAD_VEHICLE_GAP).
+  const LANE_STAND_GAP=5;
+  function laneKeyAt(gp,d){
+    let keys=laneKeys.get(gp);
+    if(!keys){
+      keys=[];
+      for(let s=(TILE/2)/2;s<gp.totalLength+(TILE/2);s+=(TILE/2)){
+        const q=Math.min(s,gp.totalLength),p=pointAtDistance(gp,q),h=headingVectorAtDistance(gp,q);
+        keys.push(Math.floor(p.x/TILE)+','+Math.floor(p.y/TILE)+':'+Math.round(h.x)+','+Math.round(h.y));
+      }
+      laneKeys.set(gp,keys);
+    }
+    return keys[Math.max(0,Math.min(keys.length-1,Math.floor(d/(TILE/2))))];
+  }
+  function laneDist(gp,dist){return !gp.open?((dist%gp.totalLength)+gp.totalLength)%gp.totalLength:Math.max(0,Math.min(dist,gp.totalLength));}
+  // Per step: every vehicle by lane, and who is inside which junction from which side.
+  function buildLanes(obstacles){
+    const lanes=new Map(),junctions=new Map(),approaching=new Map(),buses=[],bodies=new Map();
+    for(const o of obstacles){
+      if(!o||o.reservation||o.busTurn||!o.path||!o.path.points||!isFinite(o.dist))continue;
+      const gp=o.path,d=laneDist(gp,o.dist),k=laneKeyAt(gp,d),p=pointAtDistance(gp,d);
+      // Every body by tile: a lane car never drives into one (laneStep).
+      const f=o.footprint||roadVehicleFootprint(gp,d),tk=Math.floor(f.x/TILE)+','+Math.floor(f.y/TILE);
+      let at=bodies.get(tk);if(!at)bodies.set(tk,at=[]);at.push({key:String(o.key),body:f,obs:o});
+      // Buses are few: a lane car checks each one's body against its own path
+      // ahead, whatever lane it is in (a turning bus has another lane key).
+      if(!String(o.key).startsWith('car:')){const f=o.footprint||roadVehicleFootprint(gp,d);buses.push({key:String(o.key),x:f.x,y:f.y,halfLength:f.halfLength,halfWidth:f.halfWidth,body:f,speed:o.speed||0,accel:o.acceleration||0});}
+      let list=lanes.get(k);if(!list)lanes.set(k,list=[]);
+      list.push({key:String(o.key),x:p.x,y:p.y,length:roadVehicleLength(gp),speed:o.speed||0,accel:o.acceleration||0,restAhead:o.laneRestAhead});
+      for(const m of gp.junctionMovements||[]){
+        // Inside once past the box's entry, as full physics counts it
+        // (occupied()), and until two tiles on: a movement's clearance runs on
+        // past the box, where a bus at a stop crosses no one's path (full
+        // physics weighs only the actual conflict window).
+        const end=laneBoxEnd(gp,m);
+        if(d>movementEntryDistance(gp,m)+1e-6&&d<=end)enterJunction(junctions,m,String(o.key),o.speed||0,end-d);
+        else if(d<=m.lineDist&&m.lineDist-d<=LOOKAHEAD_DISTANCE){
+          let list=approaching.get(m.junctionId);if(!list)approaching.set(m.junctionId,list=[]);
+          list.push({key:String(o.key),m,eta:(m.lineDist-d)/Math.max(o.speed||0,1)});
+        }
+      }
+    }
+    return {lanes,junctions,approaching,buses,bodies};
+  }
+  function laneBoxEnd(gp,m){return Math.min(movementClearDistance(gp,m),movementEntryDistance(gp,m)+2*TILE);}
+  function enterJunction(junctions,m,key,speed,rest){
+    let list=junctions.get(m.junctionId);if(!list)junctions.set(m.junctionId,list=[]);
+    if(!list.some(e=>e.key===key))list.push({key,m,speed:speed||0,rest:rest===undefined?Infinity:rest});
+  }
+  // As full physics weighs a vehicle already in the junction: only when one
+  // of the two movements gives way to the other, or both turn left from
+  // opposite sides (acceptedJunctionOccupancyStop, junctionPriorityStop).
+  function laneConflict(a,b){return movementYieldsTo(a,b)||movementYieldsTo(b,a)||opposingLeftConflict(a,b);}
+  // A gap a give-way driver accepts: no priority vehicle due at the junction sooner.
+  const LANE_GAP_SECONDS=3;
+  // Cornering caps along a path, every CORNERING_SAMPLE_STEP, worked out once.
+  const laneCaps=new WeakMap();
+  function cornerCap(gp,d){
+    let caps=laneCaps.get(gp);if(!caps)laneCaps.set(gp,caps=new Map());
+    const k=Math.round(d/CORNERING_SAMPLE_STEP);let v=caps.get(k);
+    if(v===undefined)caps.set(k,v=carCorneringCap(gp,k*CORNERING_SAMPLE_STEP));
+    return v;
+  }
+  function laneStep(c,dt,world){
+    const gp=c.path;if(!gp)return;
+    const key='car:'+c.id,m=carMotion(),brake=(distance,speed)=>brakingSpeedLimit(distance,speed,m.decel),len=gp.vehicleLength;
+    let d=c.dist,stopAt=gp.totalLength,why='end';
+    // What holds a lane car (for diagnostics): the reason of the nearest stop.
+    const hold=(at,reason)=>{if(at<stopAt){stopAt=at;why=reason;}};
+    // Where to wait for a junction: at its line, or, for a hold that comes
+    // too late to stop there even braking at the emergency rate, where that
+    // braking ends, though never into the box. Clamped to the line, a car
+    // stopped dead from up to 70 px/s (16501, 2026-12-22: 34 such stops an
+    // hour; diagnostics/tier_handover_check.cjs).
+    // commit (a taken junction or a gap, not the box): a car that cannot stop
+    // even before the box's entry goes on, as on amber, and the look-ahead's
+    // body checks keep it out of whoever is crossing. Clamped at the entry,
+    // it stopped dead from 20 to 40 px/s (16501, 2026-12-23: 8 an hour).
+    const reach=d+stoppingDistance(c.speed,m.emergencyDecel)+c.speed*dt;
+    const junctionHold=(mv,commit)=>{
+      const at=Math.max(d,mv.lineDist-SAFETY_RADIUS),entry=Math.max(at,movementEntryDistance(gp,mv));
+      if(reach<=at)return at;
+      return commit&&reach>entry&&c.speed>.01?Infinity:Math.min(reach,entry);
+    };
+    // Into the road only when its lane there is clear.
+    if(!c.released){
+      // Nor while another body is on it in the drive: a car can appear at a
+      // gate where another still stands, and the two drove off as one
+      // (16501, 2026-12-19). Full physics lets one car out at a time.
+      // Nor while another car has its gate, coming in or going out: the gate
+      // is one car's at a time, as in full physics, and a car pulling out met
+      // one turning in head-on in the drive (16501, 2026-12-19).
+      const lock=accessLock(c.origin.gate),owner=accessOwners.get(lock);
+      const busy=(world.lanes.get(laneKeyAt(gp,Math.max(gp.roadStart,0)+(TILE/2)/2))||[]).some(e=>e.key!==key)||laneBodyNear(gp,d,key,world)||!!owner&&owner.id!==c.id;
+      if(busy){hold(Math.max(d,gp.roadStart-len),'driveway');c.accessWaiting=true;}
+      else {c.released=true;c.accessWaiting=false;accessOwners.set(lock,{id:c.id,departing:true,ids:[c.id],last:c.id});}
+    }
+    // Into its own gate only when it has it (ownsArrival), as full physics.
+    else {
+      const owner=accessOwners.get(accessLock(c.destination.gate));
+      if(owner&&!ownsArrival(owner,c))hold(Math.max(d,occupiedAccessStopDist(c,owner)),'access');
+    }
+    let target=m.maxSpeed;
+    if(d<gp.roadStart+len)target=Math.min(target,m.accessSpeed);
+    target=Math.min(target,brake(gp.roadEnd-d-c.speed*dt,m.accessSpeed));
+    for(let s=0;s<=CORNERING_LOOKAHEAD;s+=CORNERING_SAMPLE_STEP)target=Math.min(target,brake(s,cornerCap(gp,d-len/2+(gp.rearAxleOffset||0)+s)));
+    // The vehicle ahead in the lane: along our path, the nearest one in the
+    // lane we will be in, measured along our heading there.
+    let leaderRear=Infinity,leaderSpeed=0,leaderAccel=0,leaderRest,leaderBus=false,lastKey=null;const half=roadVehicleWidth(gp)/2;c.laneLeaderKey=null;
+    for(let s=0;s<=LOOKAHEAD_DISTANCE&&d+s<=gp.totalLength;s+=(TILE/2)){
+      const k=laneKeyAt(gp,d+s),fresh=k!==lastKey;lastKey=k;
+      const list=fresh?world.lanes.get(k):null;if(!list&&!world.buses.length)continue;
+      const q=d+s,p=pointAtDistance(gp,q),h=headingVectorAtDistance(gp,q);
+      // A bus whose body lies across our path here.
+      for(const b of world.buses){
+        const dx=b.x-p.x,dy=b.y-p.y,along=dx*h.x+dy*h.y,side=Math.abs(-dx*h.y+dy*h.x);
+        if(side>b.halfLength+half||Math.abs(along)>b.halfLength+(TILE/2))continue;
+        // Only a bus ahead of us: one close behind is no leader (it waits for
+        // us, and holding for it held both for good; 16501, 2026-12-19).
+        if(s+along<=0)continue;
+        // Its actual body against ours there: a bus standing at a kerbside
+        // stop beside our lane is passed, as in full physics.
+        if(!roadFootprintsOverlap(roadVehicleFootprint(gp,Math.min(q+(TILE/2)/2,gp.totalLength)),b.body,ROAD_VEHICLE_GAP)&&
+           !roadFootprintsOverlap(roadVehicleFootprint(gp,q),b.body,ROAD_VEHICLE_GAP))continue;
+        // Its rear behind our front: beside us, not ahead (as for cars above).
+        if(q+along-b.halfLength<d)continue;
+        const rear=q+along-b.halfLength;
+        if(rear<leaderRear){leaderRear=rear;leaderSpeed=b.speed;leaderAccel=b.accel;leaderRest=undefined;leaderBus=true;c.laneLeaderKey=b.key;}
+      }
+      if(!list)continue;
+      for(const e of list){
+        if(e.key===key)continue;
+        const along=s+(e.x-p.x)*h.x+(e.y-p.y)*h.y;
+        if(along<=0)continue;
+        const rear=d+along-e.length;
+        // Its rear behind our front: beside us (two lanes one way share a
+        // key) or overlapping, not ahead. No leader; the body check keeps
+        // us apart (16501, 2026-12-19: a car waited for a bus beside it).
+        if(rear<d)continue;
+        if(rear<leaderRear){leaderRear=rear;leaderSpeed=e.speed;leaderAccel=e.accel;leaderRest=e.restAhead;leaderBus=false;c.laneLeaderKey=e.key;}
+      }
+      if(isFinite(leaderRear))break;
+    }
+    // Able to stop short of where the vehicle ahead is now, as full physics
+    // follows (advanceRoadVehicle brakes to a halt at blockingDistanceAhead).
+    // Matching its speed instead packed lane cars nose to tail at speed, and a
+    // bus waiting for a gap in that traffic waited 7.9 minutes (16501 seed 3,
+    // 2026-12-19).
+    // One that appears too near to stop the gap behind (pulling in ahead):
+    // stop where emergency braking ends, short of its rear.
+    if(isFinite(leaderRear)){const at=Math.max(d,leaderRear-LANE_STAND_GAP);hold(reach<=at?at:Math.max(d,Math.min(reach,leaderRear-.5)),'leader');target=Math.min(target,brake(Math.max(0,leaderRear-LANE_STAND_GAP-d),0));}
+    // Lights, as full physics' dilemma-zone rule: green goes; on amber a car
+    // within its service stopping distance (and a quarter tile) commits
+    // through that line, and keeps the commitment through the red until it
+    // has crossed (committedLightStopDist, shared with full physics).
+    if(c.committedLightStopDist!=null&&d>c.committedLightStopDist+1e-6)c.committedLightStopDist=null;
+    if(gp.trafficLightStops&&gp.trafficLightStops.length){
+      const state=trafficLightState(simClockMinutes());
+      for(const t of gp.trafficLightStops){
+        if(t.stopDist<d-1e-6||t.stopDist-d>LOOKAHEAD_DISTANCE)continue;
+        if(c.committedLightStopDist!=null&&Math.abs(c.committedLightStopDist-t.stopDist)<1e-6)continue;
+        const ours=state.phase===t.phase;
+        if(ours&&state.color==='green')continue;
+        if(ours&&state.color==='amber'&&t.stopDist-d<stoppingDistance(c.speed,m.decel)+TILE*.25){c.committedLightStopDist=t.stopDist;continue;}
+        hold(t.stopDist,'light');
+      }
+    }
+    // A junction someone is crossing on a movement that conflicts with ours
+    // (laneConflict; at lights also one still clearing the box from another
+    // phase, as full physics' clearingSignal, which counts cars only): wait at the line. Lights alone
+    // left a car turning left into oncoming traffic, and cross traffic into a
+    // car caught in the box at red (16501, 2026-12-19).
+    for(const mv of gp.junctionMovements||[]){
+      if(d>mv.lineDist||mv.lineDist-d>LOOKAHEAD_DISTANCE)continue;
+      const by=(world.junctions.get(mv.junctionId)||[]).find(e=>e.key!==key&&(laneConflict(e.m,mv)||mv.phase!=null&&e.m.phase!=null&&e.m.phase!==mv.phase&&e.key.startsWith('car:'))),taken=!!by;
+      if(by)c.laneHoldBy=by;
+      const due=!taken&&mv.lineDist-d<=SAFETY_RADIUS+TILE&&(world.approaching.get(mv.junctionId)||[]).some(e=>e.key!==key&&e.eta<LANE_GAP_SECONDS&&movementYieldsTo(mv,e.m));
+      if(taken||due)hold(junctionHold(mv,true),taken?'junction':'gap');
+    }
+    // Keep the box clear (as keepBoxClearStop): do not enter a junction
+    // unless the vehicle ahead leaves room for us beyond it.
+    if(isFinite(leaderRear))for(const mv of gp.junctionMovements||[]){
+      if(d>mv.lineDist||mv.lineDist-d>LOOKAHEAD_DISTANCE||leaderRear<=mv.lineDist)continue;
+      // The box, not the movement's whole clearance (laneBoxEnd): a car may
+      // stand in the queue beyond a junction while we cross it. Where the
+      // vehicle ahead would stand if it braked now, so that a queue stopping
+      // as we cross does not leave us in the box.
+      // A leader speeding up (a queue moving off at green) is moving away;
+      // one standing or slowing is taken where it would come to rest.
+      // Where the vehicle ahead comes to rest: standing, where it is; a lane
+      // car, the stop it is braking for; a bus braking (for a stop just past
+      // the junction), as if to a halt. Anything else (a queue moving off at
+      // green, a car slowing for a corner) is moving away, as
+      // keepBoxClearStop counts only standing vehicles.
+      const rest=leaderSpeed<=.01?leaderRear:leaderRest!==undefined?leaderRear+leaderRest:leaderBus&&leaderAccel<0?leaderRear+stoppingDistance(leaderSpeed,m.decel):Infinity;
+      if(rest<laneBoxEnd(gp,mv)-LANE_BOX_SLACK+len+LANE_STAND_GAP)hold(junctionHold(mv),'box');
+    }
+    // A give-way line is approached at a crawl, as in full physics.
+    for(const gw of gp.giveWays||[])if(gw.stopDist>=d-1e-6&&gw.stopDist-d<=LOOKAHEAD_DISTANCE)target=Math.min(target,brake(gw.stopDist-d,m.giveWayCrawl));
+    // A body the car would reach within its stopping distance: brake for it
+    // now, rather than halt dead on the step that would touch it (the body
+    // check below; 16501, 2026-12-22: 22 to 32 such stops an hour). A moving
+    // body counts where it will be when we get there (laneBodyHit's probe).
+    if(c.speed>.01&&!c.laneEscape){
+      const ahead=Math.min(stopAt,d+stoppingDistance(c.speed,m.decel)+c.speed*dt+(TILE/2));
+      // A step short of it, or, too late for that even at the emergency
+      // rate, where that braking ends, though not past it.
+      const reach=d+stoppingDistance(c.speed,m.emergencyDecel)+c.speed*dt;
+      for(let q=d+(TILE/2);q<=ahead;q+=(TILE/2))if(laneBodyHit(gp,d,q,key,world,c,Math.max(dt,(q-d)/Math.max(c.speed,TILE*.5)))){const at=Math.max(d,q-(TILE/2));hold(reach<=at?at:Math.min(reach,q),'body ahead');break;}
+    }
+    target=Math.min(target,brake(Math.max(0,stopAt-d),0));
+    c.laneHold=stopAt-d<=(TILE/2)?why:null;
+    // Where this car will come to rest, if it is braking for a stop: what a
+    // follower keeping the box clear needs to know (laneStep's box rule).
+    c.laneRestAhead=stopAt<gp.totalLength&&stopAt-d<=stoppingDistance(c.speed,m.decel)+(TILE/2)?stopAt-d:Infinity;
+    // A driver who has stood still sets off after a reaction time.
+    if(c.speed<=.01&&target>.01){
+      if(c.laneWait===undefined)c.laneWait=.35+driverRandom(c)*.9;
+      if(c.laneWait>0){c.laneWait-=dt;c.accelRate=0;return finishLaneStep(c,gp);}
+    }
+    if(c.speed>.01)c.laneWait=undefined;
+    const old=c.speed;
+    c.speed=c.speed<target?Math.min(target,c.speed+m.accel*dt):Math.max(target,c.speed-m.emergencyDecel*dt);
+    c.accelRate=(c.speed-old)/dt;c.measuredAcceleration=c.accelRate;
+    let next=d+(old+c.speed)*.5*dt;
+    if(next>=stopAt-.05){next=Math.max(d,stopAt);if(stopAt-d<.05||next<=d){c.speed=0;c.accelRate=0;}}
+    // Never into another body: a lane car sees only its own lane, and two
+    // cars merging from different lanes could end up in one place, then hold
+    // each other for good once full physics took them (16501, 2026-12-18).
+    // One it is already within the gap of holds it only from touching it.
+    const hit=next>d?laneBodyHit(gp,d,next,key,world,c):null;
+    if(hit!==c.laneBodyBy)c.laneBodySince=trafficTimeMs;c.laneBodyBy=hit;
+    if(hit){next=d;c.speed=0;c.accelRate=0;c.laneHold='body';}
+    else if(next>d){
+      // Cars stepped later in this step see where it now is.
+      const f=roadVehicleFootprint(gp,Math.min(next,gp.totalLength)),tk=Math.floor(f.x/TILE)+','+Math.floor(f.y/TILE);
+      let at=world.bodies.get(tk);if(!at)world.bodies.set(tk,at=[]);at.push({key,body:f});
+    }
+    // Crossing a line takes the junction for the cars stepped after us.
+    for(const mv of gp.junctionMovements||[]){const entry=movementEntryDistance(gp,mv);if(d<=entry+1e-6&&next>entry+1e-6)enterJunction(world.junctions,mv,key,c.speed,laneBoxEnd(gp,mv)-next);}
+    c.dist=Math.max(d,Math.min(gp.totalLength,next));
+    finishLaneStep(c,gp);
+  }
+  // Two lane cars that have each waited this long for the other's body (a
+  // tangle inside a junction, two in 90 minutes on 16501 seed 3): the lower
+  // key drives through the other, which keeps it from a handover until clear.
+  const LANE_STANDOFF_MS=4000;
+  // probe: only whether a step to next would be held, changing nothing; its
+  // value is the time (s) until we get there, and a moving body is taken
+  // where it will be then, along its heading. Taken where it is, every car
+  // crossing ahead held us, and stopped more cars dead than before
+  // (16501, 2026-12-22).
+  function laneBodyHit(gp,d,next,key,world,c,probe){
+    const mine=roadVehicleFootprint(gp,Math.min(next,gp.totalLength)),now=roadVehicleFootprint(gp,Math.min(d,gp.totalLength));
+    // The escape lasts while the two are still within the gap.
+    let escaping=false;const done=r=>{if(c&&!escaping&&!probe)c.laneEscape=null;return r;};
+    const tx=Math.floor(mine.x/TILE),ty=Math.floor(mine.y/TILE);
+    for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){
+      for(const e of world.bodies.get((tx+dx)+','+(ty+dy))||[]){
+        // With full physics' own clearance: closer than that, the two hold
+        // each other once full physics takes them (16501, 2026-12-19).
+        let body=e.body;
+        if(probe){const v=e.obs?(e.obs.speed||0):0;if(Math.abs(v)>TILE*.25)body={...body,x:body.x+body.ux*v*probe,y:body.y+body.uy*v*probe};}
+        if(e.key===key||!roadFootprintsOverlap(mine,body,ROAD_VEHICLE_GAP))continue;
+        if(c&&c.laneEscape===e.key){escaping=true;continue;}
+        if(c&&c.laneBodyBy===e.key&&key<e.key&&trafficTimeMs-c.laneBodySince>=LANE_STANDOFF_MS){
+          const other=cars.find(x=>'car:'+x.id===e.key);
+          if(other&&other.tier==='lane'&&other.laneBodyBy===key&&trafficTimeMs-other.laneBodySince>=LANE_STANDOFF_MS){if(!probe)c.laneEscape=e.key;escaping=true;continue;}
+        }
+        // The same with a body on full physics that full physics holds for us,
+        // whatever the keys: each across the other's way at 62,94, a bus
+        // behind them for 7 minutes (16501 seed 1, 2026-12-22).
+        if(c&&c.laneBodyBy===e.key&&trafficTimeMs-c.laneBodySince>=LANE_STANDOFF_MS&&fullHeldBy(e,key,gp,d,c,now)){if(!probe)c.laneEscape=e.key;escaping=true;continue;}
+        // One already within the gap holds us only from touching it: we can
+        // drive out, never further in (a car crept into a bus; 16501, 2026-12-19).
+        // So does one behind us, and of two whose paths cross (each ahead of
+        // the other) the one with the higher key: two cars each waiting for
+        // the other's body stood for good (16501, 2026-12-19).
+        // Nor for a vehicle on full physics (a bus, or a car the tiers hold
+        // there) that full physics holds for us (blockingDistanceAhead): it
+        // waits for us, whatever the keys, and each waited for the other for
+        // 7 minutes with a bus behind them (16501 seed 1, 2026-12-22, twice).
+        const b=body,ahead=(b.x-now.x)*now.ux+(b.y-now.y)*now.uy>0,mutual=ahead&&(now.x-b.x)*b.ux+(now.y-b.y)*b.uy>0;
+        const yields=ahead&&(!mutual||key>e.key)&&!(c&&fullHeldBy(e,key,gp,d,c,now));
+        if(yields&&!roadFootprintsOverlap(now,body,ROAD_VEHICLE_GAP))return done(e.key);
+        if(roadFootprintsOverlap(mine,body,0)&&!roadFootprintsOverlap(now,body,0))return done(e.key);
+      }
+    }
+    return done(null);
+  }
+  function fullHeldBy(e,key,gp,d,c,now){
+    const o=e.obs;
+    if(!o||!o.path||(e.key.startsWith('car:')&&(cars.find(x=>'car:'+x.id===e.key)||{}).tier!=='full'))return false;
+    const me={key,routeId:key,path:gp,dist:d,speed:c.speed,footprint:now};
+    const stopNid=o.state&&!o.state.dwelling?(o.state.dwellStopNid||null):null;
+    const at=blockingDistanceAhead(o.path,o.dist,[o,me],o.key,o.routeId||o.key,stopNid);
+    return isFinite(at)&&at-o.dist<TILE*.5;
+  }
+  function laneBodyNear(gp,d,key,world){
+    const mine=roadVehicleFootprint(gp,Math.min(Math.max(d,0),gp.totalLength)),tx=Math.floor(mine.x/TILE),ty=Math.floor(mine.y/TILE);
+    for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)
+      for(const e of world.bodies.get((tx+dx)+','+(ty+dy))||[])if(e.key!==key&&roadFootprintsOverlap(mine,e.body,ROAD_VEHICLE_GAP))return true;
+    return false;
+  }
+  function finishLaneStep(c,gp){
+    c.status=c.dist<gp.roadStart?"departing":c.dist<=gp.roadEnd?"driving":"arriving";
+    if(c.dist>=gp.totalLength-0.05){c.status="arrived";counts.arrived++;if(c.element){if(window.destroyPrivateCarBody)window.destroyPrivateCarBody(c.element,c);c.element.remove();}}
+  }
   function update(dt,obstacles) {
     const job=updateBegin(dt,obstacles);
     try{updateSome(job,Infinity);}
@@ -1712,6 +2144,9 @@
       updateGridlock(dt,obstacles);
       job.mergeObstacles=obstacles.slice();
       job.list=cars;
+      job.laneMode=laneModeNow();
+      if(job.laneMode!=='off')job.lanes=buildLanes(obstacles);
+      if(job.laneMode==='tiers')job.marked=busMarkedTiles(obstacles);
     }catch(e){updateFinish(job,true);throw e;}
     return job;
   }
@@ -1722,6 +2157,7 @@
     for(;job.index<list.length&&n>0;n--) {
       const c=list[job.index++];
       if(c.fade!==undefined){fadeStep(c,dt);continue;}
+      if(job.lanes&&!fullTier(c,job)){laneStep(c,dt,job.lanes);continue;}
       if(c.released&&c.speed<=.01&&!(c.accelRate>0)&&c.driverRest>=.5&&c.nextStandingStep>trafficTimeMs&&!gridlockControl('car:'+c.id)){
         if(c.driverSeed!==undefined){c.driverRest=(c.driverRest||0)+dt;if(c.driverRest>=.5)c.driverReady=false;}
         c.driverCredit=(c.driverCredit||0)+dt;
@@ -1763,12 +2199,13 @@
   // WATCHDOG_GAP_SECONDS, longest-standing first, so the head of a stuck
   // queue goes and the queue behind it moves on). Position, not speed, is
   // what counts: a car backing slowly under recovery is moving.
-  const STANDSTILL_SECONDS=100,WATCHDOG_GAP_SECONDS=10;
+  // Recovery turns a car off another way first (standReroute).
+  const STANDSTILL_SECONDS=100,WATCHDOG_GAP_SECONDS=10,STANDSTILL_REROUTE_SECONDS=60;
   function standstillWatchdog(dt) {
     let oldest=null;
     for(const c of cars){
       if(!c.released||c.status==='arrived'||c.fade!==undefined)continue;
-      if(c.stillDist===undefined||c.stillPath!==c.path||Math.abs(c.dist-c.stillDist)>TILE*.05){c.stillDist=c.dist;c.stillPath=c.path;c.stillFor=0;}
+      if(c.stillDist===undefined||c.stillPath!==c.path||Math.abs(c.dist-c.stillDist)>TILE*.05){c.stillDist=c.dist;c.stillPath=c.path;c.stillFor=0;c.standRerouted=false;}
       else c.stillFor+=dt;
       if(c.stillFor>=STANDSTILL_SECONDS&&(!oldest||c.stillFor>oldest.stillFor))oldest=c;
     }
@@ -1788,7 +2225,7 @@
   }
   function freshRecovery() {
     return {time:0,nextScan:0,nextWatchdog:0,lease:null,observed:new Map(),cooldown:new Map(),rerouted:new Map(),
-      stats:{cycles:0,forward:0,reroutes:0,reverse:0,faded:0,watchdog:0,rejected:0,aborted:0}};
+      stats:{cycles:0,forward:0,reroutes:0,reverse:0,faded:0,watchdog:0,rejected:0,aborted:0,standReroutes:0}};
   }
   function gridlockControl(key) {
     const l=recovery.lease;
@@ -2141,8 +2578,23 @@
       return {released:moved.filter(a=>cycle.includes(a.key)&&!reversed.has(a.key)&&(!action||a.key!==action.key)).length+Number(!!independent),cyclic:gridlockCycles(gridlockGraph(actors,scene())).length>0};
     }finally{cars=saved.cars;accessOwners=saved.accessOwners;counts=saved.counts;recovery=saved.recovery;simClockMinutes=saved.clock;}
   }
+  // Part of recovery, before the watchdog: at STANDSTILL_REROUTE_SECONDS (far
+  // longer than any red) a car tries once to turn off another way
+  // (gridlockReroutes). What holds it need be no loop: a road can be shut for
+  // a bus's whole layover (16501, S25 just past a junction: a 13-minute hold,
+  // three cars faded in 90 minutes; DECISIONS.md, 2026-12-22). The new route
+  // keeps the watchdog's stand-still count, so the watchdog still ends a stand.
+  function standReroutes() {
+    for(const c of cars){
+      if(!c.released||c.status==='arrived'||c.fade!==undefined||c.standRerouted||!(c.stillFor>=STANDSTILL_REROUTE_SECONDS)||c.stillPath!==c.path)continue;
+      c.standRerouted=true;
+      const path=gridlockReroutes(c)[0];
+      if(path){applyGridlockRoute(c,path);c.stillPath=path;recovery.stats.standReroutes++;}
+    }
+  }
   function updateGridlock(dt,obstacles) {
     recovery.time+=dt;
+    standReroutes();
     for(let i=obstacles.length-1;i>=0;i--)if(obstacles[i].gridlock)obstacles.splice(i,1);
     const all=gridlockActors(obstacles),byKey=new Map(all.map(a=>[a.key,a]));
     if(recovery.lease&&recovery.lease.kind==='reverse'){
@@ -2270,14 +2722,16 @@
     if(shaded) shadows.end("cars");
   }
   // liveCars: the array itself, no copy (the sound reads it every frame).
-  window.privateCarTraffic={liveCars:()=>cars,drivingProfile,carMotion,busTurns,busLeftTurns:busTurns,carCorneringCap,buildTurns:buildCarTurns,chooseCar,reset,syncPopulation:sync,captureStartingTraffic,startingTrafficSignature,appendObstacles,update,updateBegin,updateSome,updateFinish,stepSize,recordView,draw,transitShare,
+  window.privateCarTraffic={liveCars:()=>cars,setLaneModel,laneModel:laneModeNow,drivingProfile,carMotion,busTurns,busLeftTurns:busTurns,carCorneringCap,buildTurns:buildCarTurns,chooseCar,reset,syncPopulation:sync,captureStartingTraffic,startingTrafficSignature,appendObstacles,update,updateBegin,updateSome,updateFinish,stepSize,recordView,draw,transitShare,
     modeChoice:Object.freeze({slope:MODE_SLOPE,midpoint:MODE_MIDPOINT,parRatio:PAR_RATIO,shareAtRatio}),spawnBlocked,gridlockControl,driverReady,
     demandMultiplier,setDebugDoubleTraffic:enabled=>{debugDoubleTraffic=!!enabled;},get debugDoubleTraffic(){return debugDoubleTraffic;},
     // Read-only diagnostics for routing/access audits and the artwork thread.
-    inspect:()=>({cars:cars.slice(),startingTraffic:startingTrafficStatus,counts:{...counts},accessByPlace,recovery:{...recovery.stats,active:recovery.lease&&{key:recovery.lease.key,kind:recovery.lease.kind,end:recovery.lease.end,phase:recovery.lease.phase,reversing:recovery.lease.steps&&recovery.lease.steps.length}}}),roadRoute,routeBetween,tripPath,
+    inspect:()=>({cars:cars.slice(),accessOwners:[...accessOwners].map(([lock,o])=>({lock,...o,ids:o.ids&&o.ids.slice()})),accessLock,startingTraffic:startingTrafficStatus,counts:{...counts},accessByPlace,recovery:{...recovery.stats,active:recovery.lease&&{key:recovery.lease.key,kind:recovery.lease.kind,end:recovery.lease.end,phase:recovery.lease.phase,reversing:recovery.lease.steps&&recovery.lease.steps.length}}}),roadRoute,routeBetween,tripPath,
     // Drive centrelines (px), for scenery that must keep clear of them.
     drivewayPaths:()=>{sync();if(!drives) buildAccess();return drives;},
     // The same accesses with their building, for scenery that draws them.
     driveways:()=>{sync();if(!drives) buildAccess();return driveways;},
-    buildingDrive:b=>{sync();return regularDrives().get(b)||null;},accessLock};
+    buildingDrive:b=>{sync();return regularDrives().get(b)||null;},
+    // The kerb points a trip without a drive may use, for checks.
+    kerbPoints:()=>{sync();if(!kerbs) buildKerbs();return kerbs;},accessLock};
 })();

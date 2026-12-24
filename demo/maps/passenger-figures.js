@@ -51,7 +51,7 @@
     const M = window.FigureMoods, F = window.FigurePeople, S = window.FigureSprites, P = window.FigurePoses, hash = P.hash;
     const audio = window.GoodServiceAudio || null;
     const secs = function() { return performance.now() / 1000; };
-    const schematic = function() { return wrap.classList.contains("schematic-mode") || wrap.classList.contains("zb-late"); };
+    const schematic = function() { return wrap.classList.contains("zb-late"); };
     const seedOf = function(key) { let h = 2166136261; for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619); return (h >>> 0) % 1000003 + 1; };
 
     // The sound: watch the crowds with Sound off too, and hear each phrase it schedules.

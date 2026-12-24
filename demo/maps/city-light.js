@@ -176,14 +176,15 @@
     // arm it holds out over the road, and the case that hangs from the arm.
     // They stand at the stop line, so their shadows go with the buildings',
     // which are drawn after the road markings.
-    if (window.cityTrafficSignalLayout && typeof TRAFFIC_LIGHTS !== 'undefined' && TRAFFIC_LIGHTS) Object.values(TRAFFIC_LIGHTS).forEach(rule =>
-      rule.phase1.concat(rule.phase2).forEach(appr => appr.tiles.forEach(t => {
-        const s = window.cityTrafficSignalLayout(appr, t), at = (p, h) => [p.x + dx * h * metre * L.len, p.y + dy * h * metre * L.len];
+    if (window.cityTrafficSignalApproach && typeof TRAFFIC_LIGHTS !== 'undefined' && TRAFFIC_LIGHTS) Object.values(TRAFFIC_LIGHTS).forEach(rule =>
+      rule.phase1.concat(rule.phase2).forEach(appr => {
+        // One pole and one arm for an approach, a case for each of its lanes.
+        const s = window.cityTrafficSignalApproach(appr), at = (p, h) => [p.x + dx * h * metre * L.len, p.y + dy * h * metre * L.len];
         const line = (a, b, width) => el('line', { x1: a[0].toFixed(2), y1: a[1].toFixed(2), x2: b[0].toFixed(2), y2: b[1].toFixed(2), stroke: '#000', 'stroke-width': width, 'stroke-linecap': 'round' }, high || things);
         line(at(s.pole, 0), at(s.pole, s.poleHeightMetres), SIGNAL.pole);
-        line(at(s.pole, s.poleHeightMetres), at(s.mount, s.armHeightMetres), SIGNAL.arm);
-        line(at(s.mount, s.headHeightMetres - SIGNAL.caseHeight / 2), at(s.mount, s.armHeightMetres), SIGNAL.caseWidth);
-      })));
+        line(at(s.pole, s.poleHeightMetres), at(s.tip, s.armHeightMetres), SIGNAL.arm);
+        s.heads.forEach(h => line(at(h.mount, h.headHeightMetres - SIGNAL.caseHeight / 2), at(h.mount, h.armHeightMetres), SIGNAL.caseWidth));
+      }));
     svg.querySelectorAll('[data-city-lot-object]').forEach(n => {
       const id = n.getAttribute('data-city-lot-object'), role = n.getAttribute('data-city-lot-role');
       if (role === 'annex' || id === 'bush') return;

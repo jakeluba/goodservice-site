@@ -26,9 +26,10 @@
   const BUS_FRONT_INNER_BULGE = 0.3;
   const BUS_INTERIOR_BASE = [28, 33, 28], BUS_INTERIOR_TINT = 0.24;
 
-  // The road surface as the schematic view draws it (the physical map under
-  // its filters): a stop reads as an outlined slot in the street. Measured;
-  // tools/check-schematic-bus.cjs fails if the drawn road stops matching.
+  // A stop reads as an outlined slot in the street: the road's colour as
+  // the schematic button's view drew it (removed 2026-12-23). Under the veil
+  // the road beside it is a little darker, about #1e201d (DECISIONS.md
+  // 2026-12-22).
   const SCHEMATIC_STOP_ROAD_FILL = "#232423";
   const SCHEMATIC_ARROW_EDGE = "#111310";
   const SCHEMATIC_STOP_ACTIVE_STROKE_PX = 3.0;
@@ -70,14 +71,86 @@
   function busUnit(scale) { return busFactor(scale) / Math.max(.01, scale); }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function lerp(a, b, t) { return a + (b - a) * t; }
+
+  // The realistic view's route lines and arrows on the way out (owner,
+  // 2026-12-23: "the lines should be more exposed in a zoomed out view ...
+  // gradually go towards the schematic view"; "the schematic isn't always
+  // at 50%"; "do the arrows too, both size and spacing"). From 100% zoom to
+  // where the map's blend into the schematic view begins (blendStart: 50% on
+  // most maps and screens, the whole-map fit where that is closer, 75% for
+  // 2002 on a desktop) the lines unmute (the 35% mix toward the road,
+  // ROUTE_MUTE_MIX, goes to none) and widen from the realistic line (2.5 map
+  // units) to the schematic line's screen width, and the arrows grow and
+  // spread out to the schematic ones' size and spacing. The blend starts
+  // from there, so it has no step. Where the blend begins at 100% or closer,
+  // the approach runs over the quarter of zoom before it
+  // (LINE_APPROACH_SPAN). Display only.
+  const LINE_APPROACH_FROM = 1, LINE_APPROACH_SPAN = 1.25, LINE_APPROACH_FALLBACK_TO = .5;
+  const REALISTIC_LINE_UNITS = 2.5;
+  function lineApproachRange() {
+    const zb = window.mapZoomBlend;
+    const start = zb && typeof zb.blendStart === "function" ? Number(zb.blendStart()) : NaN;
+    const to = start > 0 && Number.isFinite(start) ? start : LINE_APPROACH_FALLBACK_TO;
+    return { from: Math.max(LINE_APPROACH_FROM, to * LINE_APPROACH_SPAN), to: to };
+  }
+  // 0 at the range's start and above, 1 at the blend's start and below,
+  // smooth in the zoom's log.
+  function lineApproach() {
+    const z = typeof window.mapZoom === "function" ? Number(window.mapZoom()) : NaN;
+    if (!(z > 0) || !Number.isFinite(z)) return 0;
+    const r = lineApproachRange();
+    const u = clamp(Math.log(r.from / z) / Math.log(r.from / r.to), 0, 1);
+    return u * u * (3 - 2 * u);
+  }
+  // The line's width toward the schematic one, as drawn (lineWidthProgress):
+  // read by routeArrowSpacing, so the arrows spread with the line.
+  window.routeLineApproach = function() {
+    const scale = typeof window.mapScreenScale === "function" ? Number(window.mapScreenScale()) : NaN;
+    return scale > 0 && Number.isFinite(scale) ? lineWidthProgress(scale) : 0;
+  };
+  // The schematic arrow's size against the realistic one (ROUTE_ARROW_SIZE map
+  // units), as appendArrows draws it at the schematic end.
+  function schematicArrowScale(scale) { return Math.max(sizeFactor(scale), SIZE_MIN_LINE) / Math.max(.01, scale); }
+  // The realistic line's width in screen px at this scale.
+  // Never wider on screen than at 100% (owner, 2026-12-24: "a cap so the
+  // line in realistic view won't get absolutely thicker than at 100%"): it
+  // widens toward the schematic line only as far as that width; the arrows
+  // follow how far it got (lineWidthProgress), the colour the zoom
+  // (lineApproach), and the blend widens it the rest of the way.
+  function realisticLinePx(scale) {
+    const kLine = Math.max(sizeFactor(scale), SIZE_MIN_LINE), own = REALISTIC_LINE_UNITS * scale;
+    const target = lerp(own, SCHEMATIC_ROUTE_LINE_PX * kLine, lineApproach());
+    const zoom = typeof window.mapZoom === "function" ? Number(window.mapZoom()) : NaN;
+    const cap = zoom > 0 && Number.isFinite(zoom) ? REALISTIC_LINE_UNITS * scale / zoom : Infinity;
+    return Math.max(own, Math.min(target, cap));
+  }
+  // How far the line got from its own width toward the schematic one's, 0..1.
+  function lineWidthProgress(scale) {
+    const kLine = Math.max(sizeFactor(scale), SIZE_MIN_LINE), own = REALISTIC_LINE_UNITS * scale;
+    const span = SCHEMATIC_ROUTE_LINE_PX * kLine - own;
+    return span > 1e-6 ? clamp((realisticLinePx(scale) - own) / span, 0, 1) : lineApproach();
+  }
+  // The arrows' size in the realistic view, against ROUTE_ARROW_SIZE (read by
+  // drawRouteArrows in game_with_real_city-8.html; each arrow keeps the
+  // scale it was drawn at in data-arrow-scale). Their spacing follows the
+  // line's width (routeArrowSpacing).
+  window.routeArrowApproachScale = function() {
+    const scale = typeof window.mapScreenScale === "function" ? Number(window.mapScreenScale()) : NaN;
+    if (!(scale > 0) || !Number.isFinite(scale)) return 1;
+    return lerp(1, schematicArrowScale(scale), lineWidthProgress(scale));
+  };
+  // How much of the realistic mute a line keeps (read by
+  // realisticRouteDisplayColour in game_with_real_city-8.html).
+  window.routeLineMuteShare = function() { return 1 - lineApproach(); };
   // The scenery picture's opacity: ease-out, because the dark schematic
   // picture reads as little more than a darker realistic map until well past
   // half opacity (measured: linear in pixel value).
   function sceneryFade(t) { const u = 1 - clamp(t, 0, 1); return 1 - u * u; }
   function smooth(e0, e1, x) { const u = clamp((x - e0) / (e1 - e0), 0, 1); return u * u * (3 - 2 * u); }
 
-  // Zoom blend (on by default since 2026-12-22, ?zoomblend=0 off; docs/measurements/
-  // zoom-blend/NOTES.md). maps/map-view-controls.js turns zooming out past
+  // Zoom blend (docs/measurements/zoom-blend/NOTES.md): the only way into
+  // the schematic view since 2026-12-23, when the schematic button's view on
+  // a flat ground was removed. maps/map-view-controls.js turns zooming out past
   // the whole-map fit into t, 0 (realistic) to 1 (schematic), and calls
   // window.schematicBlend.set(t). At t = 1 this is the schematic view itself;
   // in between, the realistic map stays drawn underneath and:
@@ -85,8 +158,6 @@
   //    (#mapZoomBlendBase); the cars and traffic lights fade out;
   //  - the route lines, arrows, stops, buses, passengers and labels are
   //    drawn once, with their widths, colours, sizes and positions part way.
-  // The flag is resolved (and remembered) by maps/map-view-controls.js, which runs first.
-  const ZOOM_BLEND = typeof window !== "undefined" && window.zoomBlendEnabled === true;
   // One switch for what cannot blend in-between: the bus art, the label
   // typeface and the waiting-passenger queues change together here.
   const BLEND_SWITCH_T = 0.5;
@@ -99,40 +170,31 @@
     const dyn = document.getElementById("mapDynamic");
     if (!wrap || !map || !dyn || document.getElementById("schematicModeBtn")) return;
 
-    let enabled = false;
     const NS = "http://www.w3.org/2000/svg";
     let blendT = 0, blendLaneT = null, inBlendSet = false;
+    // The screen scale the route geometry (lane offsets, arrow size and
+    // spacing) was last laid out at. That geometry is in map units divided by
+    // the scale, so a resize at the same t makes it stale, even where the
+    // size factor is clamped and stays the same (PR #411 review; carried
+    // over from the schematic button's view, 2026-12-23).
+    let blendLaneScale = null;
+    const LANE_SCALE_TOLERANCE = 0.01;
     // A gesture is moving the blend: work that only needs doing once it
     // rests (the label layout) is deferred.
     let blendMoving = false, labelLayoutPending = false;
-    // In the blend prototype t = 1 stays on the blend path (the realistic map
-    // underneath, under the veil), so zooming in again needs no redraw.
-    function blending() { return ZOOM_BLEND && blendT > 0; }
+    // t = 1 stays on the blend path (the realistic map underneath, under the
+    // veil), so zooming in again needs no redraw.
     // The overlay and the restyled vehicles/passengers are drawn.
-    function shown() { return enabled || blending(); }
+    function blending() { return blendT > 0; }
     // drawOverride: the t a layer is being drawn for (the gesture layer).
     let drawOverride = null;
-    function viewT() { return drawOverride !== null ? drawOverride : enabled ? 1 : blending() ? blendT : 0; }
+    function viewT() { return drawOverride !== null ? drawOverride : blendT; }
     // A blend gesture under way: {t0}, the t drawn at rest when it began.
     let gesture = null;
 
     const style = document.createElement("style");
     style.textContent = `
-      #schematicModeBtn{position:absolute;top:52px;right:10px;z-index:9;width:34px!important;height:34px!important;padding:0!important;font-family:var(--display,var(--sans))!important;font-size:16px!important;font-weight:500!important;line-height:1!important}
-      #schematicModeBtn.active{color:var(--accent)!important;border-color:var(--accent)!important;background:var(--surface-hi,#252a23)!important}
-      #mapWrap.schematic-mode{background:var(--bg,#111310)!important}
-      #mapWrap.schematic-mode #map{opacity:.76;filter:grayscale(.78) saturate(.16) brightness(.60) contrast(.90)}
-      #mapWrap.schematic-mode #map image,#mapWrap.schematic-mode #map [fill^="url("],#mapWrap.schematic-mode #map [stroke^="url("]{display:none!important}
-      /* Schematic transit is redrawn in #mapSchematicTransit below. Keep the
-         physical map's route geometry out of this view entirely; otherwise
-         the thinner physical route lines/arrows remain visible beneath the
-         thicker schematic casing+line clones. */
-      #mapWrap.schematic-mode #map .route-line,
-      #mapWrap.schematic-mode #map .route-arrow{display:none!important}
       #mapSchematicTransit{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;z-index:1;shape-rendering:geometricPrecision}
-      #mapWrap.schematic-mode #mapSchematicTransit{display:block}
-      #mapWrap.schematic-mode #mapDynamic{z-index:2;filter:none!important}
-      #mapWrap.schematic-mode #mapDynamicTop{z-index:2}
       .schematic-route-casing,.schematic-route-line{fill:none!important;vector-effect:non-scaling-stroke;stroke-linecap:butt!important;stroke-linejoin:miter!important;opacity:1!important}
       .schematic-route-casing{stroke:var(--bg,#111310)!important;stroke-width:var(--schematic-casing-w,7px)!important}
       .schematic-route-line{stroke-width:var(--schematic-line-w,4.5px)!important}
@@ -150,17 +212,7 @@
       .schematic-stop-direction{fill:none;stroke-linecap:square;stroke-linejoin:miter;shape-rendering:geometricPrecision}
       .schematic-stop-direction-inactive{stroke-opacity:.62}
       .schematic-stop-inactive{stroke-opacity:.62;stroke-width:var(--schematic-stop-inactive-w,${SCHEMATIC_STOP_INACTIVE_STROKE_PX}px)!important}
-      #mapWrap.schematic-mode .schematic-bus-body,#mapWrap.schematic-mode .schematic-bus-frame{stroke:none!important;opacity:1!important;shape-rendering:geometricPrecision}
-      #mapWrap.schematic-mode #mapDynamic .schematic-passenger-dot{opacity:1!important;shape-rendering:geometricPrecision}
-      #mapWrap.schematic-mode #mapDynamic .schematic-bus-passenger-dot{stroke:var(--bg,#111310)!important;stroke-width:var(--schematic-bus-dot-outline-w,${BUS_DOT_OUTLINE_PX}px)!important;vector-effect:non-scaling-stroke}
-      #mapWrap.schematic-mode #mapDynamic circle.waiting-passenger-dot{stroke:none!important;stroke-width:0!important}
-      /* No traffic lights either (owner, 2026-12-08): renderMap leaves out
-         the signs, road markings and crosswalks in this view. */
-      #mapWrap.schematic-mode .schematic-traffic-context{display:none!important}
-      /* No private cars in schematic view (owner, 2026-11-24): the view is a
-         diagram of the network, and traffic shows in how the buses move. */
-      #mapWrap.schematic-mode #mapDynamic .private-cars{display:none!important}
-      /* Zoom-blend prototype: the in-between state. */
+      /* The blend: the in-between state and the schematic end. */
       #mapZoomBlendBase{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;z-index:1}
       #mapWrap.zoom-blend #mapZoomBlendBase{display:block;will-change:opacity,transform}
       #mapWrap.zoom-blend #mapSchematicTransit{display:block}
@@ -186,28 +238,22 @@
     overlay.setAttribute("aria-hidden", "true");
     wrap.insertBefore(overlay, dyn);
     // The blend's schematic scenery, between the realistic map and the overlay.
-    const baseLayer = ZOOM_BLEND ? document.createElementNS(NS, "svg") : null;
-    if (baseLayer) {
-      baseLayer.id = "mapZoomBlendBase";
-      baseLayer.setAttribute("aria-hidden", "true");
-      wrap.insertBefore(baseLayer, overlay);
-    }
+    const baseLayer = document.createElementNS(NS, "svg");
+    baseLayer.id = "mapZoomBlendBase";
+    baseLayer.setAttribute("aria-hidden", "true");
+    wrap.insertBefore(baseLayer, overlay);
     // During a blend gesture: the transit drawn as at t = 1, faded in over
     // the overlay as drawn at rest (only opacities change per frame).
-    const gestureLayer = ZOOM_BLEND ? document.createElementNS(NS, "svg") : null;
-    if (gestureLayer) {
-      gestureLayer.id = "mapZoomBlendGesture";
-      gestureLayer.setAttribute("aria-hidden", "true");
-      wrap.insertBefore(gestureLayer, dyn);
-    }
+    const gestureLayer = document.createElementNS(NS, "svg");
+    gestureLayer.id = "mapZoomBlendGesture";
+    gestureLayer.setAttribute("aria-hidden", "true");
+    wrap.insertBefore(gestureLayer, dyn);
     // The doodle backdrop around the map fades under a veil of the
     // background colour (the schematic view has none): opacity only.
-    const veil = ZOOM_BLEND ? document.createElement("div") : null;
-    if (veil) {
-      veil.id = "mapZoomBlendVeil";
-      veil.setAttribute("aria-hidden", "true");
-      wrap.insertBefore(veil, wrap.firstChild);
-    }
+    const veil = document.createElement("div");
+    veil.id = "mapZoomBlendVeil";
+    veil.setAttribute("aria-hidden", "true");
+    wrap.insertBefore(veil, wrap.firstChild);
 
     const button = document.createElement("button");
     button.id = "schematicModeBtn";
@@ -216,25 +262,17 @@
     button.textContent = "⌗";
     wrap.appendChild(button);
 
-    function updateButton() {
-      const on = enabled || (ZOOM_BLEND && blendT >= 1);
-      // Blend prototype: zooming out always reaches the schematic, so the
-      // button is not needed (owner, 2026-12-14).
-      // (important: the rail's layout-shell.css shows its buttons with !important)
-      if (ZOOM_BLEND && button.style.getPropertyPriority("display") !== "important") button.style.setProperty("display", "none", "important");
-      const none = false;
-      button.classList.toggle("active", on);
-      button.setAttribute("aria-pressed", on ? "true" : "false");
-      button.setAttribute("aria-label", enabled ? "Use physical map view" : "Use schematic map view");
-      button.title = none ? "The whole map already fits: no schematic view" : enabled ? "Physical view" : "Schematic view";
-      wrap.classList.toggle("schematic-mode", enabled);
-    }
+    // Zooming out always reaches the schematic, so the button is not shown
+    // (owner, 2026-12-14): a click on it goes to the schematic end and back,
+    // for the network picture and the checks.
+    // (important: the rail's layout-shell.css shows its buttons with !important)
+    if (typeof button.style.setProperty === "function") button.style.setProperty("display", "none", "important");
+    function updateButton() { button.setAttribute("aria-pressed", blendT >= 1 ? "true" : "false"); }
 
     function syncOverlayViewBox() {
       const vb = map.getAttribute("viewBox");
       const pa = map.getAttribute("preserveAspectRatio");
       [overlay, baseLayer, gestureLayer].forEach(function(layer) {
-        if (!layer) return;
         if (vb && layer.getAttribute("viewBox") !== vb) layer.setAttribute("viewBox", vb);
         if (pa) layer.setAttribute("preserveAspectRatio", pa);
       });
@@ -355,13 +393,25 @@
       // Blend: the arrows' spacing is laid out with the route geometry, which
       // is redrawn only once a zoom rests (schematicBlend.set): until then
       // they grow no further than that spacing allows, or they bunch up.
-      const ta = ZOOM_BLEND ? Math.min(viewT(), blending() && blendLaneT !== null ? blendLaneT : 0) : viewT();
-      const f = lerp(1, Math.max(sizeFactor(scale), SIZE_MIN_LINE) / Math.max(.01, scale), ta);
+      const ta = Math.min(viewT(), blending() && blendLaneT !== null ? blendLaneT : 0);
+      // From the size each arrow was drawn at (the approach's, on the way out).
+      const full = schematicArrowScale(scale);
       const realEdge = viewT() < .5;
-      map.querySelectorAll(".route-arrow").forEach(function(arrow) {
-        const transform = (arrow.getAttribute("transform") || "") + " scale(" + f.toFixed(4) + ")";
-        const copy = arrow.cloneNode(true);
-        stripIds(copy);
+      // The realistic arrows are one group per route (drawRouteArrows); each
+      // arrow's points and transform are on the group as arrowShapes, drawn
+      // at the group's data-arrow-scale.
+      map.querySelectorAll(".route-arrow").forEach(function(group) {
+        const rim = group.querySelector(".route-arrow-edge");
+        const drawn = Number(group.getAttribute("data-arrow-scale")) > 0 ? Number(group.getAttribute("data-arrow-scale")) : 1;
+        const f = lerp(drawn, full, ta) / drawn;
+        (group.arrowShapes || []).forEach(function(shape) {
+        const transform = shape.transform + " scale(" + f.toFixed(4) + ")";
+        const copy = document.createElementNS(NS, "polygon");
+        copy.setAttribute("points", shape.points);
+        ["fill", "opacity", "data-route-id"].forEach(function(name) {
+          const v = group.getAttribute(name);
+          if (v !== null) copy.setAttribute(name, v);
+        });
         copy.setAttribute("class", "schematic-route-arrow");
         copy.setAttribute("transform", transform);
         copy.setAttribute("stroke", "none");
@@ -369,11 +419,15 @@
         fragment.appendChild(copy);
         const edge = document.createElementNS(NS, "polyline");
         edge.setAttribute("class", "schematic-route-arrow-edge");
-        edge.setAttribute("points", arrow.getAttribute("points") || "");
+        edge.setAttribute("points", shape.points);
         edge.setAttribute("transform", transform);
-        ["stroke-width", "stroke-linejoin", "opacity", "data-route-id"].forEach(function(name) {
-          const v = arrow.getAttribute(name);
+        ["opacity", "data-route-id"].forEach(function(name) {
+          const v = group.getAttribute(name);
           if (v !== null) edge.setAttribute(name, v);
+        });
+        ["stroke-width", "stroke-linejoin"].forEach(function(name) {
+          const v = rim && rim.getAttribute(name);
+          if (v !== null && v !== undefined) edge.setAttribute(name, v);
         });
         // The realistic edge is the asphalt's colour (2026-12-10); here it
         // stays dark against the darker schematic road.
@@ -381,6 +435,7 @@
         edge.setAttribute("stroke-linecap", "butt");
         edge.setAttribute("pointer-events", "none");
         fragment.appendChild(edge);
+        });
       });
     }
 
@@ -391,7 +446,7 @@
         const r = id !== null && routes.find(function(route) { return String(route.id) === id; });
         if (!r || !/^#[0-9a-f]{6}$/i.test(String(r.color))) return null;
         if (!ROUTE_DISPLAY.mutedColour || r.id === emphasisedRouteId) return r.color;
-        return mixHexColours(r.color, ROAD_BASE_COLOR, ROUTE_MUTE_MIX * (1 - t));
+        return mixHexColours(r.color, ROAD_BASE_COLOR, ROUTE_MUTE_MIX * (1 - lineApproach()) * (1 - t));
       } catch (_) { return null; }
     }
 
@@ -400,7 +455,7 @@
       overlayVersion++;
       overlay.innerHTML = "";
       syncOverlayViewBox();
-      if (!shown()) return;
+      if (!blending()) return;
       applySizes(screenScale());
       overlay.appendChild(overlayFragment());
     }
@@ -414,7 +469,7 @@
         f.appendChild(casing);
         const copy = line.cloneNode(true);
         stripIds(copy); copy.setAttribute("class", "schematic-route-line"); copy.removeAttribute("opacity"); copy.setAttribute("pointer-events", "none");
-        if (ZOOM_BLEND) { const c = blendLineColour(line, t); if (c) copy.setAttribute("stroke", c); }
+        { const c = blendLineColour(line, t); if (c) copy.setAttribute("stroke", c); }
         f.appendChild(copy);
       });
       // Stops come AFTER route lines, so their road-coloured fill masks the
@@ -507,15 +562,7 @@
     function setBusDot(dot, scale, x, y) {
       rememberDot(dot, true);
       dot.classList.add("schematic-bus-passenger-dot");
-      const t = ZOOM_BLEND ? 1 : viewT();
-      if (t < 1) {
-        // Blend: from the realistic seat to the schematic one.
-        const bx = Number(dot.dataset.schematicBaseCx), by = Number(dot.dataset.schematicBaseCy), br = Number(dot.dataset.schematicBaseR);
-        if (Number.isFinite(bx) && Number.isFinite(by)) { x = lerp(bx, x, t); y = lerp(by, y, t); }
-        dot.setAttribute("r", (br > 0 ? lerp(br, busDotRadius(scale), t) : busDotRadius(scale)).toFixed(2));
-      } else {
-        dot.setAttribute("r", busDotRadius(scale).toFixed(2));
-      }
+      dot.setAttribute("r", busDotRadius(scale).toFixed(2));
       dot.setAttribute("cx", Number(x).toFixed(2));
       dot.setAttribute("cy", Number(y).toFixed(2));
     }
@@ -617,7 +664,7 @@
       }
       if (!base) return;
 
-      if (!shown() || (ZOOM_BLEND && viewT() < BLEND_SWITCH_T)) {
+      if (!blending() || viewT() < BLEND_SWITCH_T) {
         busDots(bus).forEach(function(dot) { restoreDot(dot, true); });
         if (base.__schematicOldDisplay !== undefined) { base.style.display = base.__schematicOldDisplay; delete base.__schematicOldDisplay; }
         if (base.__zbOpacity !== undefined) { base.removeAttribute("opacity"); delete base.__zbOpacity; }
@@ -627,7 +674,7 @@
       const x = Number(base.getAttribute("x")), y = Number(base.getAttribute("y")), w = Number(base.getAttribute("width")), h = Number(base.getAttribute("height"));
       if (![x,y,w,h].every(Number.isFinite) || !(w > 0) || !(h > 0)) return;
       // Past the switch the bus is the schematic one outright.
-      const t = ZOOM_BLEND ? 1 : viewT();
+      const t = 1;
       if (base.__schematicOldDisplay === undefined) base.__schematicOldDisplay = base.style.display || "";
       // Blend: the realistic body fades out under the schematic one.
       base.style.display = t >= 1 ? "none" : base.__schematicOldDisplay;
@@ -681,7 +728,7 @@
       if (!g) return;
       g.querySelectorAll("circle.waiting-passenger-dot").forEach(function(dot) {
         rememberDot(dot, false);
-        if (shown()) {
+        if (blending()) {
           const r = dotRadius(dot, scale);
           if (r > 0) dot.setAttribute("r", r.toFixed(2));
         } else {
@@ -695,7 +742,7 @@
       if (!g) return;
       g.querySelectorAll("circle").forEach(function(dot) {
         rememberDot(dot,false);
-        if (shown()) { const r = dotRadius(dot,scale); if (r>0) dot.setAttribute("r",r.toFixed(2)); }
+        if (blending()) { const r = dotRadius(dot,scale); if (r>0) dot.setAttribute("r",r.toFixed(2)); }
         else restoreDot(dot,false);
       });
     }
@@ -720,9 +767,7 @@
       ].filter(function(l) { return !!l.el; });
     }
     function updateTraffic() {
-      const g = window.__trafficLightGroup;
-      if (g) g.classList.toggle("schematic-traffic-context", enabled);
-      if (!ZOOM_BLEND || gesture) return;
+      if (gesture) return;
       // Faded right out they are not drawn at all: at no opacity each car
       // sheet and light picture was still a layer of its own, 19 layers on a
       // phone at the schematic end (tools/check-map-layers.cjs allows 14).
@@ -737,11 +782,7 @@
 
     // Stroke widths are screen px (non-scaling strokes), so they follow the
     // size factor through custom properties on the map.
-    // laneScale: the screen scale the route geometry (lane offsets, arrow size
-    // and spacing) was last laid out at. That geometry is in map units
-    // divided by the scale, so it goes stale whenever the scale changes,
-    // even where the size factor is clamped and stays the same.
-    let appliedSize = null, laneScale = null, laneRedrawQueued = false;
+    let appliedSize = null;
     function applySizes(scale) {
       const k = sizeFactor(scale), t = viewT(), key = k.toFixed(3) + "|" + t.toFixed(3) + "|" + (t < 1 ? scale.toFixed(4) : "");
       if (key === appliedSize) return;
@@ -761,7 +802,7 @@
       const kLine = Math.max(k, SIZE_MIN_LINE);
       // Blend: from the realistic line (2.5 map units, .route-line) and the
       // realistic stop's 2.1-unit border, in screen px.
-      const realLine = 2.5 * scale, realStop = 2.1 * scale;
+      const realLine = realisticLinePx(scale), realStop = 2.1 * scale;
       set("--schematic-line-w", lerp(realLine, SCHEMATIC_ROUTE_LINE_PX * kLine, t));
       set("--schematic-casing-w", lerp(realLine, SCHEMATIC_ROUTE_CASING_PX * kLine, t));
       set("--schematic-stop-active-w", lerp(realStop, Math.max(1.2, SCHEMATIC_STOP_ACTIVE_STROKE_PX * k), t));
@@ -774,7 +815,6 @@
     // the route geometry (routeLaneOffsetPx in game_with_real_city-8.html).
     function laneOffset() {
       const scale = screenScale();
-      laneScale = scale;
       return clamp(SCHEMATIC_LANE_OFFSET_PX * unit(scale), SCHEMATIC_LANE_OFFSET_MIN, SCHEMATIC_LANE_OFFSET_MAX);
     }
 
@@ -810,11 +850,6 @@
         if (labelStyle.textContent !== css) labelStyle.textContent = css;
         layer.style.setProperty("--zb-place-size", (base * lerp(1, f * LABEL_PLACE, t)).toFixed(3) + "px");
         layer.style.setProperty("--zb-code-size", (base * lerp(1, f * LABEL_CODE, t)).toFixed(3) + "px");
-      } else {
-      const sel = "#mapWrap.schematic-mode svg#mapLabels text";
-      labelStyle.textContent =
-        sel + ".place-centre-label{font-size:" + (base * f * LABEL_PLACE).toFixed(4) + "px!important}" +
-        sel + ".node-label{font-size:" + (base * f * LABEL_CODE).toFixed(4) + "px!important;fill:var(--muted,#a1a69c)!important;font-weight:600!important}";
       }
       // The label layout measures the text: lay it out again at the new size,
       // once a blend gesture rests (it costs most of a gesture frame).
@@ -827,21 +862,12 @@
       if (typeof window.schematicLabelLayout === "function") window.schematicLabelLayout();
     }
 
-    const LANE_SCALE_TOLERANCE = 0.01;
     function apply() {
       // During a blend gesture everything stays as drawn at its start (the
       // zoom preview scales it): the live scale would rewrite the widths,
       // label sizes and every bus each frame.
       const scale = gesture ? gesture.scale : screenScale();
       if (!gesture) { applySizes(scale); applyLabelSizes(scale); }
-      // The route geometry was laid out for another size (a level load or a
-      // resize changed the fitted scale after it was drawn): redraw it once.
-      if (enabled && laneScale !== null && Math.abs(scale / laneScale - 1) > LANE_SCALE_TOLERANCE && !laneRedrawQueued && typeof renderMap === "function") {
-        laneRedrawQueued = true;
-        // Recorded here as well: with no route drawn, nothing else would,
-        // and a redraw would be queued on every frame.
-        requestAnimationFrame(function() { laneRedrawQueued = false; if (!enabled) return; laneScale = screenScale(); renderMap(); });
-      }
       // simulatedRoutes(): grey retiring buses are drawn too and need the same scaling.
       try { simulatedRoutes().forEach(function(route) { (route.busStates || []).forEach(function(bs) { ensureBus(route,bs,scale); }); }); } catch (_) {}
       scaleWaiting(scale); scaleWalking(scale); updateTraffic();
@@ -850,63 +876,83 @@
     let zoomBeforeSchematic = null;
     button.addEventListener("click", function(e) {
       e.preventDefault(); e.stopPropagation();
-      // Blend prototype: the button zooms all the way out, or back to where
-      // the player was.
-      const zb = ZOOM_BLEND && window.mapZoomBlend;
-      if (zb && !zb.hasBlend()) return;  // the whole map fits at 50%: no schematic
-      if (zb) {
-        if (zb.t() < 1) { zoomBeforeSchematic = zb.zoom(); zb.setT(1); }
-        else zb.setZoom(zoomBeforeSchematic || zb.fitZoom());
-        return;
-      }
-      enabled = !enabled; updateButton();
-      // A full renderMap(), not just rebuildOverlay()+apply(), because
-      // route lines are drawn with a schematic-aware lane-separation
-      // offset (routeLaneOffsetPx in game_with_real_city-8.html) --
-      // rebuildOverlay() alone only re-clones whatever offset was already
-      // baked into the physical layer's line coordinates as of the LAST
-      // renderMap() call, which right after this toggle is still the
-      // OTHER mode's. renderMap() re-runs drawRouteLines/
-      // drawRouteArrows against the state `enabled` was just flipped
-      // to; the wrapped renderMap below still calls rebuildOverlay()/
-      // apply() itself once that's done, whenever schematic mode ends up
-      // active, so nothing further is needed here either way.
-      if (typeof renderMap === "function") renderMap();
-      else { rebuildOverlay(); apply(); }
+      // Zooms all the way out, or back to where the player was.
+      const zb = window.mapZoomBlend;
+      if (!zb) return;
+      if (zb.t() < 1) { zoomBeforeSchematic = zb.zoom(); zb.setT(1); }
+      else zb.setZoom(zoomBeforeSchematic || zb.fitZoom());
     });
 
     new MutationObserver(function(mutations) {
-      if (mutations.some(function(m) { return m.attributeName === "viewBox" || m.attributeName === "preserveAspectRatio"; })) { syncOverlayViewBox(); if (shown()) apply(); }
+      if (mutations.some(function(m) { return m.attributeName === "viewBox" || m.attributeName === "preserveAspectRatio"; })) { syncOverlayViewBox(); if (blending()) apply(); }
     }).observe(map,{attributes:true,attributeFilter:["viewBox","preserveAspectRatio"]});
 
     if (typeof animate === "function") {
       const oldAnimate = animate;
-      animate = function() { const result = oldAnimate.apply(this,arguments); if (shown()) apply(); return result; };
+      animate = function() { const result = oldAnimate.apply(this,arguments); if (blending()) apply(); return result; };
     }
     if (typeof renderMap === "function") {
       const oldRenderMap = renderMap;
       renderMap = function() {
         const result = oldRenderMap.apply(this,arguments);
-        if (shown()) { rebuildOverlay(); apply(); } else syncOverlayViewBox();
+        applyRealisticLines(true);
+        if (blending()) { rebuildOverlay(); apply(); } else syncOverlayViewBox();
         return result;
       };
     }
+    // The realistic lines' width and colour for the zoom (lineApproach),
+    // set on the few drawn line elements themselves: a property inherited
+    // from #map restyled every map element. Their colour is the one
+    // realisticRouteDisplayColour gives at this zoom.
+    let realisticLineKey = "", realisticLineTimer = null, realisticArrowStep = null;
+    function cameraScale() { return typeof window.mapScreenScale === "function" ? Number(window.mapScreenScale()) : NaN; }
+    function applyRealisticLines(force) {
+      const scale = cameraScale();
+      if (!(scale > 0) || !Number.isFinite(scale)) return;
+      const units = realisticLinePx(scale) / scale, mute = (1 - lineApproach()).toFixed(2);
+      const key = units.toFixed(3) + "|" + mute;
+      if (!force && key === realisticLineKey) return;
+      const muteChanged = force || realisticLineKey.split("|")[1] !== mute;
+      // The arrows' size and spacing: drawn again, in place, when the
+      // approach has moved on by 2% (at rest, outside the blend, whose own
+      // redraws lay them out).
+      const arrowStep = Math.round(lineWidthProgress(scale) * 50);
+      if (!force && !blending() && arrowStep !== realisticArrowStep && typeof window.redrawRouteArrows === "function") {
+        try { window.redrawRouteArrows(map); } catch (_) {}
+      }
+      realisticArrowStep = arrowStep;
+      realisticLineKey = key;
+      const width = units.toFixed(3);
+      map.querySelectorAll(".route-line").forEach(function(line) {
+        if (line.style.strokeWidth !== width) line.style.strokeWidth = width;
+      });
+      if (!muteChanged || typeof realisticRouteDisplayColour !== "function") return;
+      try {
+        routes.forEach(function(r) {
+          const colour = realisticRouteDisplayColour(r.color, r.id);
+          map.querySelectorAll('[data-route-id="' + r.id + '"]').forEach(function(el) {
+            if (el.classList.contains("route-line")) { if (el.getAttribute("stroke") !== colour) el.setAttribute("stroke", colour); }
+            else if (el.classList.contains("route-arrow")) { if (el.getAttribute("fill") !== colour) el.setAttribute("fill", colour); }
+          });
+        });
+      } catch (_) {}
+    }
+    // Once the camera rests: during a pinch or wheel preview the map is moved
+    // and scaled as a picture, and a change inside it would draw it again on
+    // every frame.
+    window.addEventListener("mapcamerachange", function() {
+      if (realisticLineTimer !== null) clearTimeout(realisticLineTimer);
+      realisticLineTimer = setTimeout(function() { realisticLineTimer = null; applyRealisticLines(false); }, 120);
+    });
+    // For the drag preview (maps/route-drag-edit.js): the realistic line's
+    // width in map units at this zoom.
+    window.realisticRouteLineUnits = function() {
+      const scale = cameraScale();
+      return scale > 0 && Number.isFinite(scale) ? realisticLinePx(scale) / scale : REALISTIC_LINE_UNITS;
+    };
 
-    // Exposed so the route-drag overlay (maps/route-drag-edit.js, a
-    // separate script/closure) can match this mode's own visual language
-    // for a candidate preview instead of always drawing the physical
-    // .route-line style, and so it can dim THIS layer's clone of the route
-    // being dragged -- rebuildOverlay() above only reruns on renderMap(),
-    // which doesn't happen mid-drag, so nothing else keeps this layer's
-    // copy in sync with an in-progress edit the way the physical layer's
-    // own .route-line/.route-arrow elements are kept in sync in place.
-    // A no-op (and false) while schematic mode isn't the active view, so a
-    // realistic-mode drag never touches this layer at all.
-    window.schematicModeEnabled = function() { return enabled; };
-    // The schematic view is on screen: by the button (blend off), or at the
-    // blend's schematic end. For the checks; the game's own drawing asks the
-    // two apart.
-    window.schematicViewShown = function() { return enabled || (ZOOM_BLEND && blendT >= 1); };
+    // The schematic view is on screen: the blend's schematic end.
+    window.schematicViewShown = function() { return blendT >= 1; };
     // The stop a tap at this screen point means in the schematic view, as its
     // tile, or null: the drawn marker whose edge is nearest within reach (on
     // overlapping markers, the nearest centre). The markers are drawn larger than the stop's own tile and shrink to
@@ -954,7 +1000,7 @@
     // The screen scale a blend gesture froze its drawing at, or null.
     window.zoomBlendFrozenScale = function() { return gesture ? gesture.scale : null; };
 
-    // ---- Zoom-blend prototype ---------------------------------------------
+    // ---- Zoom blend -------------------------------------------------------
     // The schematic ground is the map's own baked scenery, darkened (owner,
     // 2026-12-14: the city the player zoomed out of, not a different one): a
     // translucent dark veil over the realistic map, which stays drawn
@@ -998,10 +1044,8 @@
     }
     function applyBlend() {
       const fade = blending() ? sceneryFade(blendT) : 0;
-      if (baseLayer) {
-        const o = blending() ? fade.toFixed(3) : "";
-        if (baseLayer.style.opacity !== o) baseLayer.style.opacity = o;
-      }
+      const o = blending() ? fade.toFixed(3) : "";
+      if (baseLayer.style.opacity !== o) baseLayer.style.opacity = o;
       setOpacity(veil, blending() ? fade : null);
       updateBlendClasses();
       rebuildOverlay();
@@ -1012,7 +1056,6 @@
       // moving: a gesture is still under way (preview frames): skip the
       // route-geometry redraw until it rests.
       set: function(t, moving) {
-        if (!ZOOM_BLEND) return;
         t = clamp(Number(t) || 0, 0, 1);
         if (t < .002) t = 0; else if (t > .998) t = 1;
         if (inBlendSet) { blendT = t; return; }
@@ -1026,8 +1069,7 @@
           blendT = t;
           const nowBlend = blending();
           updateButton();
-          const canBlend = !window.mapZoomBlend || window.mapZoomBlend.hasBlend();
-          if (!nowBlend && canBlend && baseKey !== levelKey() && !baseQueued) {
+          if (!nowBlend && baseKey !== levelKey() && !baseQueued) {
             // The schematic ground, made while idle so a gesture never waits for it.
             baseQueued = true;
             setTimeout(function() {
@@ -1039,16 +1081,18 @@
           if (nowBlend !== wasBlend) {
             if (nowBlend) buildBase();
             updateBlendClasses();
-            blendLaneT = t;
+            blendLaneT = t; blendLaneScale = screenScale();
             if (typeof renderMap === "function") renderMap();
             applyBlend();
             return;
           }
           if (!nowBlend) return;
-          if (!moving && Math.abs(t - blendLaneT) > .02 && typeof renderMap === "function") {
+          const scale = screenScale();
+          if (!moving && typeof renderMap === "function" && (Math.abs(t - blendLaneT) > .02 ||
+              (blendLaneScale !== null && Math.abs(scale / blendLaneScale - 1) > LANE_SCALE_TOLERANCE))) {
             // The lane offsets and arrow spacing are part way too: redraw the
             // route layers (the static map is kept) once the zoom rests.
-            blendLaneT = t;
+            blendLaneT = t; blendLaneScale = scale;
             renderMap();
           }
           applyBlend();
@@ -1065,7 +1109,7 @@
     // scale of the zoom preview (most of a gesture frame on map 5002).
     let bitmaps = null, bitmapTimer = 0, bitmapJob = 0;
     function scheduleBitmaps() {
-      if (!ZOOM_BLEND || !window.mapZoomBlend || !window.mapZoomBlend.hasBlend()) return;
+      if (!window.mapZoomBlend) return;
       clearTimeout(bitmapTimer);
       bitmapTimer = setTimeout(makeBitmaps, 300);
     }
@@ -1223,14 +1267,13 @@
     window.schematicRouteLaneOffset = laneOffset;
     // The schematic route line's width in map units, for the arrow spacing
     // (routeArrowSpacing). Like the lane offset, it is read when the route
-    // geometry is drawn, and a change of size redraws it (apply).
+    // geometry is drawn (schematicBlend.set, once a zoom rests).
     window.schematicRouteLineWidth = function() {
       const scale = screenScale();
-      laneScale = scale;
       return SCHEMATIC_ROUTE_LINE_PX * Math.max(sizeFactor(scale), SIZE_MIN_LINE) / Math.max(.01, scale);
     };
     window.schematicModeSetRouteDimmed = function(routeId, dimmed) {
-      if (!shown()) return;
+      if (!blending()) return;
       overlay.querySelectorAll('[data-route-id="' + routeId + '"]').forEach(function(el) {
         el.classList.toggle("route-edit-old-route", dimmed);
       });
@@ -1240,7 +1283,7 @@
     // look the map shows (owner, bucket list 9): the schematic one in the
     // schematic view and at the blend's schematic end (from the switch, as
     // the buses and labels), the realistic one otherwise.
-    window.schematicDragLook = function() { return enabled || (blending() && blendT >= BLEND_SWITCH_T); };
+    window.schematicDragLook = function() { return blendT >= BLEND_SWITCH_T; };
     // What the preview needs to look like a committed schematic route: the
     // line and casing widths in screen px as drawn now (in the blend they
     // live on this layer, not #mapWrap), and copies of the stop marks it

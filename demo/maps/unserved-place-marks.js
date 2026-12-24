@@ -181,14 +181,22 @@
     const all = unservedPlaces();
     summary(all);
     const onLabels = labelsOn();
-    const g = layer(onLabels);
-    if (!g) return;
     const skip = tipPlaces();
     const places = all.filter(function(p) { return !skip.has(p); });
-    const at = places.length ? positions(places, onLabels, g.ownerSVGElement) : [];
-    const key = places.length ? [read(function() { return currentLevelIndex; }, ""), onLabels].concat(at.map(function(b) {
+    // No badges, no group: an empty one left in the label layer by one sync
+    // and not by the next made two drawings of the same state differ
+    // (tools/check-edit-draws.cjs, a returning bus freed between redraws).
+    if (!places.length) {
+      if (group) { while (group.firstChild) group.removeChild(group.firstChild); if (group.parentNode) group.parentNode.removeChild(group); }
+      shownKey = "";
+      return;
+    }
+    const g = layer(onLabels);
+    if (!g) return;
+    const at = positions(places, onLabels, g.ownerSVGElement);
+    const key = [read(function() { return currentLevelIndex; }, ""), onLabels].concat(at.map(function(b) {
       return [b.place, b.at[0].toFixed(1), b.at[1].toFixed(1), b.transform, b.size.toFixed(2)].join(":");
-    })).join("|") : "";
+    })).join("|");
     if (key === shownKey && g.childNodes.length === at.length) return;
     shownKey = key;
     while (g.firstChild) g.removeChild(g.firstChild);

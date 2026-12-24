@@ -59,8 +59,8 @@
     }
 
     function schematicMode() {
-      // zb-late: the zoom-blend prototype past its switch (maps/schematic-mode.js).
-      return wrap.classList.contains("schematic-mode") || wrap.classList.contains("zb-late");
+      // zb-late: the zoom blend past its switch (maps/schematic-mode.js).
+      return wrap.classList.contains("zb-late");
     }
 
     function baseRadius() {

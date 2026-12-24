@@ -14,7 +14,7 @@
   const config=data.appearance,model=pick(config.weights),profile=config.profiles[config.models[model].profile];let family=pick(profile);if(family==='other')family=pick(config.other);
   return car.visualAppearance={model,family,colour:config.palette[family]};
  }
- function nativeMode(){return status.ready&&PERF.busSprite&&!(window.schematicModeEnabled&&window.schematicModeEnabled());}
+ function nativeMode(){return status.ready&&PERF.busSprite;}
  function dimensions(car){
   const m=data.models[appearance(car).model],scale=TILE/6;
   return {vehicleLength:m.length*scale,vehicleWidth:m.width*scale,rearAxleOffset:m.axles[0]*scale};

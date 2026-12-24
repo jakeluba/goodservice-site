@@ -153,11 +153,52 @@
     });
     const onBend=(c,r,p)=>{const q=local(p,(c+.5)*TILE,(r+.5)*TILE);return q[0]>=0&&q[1]>=0&&q[0]<p.width+2&&q[1]<p.width+2;};
     for(let i=arrows.length-1;i>=0;i--)if(bends.some(p=>onBend(arrows[i].entry[0],arrows[i].entry[1],p)))arrows.splice(i,1);
-    for(let i=separators.length-1;i>=0;i--)if(bends.some(p=>{const q=local(p,(separators[i].col+.5)*TILE,(separators[i].row+.5)*TILE);return q[0]>=0&&q[1]>=0&&q[0]<p.width+.375&&q[1]<p.width+.375;}))separators.splice(i,1);
+    // A lane line's dash is half a tile about its tile's middle: one that
+    // would reach into the bend's square belongs to the bend's own dashes.
+    for(let i=separators.length-1;i>=0;i--)if(bends.some(p=>{const q=local(p,(separators[i].col+.5)*TILE,(separators[i].row+.5)*TILE),reach=separators[i].asset==='paint-dashed'&&p.width>2?p.width+p.innerRadius+.25:p.width+.375;return q[0]>=0&&q[1]>=0&&q[0]<reach&&q[1]<reach;}))separators.splice(i,1);
+    // Lane lines through a bend (owner, 2026-12-23). They were painted into
+    // the bend's picture as a dash of 0.23 tile every 0.4 tile, beside the
+    // straight road's half a tile in every second tile: "sparse long strokes"
+    // turned into "dense short ones". Now each line carries on round the bend
+    // in the straight road's dashes: between the last dash of one arm and the
+    // first of the other they are spaced evenly, as near two tiles apart as
+    // fits. A line is the same share of the way from the outer kerb to the
+    // inner one all round (cityBendSection), as its picture had it. On the
+    // curve a dash is laid in short straight pieces.
+    const bendDashes=[];
+    bends.forEach(p=>{
+      if(p.width<3)return;
+      const c=p.width+p.innerRadius,a=p.angle*Math.PI/180,cos=Math.cos(a),sin=Math.sin(a);
+      const world=q=>[p.vertexX+(q[0]*cos-q[1]*sin)*TILE,p.vertexY+(q[0]*sin+q[1]*cos)*TILE];
+      // The first whole dash of the straight road beyond the square, on the arm
+      // along local y (0) or local x (1): in the tiles whose number along the
+      // road is even, as on every straight road.
+      const first=arm=>{for(let j=Math.ceil(c-.25);;j++){const cell=worldCell(p,arm?j+.5:.5,arm?.5:j+.5),horizontal=Math.abs(arm?cos:sin)>.5;if((horizontal?cell[0]:cell[1])%2===0)return j+.5;}};
+      const from=first(0),to=first(1);
+      for(let k=1;k<p.width;k++){
+        if(p.width%2===0&&k===p.width/2)continue; // the double yellow, in the bend's picture
+        const f=k/p.width,pts=[[k,from]];
+        for(let i=0;i<=96;i++){const s=window.cityBendSection(p.width,Math.PI/2*i/96,p.innerRadius);pts.push([s.outerPoint[0]+f*(s.innerPoint[0]-s.outerPoint[0]),s.outerPoint[1]+f*(s.innerPoint[1]-s.outerPoint[1])]);}
+        pts.push([to,k]);
+        const run=[0];for(let i=1;i<pts.length;i++)run.push(run[i-1]+Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]));
+        const length=run[run.length-1],count=Math.max(1,Math.round(length/2));
+        const at=d=>{let i=1;while(i<run.length-1&&run[i]<d)i++;const t=(d-run[i-1])/((run[i]-run[i-1])||1);return [pts[i-1][0]+t*(pts[i][0]-pts[i-1][0]),pts[i-1][1]+t*(pts[i][1]-pts[i-1][1])];};
+        for(let n=1;n<count;n++){
+          const mid=n*length/count,ends=[at(mid-.25),at(mid),at(mid+.25)];
+          // How far the line's middle leaves the dash's chord, in map units.
+          const bow=Math.abs((ends[2][0]-ends[0][0])*(ends[1][1]-ends[0][1])-(ends[2][1]-ends[0][1])*(ends[1][0]-ends[0][0]))/(Math.hypot(ends[2][0]-ends[0][0],ends[2][1]-ends[0][1])||1)*TILE;
+          const pieces=Math.min(6,Math.max(1,Math.ceil(Math.sqrt(bow/.1))));
+          for(let i=0;i<pieces;i++){
+            const u=world(at(mid-.25+.5*i/pieces)),v=world(at(mid-.25+.5*(i+1)/pieces));
+            bendDashes.push({x:(u[0]+v[0])/2,y:(u[1]+v[1])/2,length:Math.hypot(v[0]-u[0],v[1]-u[1]),angle:Math.atan2(v[1]-u[1],v[0]-u[0])*180/Math.PI,line:k,dash:n,of:count,pieces,bend:p});
+          }
+        }
+      }
+    });
     window.cityIsBendApproach=tiles=>tiles.length&&tiles.every(t=>bends.some(p=>onBend(t[0],t[1],p)))&&!Object.values(entrances).some(e=>tiles.some(t=>t[0]===e.first[0]&&t[1]===e.first[1])&&e.turns.size>1);
     // Access planning reads the kerb geometry. Publish that completed geometry
     // before consulting access routes for the furniture exclusion area.
-    cache={revision:window.citySceneryRevision?window.citySceneryRevision():0,tiles:CITY_TILES,buildings:BUILDINGS,arrows,separators,props,corners,outerCorners,bends,roadMasks};
+    cache={revision:window.citySceneryRevision?window.citySceneryRevision():0,tiles:CITY_TILES,buildings:BUILDINGS,arrows,separators,props,corners,outerCorners,bends,bendDashes,roadMasks};
     const occupied=new Set();
     const seed=CITY_TILES.surfaceType.map(r=>Array.from(r).join('')).join('');
     BUILDINGS.forEach(b=>{for(let r=b.row;r<b.row+(b.h||1);r++)for(let c=b.col;c<b.col+(b.w||1);c++)occupied.add(key(c,r));});
@@ -236,7 +277,7 @@
       candidates.sort((a,z)=>chance(seed+':parking-side:'+a.join(','))-chance(seed+':parking-side:'+z.join(',')));
       for(const [c,r]of candidates)if(prop('sign-parking',c,r,[1,0],.35,.175,'parking-sign'))break;
     });
-    cache={revision:window.citySceneryRevision?window.citySceneryRevision():0,tiles:CITY_TILES,buildings:BUILDINGS,arrows,separators,props,corners,outerCorners,bends,roadMasks,
+    cache={revision:window.citySceneryRevision?window.citySceneryRevision():0,tiles:CITY_TILES,buildings:BUILDINGS,arrows,separators,props,corners,outerCorners,bends,bendDashes,roadMasks,
       approachGroups:contiguous.map(group=>group.map(e=>({first:e.first,heading:e.heading,turns:Array.from(e.turns).sort(),ordinary:ordinary.has(e)})))};return cache;
   }
   window.cityStreetArtworkPlan=()=>plan();
@@ -270,8 +311,16 @@
       const el=s.asset==='paint-dashed'?img(straight,'paint-stop',p.x,p.y,TILE*.5,1.3,angle):img(straight,s.asset,p.x,p.y,TILE,4.4,angle);
       el.setAttribute('data-city-lane-divider',s.asset);el.setAttribute('opacity','0.9');
     });
+    // A bend's lane lines: the straight road's dash, piece by piece. The
+    // picture's paint is 384 of its 397 pixels long, so pieces that follow
+    // one another are that much longer and meet.
+    layout.bendDashes.forEach(d=>{
+      const el=img(g,'paint-stop',d.x,d.y,d.length*(d.pieces>1?397/384:1),1.3,d.angle);
+      el.setAttribute('data-city-lane-divider','paint-dashed');el.setAttribute('data-city-bend-dash',d.line+'/'+d.dash);el.setAttribute('opacity','0.9');
+    });
     layout.bends.forEach(s=>{
-      if(s.width===1)return;
+      // Only the double yellow is a picture: a bend of two lanes or of four.
+      if(s.width%2)return;
       const span=s.width+s.innerRadius,suffix=s.width+(s.innerRadius===0?'-square':'');
       const el=img(g,'road-bend-lines-'+suffix,s.vertexX+span*TILE/2,s.vertexY+span*TILE/2,span*TILE,span*TILE,0);
       el.setAttribute('transform','rotate('+s.angle+' '+s.vertexX+' '+s.vertexY+')');el.setAttribute('data-city-bend-lines',s.width);

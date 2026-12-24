@@ -639,8 +639,7 @@
     // bucket list 9: "dragging in schematic view should look similar to
     // realistic view").
     function schematicLook() {
-      if (typeof window.schematicDragLook === "function") return !!window.schematicDragLook();
-      return typeof window.schematicModeEnabled === "function" && !!window.schematicModeEnabled();
+      return typeof window.schematicDragLook === "function" && !!window.schematicDragLook();
     }
     function laneSegments(tileSeq, routeId) {
       if (typeof routeSeparatedGeometry !== "function" || typeof routes === "undefined") return null;
@@ -677,6 +676,8 @@
         line.setAttribute("x1", seg.x1.toFixed(1)); line.setAttribute("y1", seg.y1.toFixed(1));
         line.setAttribute("x2", seg.x2.toFixed(1)); line.setAttribute("y2", seg.y2.toFixed(1));
         line.setAttribute("stroke", color);
+        // The committed realistic line's width at this zoom.
+        if (!schematic && typeof window.realisticRouteLineUnits === "function" && line.style) line.style.strokeWidth = Number(window.realisticRouteLineUnits()).toFixed(3);
         overlay.appendChild(line);
       });
       if (typeof window.roundRenderedRouteTurns === "function") window.roundRenderedRouteTurns(overlay);

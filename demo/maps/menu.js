@@ -140,12 +140,12 @@
     return svg;
   }
   const TIER_WORD = { gold: "Gold", silver: "Silver", pass: "Pass" };
-  // A passed map's best efficiency ("97.2%", "100%" for gold), or "".
+  // A passed map's best efficiency ("97.2%", "100%" for gold, more above the planner's best), or "".
   function bestPct(m) {
     if (!TIER_WORD[m.state]) return "";
-    if (m.state === "gold") return "100%";
     const par = read(function() { return LEVEL_POOLS[m.index][0].parWitness.score; }, null);
-    return Number.isFinite(par) && m.best ? (Math.min(99.9, Math.floor(1000 * par / m.best + 1e-9) / 10)).toFixed(1) + "%" : "";
+    if (!(Number.isFinite(par) && m.best > 0)) return m.state === "gold" ? "100%" : "";
+    return m.state === "gold" && m.best > par ? "100%" : scorePercentText(par, m.best);
   }
   function stopLabel(m, k) {
     if (m.state === "lock") return "Map " + (k + 1) + " · locked";

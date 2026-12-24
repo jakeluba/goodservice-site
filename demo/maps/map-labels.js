@@ -42,11 +42,6 @@
     style.textContent = `
       svg#mapLabels { position:absolute; top:0; left:0; width:100%; height:100%; pointer-events:none; z-index:3; }
       #mapWrap.map-labels-off svg#mapLabels { display:none; }
-      #mapWrap.schematic-mode svg#mapLabels :is(.node-label,.node-sublabel) { font-family:var(--sans)!important; paint-order:stroke; stroke:var(--bg,#111310)!important; stroke-width:2.2px!important; stroke-linejoin:miter; opacity:1!important; }
-      #mapWrap.schematic-mode svg#mapLabels .node-label { fill:var(--text,#f2efe7)!important; font-weight:600!important; }
-      #mapWrap.schematic-mode svg#mapLabels .node-sublabel { font-weight:520!important; }
-      /* A place's name keeps the colour of its stops in both views. */
-      #mapWrap.schematic-mode svg#mapLabels .node-sublabel:not(.place-centre-label) { fill:var(--muted,#a1a69c)!important; }
     `;
     document.head.appendChild(style);
 
