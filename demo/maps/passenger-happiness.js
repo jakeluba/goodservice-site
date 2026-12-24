@@ -200,8 +200,10 @@
      100 % happy with a tick at the line (owner, 2026-12-21: the full scale,
      and passengers happy rather than late). At the right "keep it up" at or
      over the line until every place has been served on time, then "passed"; the good colour at or over the line, the bad
-     colour under it with "pass at 95%". Hidden on a map without yardsticks and
-     before the first route. Text first, so colour is never the only cue. */
+     colour under it with "pass at 95%". Shown from the moment the map opens
+     (owner, 2026-12-23; it used to wait for the first route), neutral until
+     someone waits; hidden only on a map without yardsticks. Text first, so
+     colour is never the only cue. */
   const PASS_AT = 100 - LINE;
   let meter = null, shownText = null;
   function ensureMeter() {
@@ -240,12 +242,13 @@
   api.render = function () {
     const m = ensureMeter();
     if (!m) return;
-    const hasRoutes = typeof routes !== "undefined" && routes.some(function (r) { return r.buses > 0; });
-    const st = api.available() && hasRoutes ? api.state() : null;
-    const late = st ? st.share : null;
+    const st = api.available() ? api.state() : null;
+    // With nobody seen waiting there is no share: the bar stays where the
+    // average stands (START on a map just opened).
+    const late = st ? (st.share === null ? smoothShare : st.share) : null;
     let spoken = "";
     if (late !== null) {
-      spoken = pct(100 - late) + "% passengers happy, " +
+      spoken = (st.share === null ? "Nobody waiting yet, " : pct(100 - late) + "% passengers happy, ") +
         (st.passed ? "passed" : late <= LINE + 1e-9 ? "keep it up" : "pass at " + PASS_AT + "%");
     }
     const key = spoken + "|" + (late !== null ? position(late).toFixed(3) : "");

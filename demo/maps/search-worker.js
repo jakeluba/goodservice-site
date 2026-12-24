@@ -268,9 +268,10 @@
     };
   }
 
-  function proxy(active, contexts, starts, progress, scoreCache, networkSig, myToken, only) {
+  function proxy(active, contexts, starts, progress, scoreCache, networkSig, myToken, only, demand) {
     const args = arguments;
-    if (!usable || (only !== undefined && only !== null) || myToken === null) {
+    // An unfinished network's search (its own demand) runs in place.
+    if (!usable || demand || (only !== undefined && only !== null) || myToken === null) {
       if (usable) stats.inPlace++;
       return ORIGINAL.apply(this, args);
     }

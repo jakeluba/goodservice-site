@@ -73,7 +73,7 @@
       const id = live().map(function(r) { return sig(r) + "x" + r.buses; }).sort().join("|");
       if (Object.prototype.hasOwnProperty.call(scores, s)) return { sig: s, id: id, value: scores[s], provisional: false };
       const p = PLAYER_TIMETABLE_SEARCH_PROGRESS;
-      if (!p || p.signature !== s || !Number.isFinite(p.preview)) return null;
+      if (!p || p.unfinished || p.signature !== s || !Number.isFinite(p.preview)) return null;
       // A preview that passes is left to the final score (no try, no hint).
       if (typeof goalTier === "function" && goalTier(currentMapId(), PAR, p.preview, p.preview <= PAR + 0.01)) return null;
       return { sig: s, id: id, value: p.preview, provisional: true };

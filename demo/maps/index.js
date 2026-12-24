@@ -99,20 +99,20 @@ function tierModeRequested() {
   if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return false;
   try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
 }
-document.write('<script src="maps/bus-visual-experiments.js?v=oneview-figures-20261223a"><\/script>');
+document.write('<script src="maps/bus-visual-experiments.js?v=unserved-20261224d"><\/script>');
 document.write('<script src="maps/bus-follow.js?v=stop-taps-20261223a"><\/script>');
 document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/route-undo.js?v=pct-20261223c"><\/script>');
 document.write('<script src="maps/lesson-traps.js?v=trap5002-20261223a"><\/script>');
 document.write('<script src="maps/lesson-debrief.js?v=lessons-20261208a"><\/script>');
-document.write('<script src="maps/hint-ladder.js?v=hintcolour-20261215a"><\/script>');
+document.write('<script src="maps/hint-ladder.js?v=livescore-20261224a"><\/script>');
 document.write('<script src="maps/rule-checks-lib.js?v=rules-20261207a"><\/script>');
 document.write('<script src="maps/rule-checks.js?v=rules-20261207a"><\/script>');
 document.write('<script src="maps/route-notes.js?v=lessons-20261208a"><\/script>');
 document.write('<script src="maps/rag-phrases.js?v=rags-20261223a"><\/script>');
 document.write('<script src="maps/theme-tunes.js?v=themes-20261223a"><\/script>');
 document.write('<script src="maps/crowd-recordings.js?v=crowd-20261214b"><\/script>');
-document.write('<script src="maps/game-audio.js?v=audio-20261223f"><\/script>');
+document.write('<script src="maps/game-audio.js?v=audio-20261224a"><\/script>');
 document.write('<script src="maps/citaro-bus-data.js?v=arms-20261022a"><\/script>');
 // Where planted trees stand at the kerb, for the cars (tools/kerb-trees.cjs).
 document.write('<script src="maps/kerb-trees.js?v=kerbtrees-20261223a"><\/script>');
@@ -897,8 +897,9 @@ window.addEventListener("load", function() {
     const scoreNum = document.getElementById("scoreNum");
     const scoreChip = document.getElementById("scoreChip");
     if (!scoreNum || !scoreChip) return;
-    // The preview's estimate while the full search runs is not a score.
-    if (/(^|\s)provisional(\s|$)/.test(scoreChip.className || "")) return;
+    // The preview's estimate while the full search runs is not a score, and
+    // an unfinished network's is not a try.
+    if (/(^|\s)(provisional|unfinished)(\s|$)/.test(scoreChip.className || "")) return;
     // The rolling-digit counter (ScoreCounter) fills the chip with digit
     // wheels; its plain text is in .counter-sr, as screen readers read it.
     const sr = scoreNum.querySelector ? scoreNum.querySelector(".counter-sr") : null;

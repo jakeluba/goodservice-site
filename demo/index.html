@@ -193,7 +193,12 @@
   .ring { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 4 3; animation: spin 3s linear infinite; opacity: 0.9; transform-origin: center; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .shake { animation: shakeAnim 0.28s; }
-  @keyframes shakeAnim { 0%, 100% { transform: translate(0,0); } 25% { transform: translate(-3px,0); } 75% { transform: translate(3px,0); } }
+  /* The shake animates translate, not transform: in detail view the map's
+     camera is an inline transform on #map (maps/map-view-controls.js), which
+     a transform animation replaced, so the map jumped by the camera offset
+     for the length of the shake and a press in it missed its stop
+     (DECISIONS.md 2026-12-24). translate is applied on top of transform. */
+  @keyframes shakeAnim { 0%, 100% { translate: 0 0; } 25% { translate: -3px 0; } 75% { translate: 3px 0; } }
   /* A refusal beside its tile (showRefusalAt; DECISIONS.md 2026-11-30): a
      coral ring with a slash on the tile, the reason in a callout styled like
      a tip, its pointer and edge coral. Taps go through both to the map. */
@@ -384,11 +389,11 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=trap5002-20261223a"></script>
+<script src="maps/index.js?v=unserved-20261224d"></script>
 <script src="maps/progress.js?v=happy1-freemerge-20261215b"></script>
 <script src="maps/goals.js?v=panels-20261214a"></script>
 <script src="maps/happiness-yardsticks.js?v=med10-20261223a"></script>
-<script src="maps/passenger-happiness.js?v=standin-20261223b"></script>
+<script src="maps/passenger-happiness.js?v=always-20261223c"></script>
 <script>
 
 // =====================================================================
@@ -5659,11 +5664,16 @@ window.setFrontRoute = setFrontRoute;
 window.raiseFrontRoute = raiseFrontRoute;
 
 function realisticRouteDisplayColour(colour, routeId) {
+  // Zoomed out the lines unmute toward the schematic view's full colour
+  // (maps/schematic-mode.js, lineApproach): the share of the mute left, 1 at
+  // 100% zoom and above, 0 where the blend to the schematic view begins.
+  const shareRaw = typeof window !== "undefined" && typeof window.routeLineMuteShare === "function" ? Number(window.routeLineMuteShare()) : 1;
+  const share = shareRaw >= 0 && shareRaw <= 1 ? shareRaw : 1;
   // Only a real #rrggbb colour can be blended; anything else is passed
   // through as it was before muting became the default.
   return ROUTE_DISPLAY.mutedColour && /^#[0-9a-f]{6}$/i.test(String(colour)) &&
       (routeId === undefined || routeId !== emphasisedRouteId)
-    ? mixHexColours(colour, ROAD_BASE_COLOR, ROUTE_MUTE_MIX)
+    ? mixHexColours(colour, ROAD_BASE_COLOR, ROUTE_MUTE_MIX * share)
     : colour;
 }
 
@@ -6239,6 +6249,7 @@ async function loadLevel(idx) {
   renderScoreInFlightSignature = null;
   renderScoreInFlightLevel = -1;
   renderScoreInFlightPromise = null;
+  computeScoreToken++;  // a search still running on the last map stops here
   ROUTE_UID = 0;
   WAITING_TRAVELERS = {};
   WALKING_TRAVELERS = [];
@@ -7883,6 +7894,41 @@ function transitionSearch(prefix, place, target, currentDist, serveMargin) {
   }
   return fallback ? fallback.plan : null;
 }
+// The joining path of a bus the edit left on its route's road: the route
+// itself, to its next stop. Null if its body, or the road it is committed to,
+// is off the route, or the place its riders are owed is not the one the route
+// serves next. No search: the quickest road need not be the one the
+// route takes, and would leave stops and riders behind. justServed: the stop
+// whose rear berth the bus is in or leaving, its marker still ahead.
+function transitionAlongRoute(prefix, place, target, currentDist, justServed) {
+  const cells=target.gridPath.cells, n=cells.length-1, last=prefix.length-1;
+  const dists=[0];
+  for(let i=1;i<=last;i++) dists.push(dists[i-1]+Math.hypot(prefix[i][0]-prefix[i-1][0],prefix[i][1]-prefix[i-1][1])*TILE);
+  let from=last;
+  while(from>0 && dists[from]>currentDist-VEHICLE_LENGTH-TILE) from--;
+  for(let k=0;k<n;k++) {
+    let i=last;
+    while(i>=from && sameTile(prefix[i],cells[mod(k-(last-i),n)])) i--;
+    if(i>=from) continue;
+    const full=prefix.slice();
+    let dropIndex=place?-1:null;
+    for(let j=1;j<=last+n;j++) {
+      if(j>last) full.push(cells[mod(k+j-last,n)]);
+      const nid=STOP_TILE_TO_NAME[tileKey(full[j])];
+      if(!nid || (nid===justServed && j<=last+2)) continue;
+      if(dropIndex===-1 && (j>last || dists[j]+TILE/2>currentDist+1e-6)) {
+        if(STOP_TO_PLACE[nid]!==place) return null;
+        dropIndex=j;
+      }
+      if(j<last || dropIndex===-1) continue;
+      const goal=target.gridPath.stopList.find(g=>g.nid===nid);
+      if(!goal) continue;
+      for(let c=1;c<=n+4;c++) full.push(cells[mod(goal.cellIndex+c,n)]);
+      return {cells:full,dropIndex:dropIndex,joinIndex:j,goal:goal};
+    }
+  }
+  return null;
+}
 function beginBusRouteTransition(r, oldRoute) {
   if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   (r.busStates||[]).forEach(function(bs){
@@ -7896,9 +7942,19 @@ function beginBusRouteTransition(r, oldRoute) {
     if(!bs.dwelling && justServedStopAhead(bs,next)) next=nextStopAhead(gp,next.frontDist);
     const served=prior && bs.dwelling && prior.plan && prior.plan.drop &&
       STOP_TO_PLACE[bs.dwellStopNid]===prior.place;
-    // A bus with nobody aboard owes no place.
-    const place=!occupied?null:prior?(served?null:prior.place):STOP_TO_PLACE[next.nid];
+    // A bus with nobody aboard owes no place. Riders who were staying on
+    // through an earlier edit are owed the next stop of the path they are on.
+    const place=!occupied?null:!prior?STOP_TO_PLACE[next.nid]:served?null:
+      prior.place||(prior.plan&&next.frontDist<=gp.totalLength?STOP_TO_PLACE[next.nid]:null);
     bs.transition={route:physical,place:place,target:r.route,plan:null,failed:false};
+    // Standing where the edit changed nothing: it stays in service, its doors
+    // and layover as they were.
+    if(bs.dwelling) {
+      const probe=Object.assign({},bs,{transition:Object.assign({},bs.transition)});
+      planBusRouteTransition(r,probe,true);
+      const dist=distOnEditedRoute(r,probe);
+      if(dist!==null) { bs.dist=dist; bs.transition=null; bs.lastRenderedSig=null; return; }
+    }
     bs.lastRegisteredDelay=null; bs.lastScheduledDepartureAbs=null; bs.lastDepartureStopNid=null;
     bs.lastControlledDepartureAbs=null; bs.dwellTargetSlot=null; bs.dwellDepartureAtMs=null;
     bs.dwellRegulationTargetAbs=null; bs.dwellRegulationSignature=null; bs.expectedTransferIds=null;
@@ -7953,7 +8009,8 @@ function greyRetirementRoute(bs, physical) {
   bs.dwellStopNid=null; bs.d1ServiceTarget=null;
   return Object.assign({},physical,{gridPath:Object.assign({},gp,{stopList:[{nid:platform.nid,frontDist:end}]})});
 }
-function planBusRouteTransition(r,bs) {
+// alongOnly: only if the bus is on the edited route's road already, no search.
+function planBusRouteTransition(r,bs,alongOnly) {
   const tr=bs.transition, old=tr.route.gridPath;
   let cells=old.cells.slice(), dist=bs.dist;
   const closed=sameTile(cells[0],cells[cells.length-1]);
@@ -7975,7 +8032,9 @@ function planBusRouteTransition(r,bs) {
   const prefix=cells.slice(0,cut+1);
   // A detour that passes no stop of the new route unserved is worth up to the
   // route's headway: about how long those passengers would wait otherwise.
-  const plan=transitionSearch(prefix,tr.place,r.route,dist,physicalMinRoundTrip(r.route)/Math.max(1,r.buses||1));
+  const servedAhead=nextStopAhead(old,bs.dist), justServed=justServedStopAhead(bs,servedAhead)?servedAhead.nid:null;
+  const plan=transitionAlongRoute(prefix,tr.place,r.route,dist,justServed) || (alongOnly?null:
+    transitionSearch(prefix,tr.place,r.route,dist,physicalMinRoundTrip(r.route)/Math.max(1,r.buses||1)));
   // No legal connection: mark it; the caller retires the bus on its current,
   // unchanged physical path (retireFailedTransitions). A forecast plans on a
   // copy, so this must not act on the bus itself.
@@ -7994,15 +8053,41 @@ function planBusRouteTransition(r,bs) {
   // and ahead of the bus: served like any stop of the route (owner playtest,
   // 2026-11-25: the bus passed the stop its riders had walked to).
   let ahead=0; while(ahead<path.cellDist.length && path.cellDist[ahead]<=dist+TILE/2+1e-6) ahead++;
-  const shared=transitionSharedStart(plan.cells,plan.joinIndex,r.route,plan.goal,
-    Math.max(ahead,plan.dropIndex===null?0:plan.dropIndex+1));
   const targetStops=new Set(r.route.gridPath.stopList.map(s=>s.nid));
+  const onRoad=transitionSharedStart(plan.cells,plan.joinIndex,r.route,plan.goal,0);
+  let shared=Math.max(onRoad,ahead);
+  // The stop its riders are owed is a stop of the edited route, on its road:
+  // the bus goes on from there as they expected, so they keep their seats and
+  // leave as after any other network change (riderAlightsHere).
+  const rideOn=drop && plan.dropIndex>=onRoad &&
+    !path.stopList.some(s=>s.cellIndex>=shared && s.cellIndex<plan.dropIndex && s.nid!==justServed && targetStops.has(s.nid));
+  if(rideOn) {
+    shared=Math.min(shared,plan.dropIndex);
+    tr.place=null;
+    (bs.seatTraveler||[]).forEach(function(t){ if(t) t.replanOnAlight=true; });
+  } else if(drop) shared=Math.max(shared,plan.dropIndex+1);
   const service=path.stopList.filter(s=>s.cellIndex>=shared && s.cellIndex<plan.joinIndex && targetStops.has(s.nid));
-  path.stopList=(drop?[drop]:[]).concat(service,[join]);
+  path.stopList=(drop&&!rideOn?[drop]:[]).concat(service,[join]);
   tr.route=Object.assign({},r.route,{gridPath:path});
-  tr.plan={join:join,drop:drop,goal:plan.goal,service:new Set(service.map(s=>s.nid))};
+  tr.plan={join:join,drop:rideOn?null:drop,goal:plan.goal,service:new Set(service.map(s=>s.nid)),
+    onRoadDist:path.cellDist[onRoad]};
   bs.dist=dist;
   bs.d1ServiceTarget=null; bs.committedLightStopDist=null;
+}
+// Where a joining bus is on its edited route, once its whole body is on that
+// route's road for good, owing nobody a stop: the same place, in the route's
+// own distances. Null while it is not there yet. An edit elsewhere on the
+// route leaves a bus there from the start (DECISIONS.md, 2026-12-23).
+function distOnEditedRoute(r,bs) {
+  const tr=bs.transition, plan=tr.plan;
+  if(!plan || tr.place || bs.d1ServiceTarget || !(bs.dist-VEHICLE_LENGTH-TILE>=plan.onRoadDist)) return null;
+  const gp=r.route.gridPath, dist=mod(bs.dist+plan.goal.frontDist-plan.join.frontDist,gp.totalLength);
+  // Just past the loop's seam its closing stop, still ahead, would be a lap
+  // away: a moving bus takes over a little later, or at the join.
+  if(!bs.dwelling && dist<3*TILE) return null;
+  const there=busBodyPoints(gp,dist,false);
+  return busBodyPoints(tr.route.gridPath,bs.dist,false).every(function(p,i){
+    return there[i] && Math.hypot(p.x-there[i].x,p.y-there[i].y)<0.01; }) ? dist : null;
 }
 function advanceBusRouteTransitions() {
   routes.forEach(function(r){ (r.busStates||[]).forEach(function(bs){
@@ -8011,7 +8096,21 @@ function advanceBusRouteTransitions() {
     if(tr.target!==r.route) { tr.target=r.route; tr.replan=true; }
     if(tr.replan && !bs.dwelling) { tr.replan=false; tr.plan=null; planBusRouteTransition(r,bs); }
     if(!tr.plan && !tr.failed && !bs.dwelling) { planBusRouteTransition(r,bs); return; }
-    if(tr.plan && bs.dwelling && bs.dwellStopNid===tr.plan.join.nid &&
+    if(tr.plan && !bs.dwelling) {
+      const dist=distOnEditedRoute(r,bs);
+      if(dist!==null) {
+        const moved=dist-bs.dist;
+        bs.dist=dist;
+        if(Number.isFinite(bs.committedLightStopDist)) bs.committedLightStopDist+=moved;
+        if(Number.isFinite(bs.passFrom)) bs.passFrom+=moved;
+        bs.transition=null; bs.lastRenderedSig=null;
+        if(tr.fromOffMap) updateBusTransitionStatus();
+        return;
+      }
+    }
+    // Riders getting off at the join finish before it opens for service.
+    const alighting=bs.vacateSeats && bs.vacateSeats.length && (bs.seatAnimating || gameClockMs()<bs.dwellUntil);
+    if(tr.plan && bs.dwelling && bs.dwellStopNid===tr.plan.join.nid && !alighting &&
        bs.dist>=tr.plan.join.frontDist-2.5*TILE-1e-6 && !tr.place) {
       // Same incoming geometry and same berth displacement on both paths.
       bs.dist+=tr.plan.goal.frontDist-tr.plan.join.frontDist;
@@ -8143,12 +8242,8 @@ function removeFinishedRetiringBuses() {
   });
   RETIRING_ROUTES = keep;
   // The bus is back in the free fleet: refresh the fleet pictograms, + and the
-  // status line. The score cache is keyed by the active network only, which a
-  // retiring bus is not part of, so its cached "N returning" result is stale.
-  // Only that result: a finished score does not depend on grey buses, and
-  // dropping it when a reassigned bus leaves (no re-render follows) left the
-  // network on screen with no cached score (check-hint-ladder, 2026-12-01).
-  if (removed && renderScoreCacheResult && renderScoreCacheResult.status === "fleet_incomplete") renderScoreCacheResult = null;
+  // status line. The cached score stays: it does not depend on grey buses, and
+  // the status line counts them when it is drawn (unfinishedNetworkText).
   if (returned && typeof renderControls === "function") {
     renderControls();
     // Highlight the newly available bus, without touching fleet or simulation state.
@@ -9016,10 +9111,10 @@ function installProvisionalTimetable(active, contexts, networkSig, token) {
   return {ok:true,changed:activation.changed};
 }
 
-// An incomplete network (fleet not fully allocated, or a place unserved) has
-// no score, but its buses still run and passengers still travel: give it the
-// same simple provisional timetable and passenger plans as a network whose
-// final timetable is still being optimized.
+// An incomplete network (fleet not fully allocated, or a place unserved):
+// its buses run and passengers travel on the same simple provisional
+// timetable and passenger plans as a network whose final timetable is still
+// being optimized, until scoreUnfinishedNetwork finds it a better one.
 function installUnscoredLiveTimetable(active, networkSig, token, networkChanged) {
   const provisional = active.length ? installProvisionalTimetable(active, null, networkSig, token)
                                     : {ok:false, changed:false};
@@ -9395,8 +9490,10 @@ function ladderBoundFraction(stage, ordersDone, ordersTotal) {
 // index starts.length is the fast start (fastTransferStart), run last. `only`
 // (a start index) runs that start alone, for the PAR witness replay
 // (verifyParWitness). Without a token (null) it scores offline: no preview
-// is installed and no edit can supersede it.
-async function runTimetableSearchLadder(active, contexts, starts, progress, scoreCache, networkSig, myToken, only) {
+// is installed and no edit can supersede it. `demand`: the trips to score,
+// all of them unless given (scoreUnfinishedNetwork).
+async function runTimetableSearchLadder(active, contexts, starts, progress, scoreCache, networkSig, myToken, only, demand) {
+  if (!demand) demand = DEMAND;
   const single = only !== undefined && only !== null;
   const stale = function(){ return myToken !== null && myToken !== computeScoreToken; };
   let best = Infinity, bestState = null;
@@ -9404,7 +9501,7 @@ async function runTimetableSearchLadder(active, contexts, starts, progress, scor
   // One search over `list`; byIndex[i] is the context in active order.
   // Player's score of byIndex's current state; kept if it is the best yet.
   function keep() {
-    const ev = evaluateSolutionScore(ALL_STOPS, byIndexNow, DEMAND, GRAPH.places);
+    const ev = evaluateSolutionScore(ALL_STOPS, byIndexNow, demand, GRAPH.places);
     if (ev && ev.ok && ev.avgTravelTime < best - 1e-10) {
       best = ev.avgTravelTime;
       bestState = byIndexNow.map(function(rc){ return {route: rc.route, offset: rc.offset, layoverFraction: rc.layoverFraction}; });
@@ -9423,7 +9520,7 @@ async function runTimetableSearchLadder(active, contexts, starts, progress, scor
     opts.progress = progress; opts.scoreCache = scoreCache;
     // A superseded search stops at its next yield (its result is discarded anyway).
     if (myToken !== null) opts.cancelled = stale;
-    const res = await optimizeOffsets(ALL_STOPS, list, DEMAND, GRAPH.places, opts);
+    const res = await optimizeOffsets(ALL_STOPS, list, demand, GRAPH.places, opts);
     if (res && res.ok) keep();  // the search's own final timetable
     return res;
   }
@@ -9445,7 +9542,7 @@ async function runTimetableSearchLadder(active, contexts, starts, progress, scor
     if (first.progressiveRefinementUsed) {
       if (!single && myToken !== null) {
         applyBest();
-        const preview = evaluateSolution(ALL_STOPS, contexts, DEMAND, GRAPH.places);
+        const preview = evaluateSolution(ALL_STOPS, contexts, demand, GRAPH.places);
         if (preview && preview.ok) await installPreviewTimetable(active, contexts, preview, networkSig, myToken);
       }
       progress.stage = "A"; progress.bound = ladderBoundFraction("A");
@@ -9479,13 +9576,60 @@ async function runTimetableSearchLadder(active, contexts, starts, progress, scor
     const byIndex = [];
     trial.forEach(function(t){ byIndex[t.index] = t.rc; });
     byIndexNow = byIndex;
-    await fastTransferStart(trial.map(function(t){ return t.rc; }), DEMAND, GRAPH.places, keep);
+    await fastTransferStart(trial.map(function(t){ return t.rc; }), demand, GRAPH.places, keep);
     progress.ordersDone = n;
   }
   applyBest();
   progress.stage = "done"; progress.bound = 0;
   if (single && !bestState) return null;
   return first;
+}
+
+// The score of an unfinished network, one with buses still free or places
+// not yet served (owner, 2026-12-23): search G's timetable for the trips it
+// can carry, then their efficiency against the planner's own times for the
+// same trips, times the share of all trips they are. With every trip served
+// that is PAR / average time, the finished score's rule. Its timetable also
+// goes live, as a finished network's does. {avgTravelTime: minutes a trip of
+// the served, timeFactor: what they are multiplied by to be scored against
+// PAR}; null with nothing to score, "superseded" after a newer edit. Never a
+// match, a tier or a saved score: computeScore's status stays unfinished.
+async function scoreUnfinishedNetwork(active, networkSig, myToken, unfinished) {
+  if (isFreePlay() || !(PAR > 0) || !lastFeasibleResult || !PROVISIONAL_TIMETABLE || PROVISIONAL_TIMETABLE.token !== myToken) return null;
+  // A route that cannot run a timetable carries nobody.
+  const running = active.filter(function(r){ return PROVISIONAL_TIMETABLE.contexts.some(function(c){ return c.route.id === r.route.id; }); });
+  const planner = (sessionLevelPicks[currentLevelIndex] || {})._parOdTimes || {};
+  const demand = {};
+  let all = 0, served = 0, plannerServed = 0, everyTrip = true;
+  parsedDemandByDestination(DEMAND).forEach(function(pairs, dest){
+    const policy = lastFeasibleResult.eventPolicies[dest];
+    pairs.forEach(function(od){
+      const key = od[0] + "|" + dest, trips = od[1];
+      all += trips;
+      if (!policy || !Number.isFinite(originEventIntervals(od[0], policy, GRAPH.places).cost)) { everyTrip = false; return; }
+      demand[key] = trips; served += trips;
+      plannerServed += trips * (planner[key] > 0 ? planner[key] : PAR);
+    });
+  });
+  if (!running.length || !(served > 0)) return null;
+  const timeFactor = everyTrip ? 1 : PAR * all / plannerServed;
+  const contexts = running.map(function(r){ return makeContext(r.route, r.buses); });
+  const progress = {states:0, started:Date.now(), preview:null, signature:networkSig, unfinished:unfinished, timeFactor:timeFactor};
+  PLAYER_TIMETABLE_SEARCH_PROGRESS = progress;
+  let found;
+  try {
+    found = await runTimetableSearchLadder(running, contexts, routeOrderStarts(contexts, demand, GRAPH.places), progress,
+                                           new Map(), networkSig, myToken, null, demand);
+  } finally {
+    if (PLAYER_TIMETABLE_SEARCH_PROGRESS === progress) PLAYER_TIMETABLE_SEARCH_PROGRESS = null;
+  }
+  if (myToken !== computeScoreToken) return "superseded";
+  const result = found && found.ok ? evaluateSolution(ALL_STOPS, contexts, demand, GRAPH.places) : null;
+  if (!result || !result.ok) return null;
+  if (PROVISIONAL_TIMETABLE) PROVISIONAL_TIMETABLE.preview = false;  // the final timetable replaces the preview's
+  await installPreviewTimetable(running, contexts, result, networkSig, myToken);
+  if (myToken !== computeScoreToken) return "superseded";
+  return {avgTravelTime: result.avgTravelTime, timeFactor: timeFactor};
 }
 
 async function computeScore() {
@@ -9504,11 +9648,16 @@ async function computeScore() {
   const networkSig = activeNetworkSignature(active);
   const networkChanged = travelerNetworkSignature !== null && networkSig !== travelerNetworkSignature;
   travelerNetworkSignature = networkSig;
+  // An unfinished network's result, with its score when it has one.
+  const withUnfinishedScore = async function(result) {
+    const score = await scoreUnfinishedNetwork(active, networkSig, myToken, result);
+    return score === "superseded" ? {status: "superseded"} : Object.assign(result, score);
+  };
   const freeBuses = budget - usedBuses();
   if (freeBuses !== 0) {
     installUnscoredLiveTimetable(active, networkSig, myToken, networkChanged);
     scoringNetworkSignature = networkSig;
-    return { status: "fleet_incomplete", freeBuses: freeBuses, returningBuses: retiringBusCount() };
+    return withUnfinishedScore({ status: "fleet_incomplete", freeBuses: freeBuses, returningBuses: retiringBusCount() });
   }
   const coveredStops = new Set(active.flatMap(function(r){ return stopsOn(r.route); }));
   const coveredPlaces = new Set(Object.keys(GRAPH.places).filter(function(p){ return GRAPH.places[p].some(function(s){ return coveredStops.has(s); }); }));
@@ -9516,7 +9665,7 @@ async function computeScore() {
   if (missing.length > 0) {
     installUnscoredLiveTimetable(active, networkSig, myToken, networkChanged);
     scoringNetworkSignature = networkSig;
-    return { status: "incomplete", missing: missing };
+    return withUnfinishedScore({ status: "incomplete", missing: missing });
   }
   // Always rebuild fresh from the CURRENT route/bus state -- frequency
   // is baked into each context at creation (makeContext -> fMax(route,
@@ -10476,10 +10625,14 @@ function routeArrowSpacing() {
   // (owner, 2026-12-08): its lines are screen-sized, so on a map shown small
   // they are wide in map units and the arrows spread out with them
   // (maps/schematic-mode.js). The realistic line is 2.5 units (.route-line).
+  // Zooming out they go there gradually, with the lines (routeLineApproach,
+  // owner 2026-12-23), and the blend goes on from there.
   const blend = typeof window !== "undefined" && typeof window.zoomBlendT === "function" ? Number(window.zoomBlendT()) : 0;
-  if (blend > 0 && typeof window.schematicRouteLineWidth === "function") {
+  const near = typeof window !== "undefined" && typeof window.routeLineApproach === "function" ? Number(window.routeLineApproach()) : 0;
+  const toward = 1 - (1 - (near > 0 && near <= 1 ? near : 0)) * (1 - (blend > 0 && blend <= 1 ? blend : 0));
+  if (toward > 0 && typeof window.schematicRouteLineWidth === "function") {
     const w = Number(window.schematicRouteLineWidth());
-    if (w > 0 && Number.isFinite(w)) return realistic * (1 + (w / 2.5 - 1) * blend);
+    if (w > 0 && Number.isFinite(w)) return realistic * (1 + (w / 2.5 - 1) * toward);
   }
   return realistic;
 }
@@ -10652,13 +10805,19 @@ function drawRouteArrows(svg) {
   }
 
   const g = svgNS("g");
+  g.setAttribute("class", "route-arrows");
+  // Zoomed out the arrows grow toward the schematic ones
+  // (routeArrowApproachScale in maps/schematic-mode.js; 1 at 100%).
+  const arrowScaleRaw = typeof window.routeArrowApproachScale === "function" ? Number(window.routeArrowApproachScale()) : 1;
+  const arrowScale = arrowScaleRaw > 0 && Number.isFinite(arrowScaleRaw) ? arrowScaleRaw : 1;
   const geometry = routeSeparatedGeometry(allRoutesForLines);
   for (const item of geometry) {
     const r = item.route;
     for (const p of routeArrowPlacements(item.segments)) {
       const arrow=svgNS("polygon");
       const size=r.isDraft ? DRAFT_ROUTE_ARROW_SIZE : ROUTE_ARROW_SIZE;
-      arrow.setAttribute("points",(-size)+","+(-size*0.7)+" "+size+",0 "+(-size)+","+(size*0.7));
+      const drawn=size*arrowScale;
+      arrow.setAttribute("points",(-drawn)+","+(-drawn*0.7)+" "+drawn+",0 "+(-drawn)+","+(drawn*0.7));
       arrow.setAttribute("transform","translate("+p.x.toFixed(1)+","+p.y.toFixed(1)+") rotate("+p.ang.toFixed(1)+")");
       // The draft keeps its full colour, like its line (review of #355).
       arrow.setAttribute("fill",r.isDraft ? r.color : realisticRouteDisplayColour(r.color, r.id));
@@ -10668,10 +10827,11 @@ function drawRouteArrows(svg) {
       // the back, as in the schematic view: the dash runs the two sides from
       // the first point through the tip and leaves out the closing back edge.
       arrow.setAttribute("stroke",ROUTE_ARROW_EDGE_COLOR);
-      arrow.setAttribute("stroke-width","0.8");
+      arrow.setAttribute("stroke-width",(0.8*arrowScale).toFixed(3));
+      if (arrowScale !== 1) arrow.setAttribute("data-arrow-scale", arrowScale.toFixed(4));
       arrow.setAttribute("stroke-linejoin","miter");
-      const side=size*Math.hypot(2,0.7);
-      arrow.setAttribute("stroke-dasharray",(2*side).toFixed(3)+" "+(1.4*size).toFixed(3));
+      const side=drawn*Math.hypot(2,0.7);
+      arrow.setAttribute("stroke-dasharray",(2*side).toFixed(3)+" "+(1.4*drawn).toFixed(3));
       arrow.setAttribute("pointer-events","none");
       arrow.setAttribute("class","route-arrow");
       if (r.id !== undefined) arrow.setAttribute("data-route-id", String(r.id));
@@ -10680,6 +10840,21 @@ function drawRouteArrows(svg) {
   }
   svg.appendChild(g);
 }
+// The arrows drawn again where they are, for a new size or spacing
+// (maps/schematic-mode.js, as the view zooms out): the rest of the map is
+// not redrawn.
+function redrawRouteArrows(svg) {
+  const old = svg && svg.querySelector ? svg.querySelector("g.route-arrows") : null;
+  if (!old || !old.parentNode) return false;
+  const holder = svgNS("g");
+  drawRouteArrows(holder);
+  const fresh = holder.firstChild;
+  if (!fresh) return false;
+  old.parentNode.replaceChild(fresh, old);
+  if (typeof raiseFrontRoute === "function") raiseFrontRoute(svg);
+  return true;
+}
+window.redrawRouteArrows = redrawRouteArrows;
 
 
 function drawRouteLines(svg) {
@@ -10714,7 +10889,8 @@ function drawRouteLines(svg) {
         for (const p of gaps) {
           const hole = svgNS("circle");
           hole.setAttribute("cx",p.x.toFixed(1)); hole.setAttribute("cy",p.y.toFixed(1));
-          hole.setAttribute("r",String(DRAFT_ROUTE_ARROW_SIZE + DRAFT_ROUTE_ARROW_GAP));
+          const holeScale = typeof window.routeArrowApproachScale === "function" ? Number(window.routeArrowApproachScale()) : 1;
+          hole.setAttribute("r",String(DRAFT_ROUTE_ARROW_SIZE * (holeScale > 0 && Number.isFinite(holeScale) ? holeScale : 1) + DRAFT_ROUTE_ARROW_GAP));
           hole.setAttribute("fill","black");
           mask.appendChild(hole);
         }
@@ -11287,19 +11463,17 @@ function renderFleetAvailability() {
 
 // The percentage is the primary score (RELEASE_PLAN.md, M0 decision 13):
 // 100 x planner's best / the network's unrounded travel time. It reads
-// "100%" exactly when the level counts as matched (the same 0.01 min
-// tolerance as meetsPar in renderControls); otherwise it is floored to one
-// decimal and capped at 99.9%, so a miss never rounds up to look like a
-// match. Minutes and the planner's best sit underneath. No valid score or
-// benchmark => no percentage (rather than a misleading 0%).
+// "100%" when the level counts as matched (the same 0.01 min tolerance as
+// meetsPar in renderControls) and more when the network beats the planner's
+// best, whole percents from 100 up: three digits always (owner, 2026-12-23).
+// Otherwise it is floored to one decimal and capped at 99.9%, so a miss never
+// rounds up to look like a match. Minutes and the planner's best sit
+// underneath. No valid score or benchmark => no percentage (rather than a
+// misleading 0%).
 function scorePercentText(par, travelTime) {
-  if (travelTime <= par + 0.01) return "100%";
-  return estimatePercentText(par, travelTime);
-}
-// Floored and capped, never "100%": also the preview's estimate while the
-// full search runs (backlog A5), which is never a match.
-function estimatePercentText(par, travelTime) {
-  return Math.min(99.9, Math.floor(1000 * par / travelTime + 1e-9) / 10).toFixed(1) + "%";
+  const percent = 100 * par / travelTime + 1e-7;
+  if (travelTime <= par + 0.01) return Math.max(100, Math.floor(percent)) + "%";
+  return Math.min(99.9, Math.floor(10 * percent) / 10).toFixed(1) + "%";
 }
 // Rolling-digit counter for the score (owner, 2026-12-10; prototype in
 // skill-investigation/prototypes/score-counter.html). Each digit is a wheel
@@ -11319,6 +11493,30 @@ const ScoreCounter = (function(){
   let running = false, lastT = 0;
   function Display(el) { this.el = el; this.pattern = null; this.wheels = []; this.text = null; }
   // Builds wheels for the digits of `text`; other characters stay plain.
+  const makeWheel = function() {
+    const d = document.createElement("span"); d.className = "counter-digit";
+    const strip = document.createElement("span"); strip.className = "counter-strip";
+    // 0,9,8,...,1,0 from the top: counting up moves the strip down.
+    for (let k = 0; k <= 10; k++) { const n = document.createElement("span"); n.textContent = String((10 - k) % 10); strip.appendChild(n); }
+    d.setAttribute("aria-hidden", "true");
+    d.appendChild(strip);
+    return {el: d, strip: strip, pos: 0, vel: 0, target: 0, mode: "still", next: 0, frac: 0, value: null};
+  };
+  // 99.9% to 100%: the same three wheels roll on while the point between them
+  // closes to no width.
+  Display.prototype.closePoint = function(pattern) {
+    const point = Array.from(this.el.querySelectorAll(".counter-char")).find(function(c){ return c.textContent === "."; });
+    this.pattern = pattern;
+    if (!point) return;
+    const width = point.offsetWidth;
+    if (reduced || !(width > 0)) { point.remove(); return; }
+    point.style.overflow = "hidden";
+    point.style.width = width + "px";
+    point.getBoundingClientRect();  // the start of the slide
+    point.style.transition = "width .32s cubic-bezier(.3,.7,.3,1),opacity .16s linear";
+    point.style.width = "0px"; point.style.opacity = "0";
+    setTimeout(function(){ point.remove(); }, 400);
+  };
   Display.prototype.build = function(text) {
     const el = this.el;
     el.textContent = "";
@@ -11327,13 +11525,9 @@ const ScoreCounter = (function(){
     this.sr = document.createElement("span"); this.sr.className = "counter-sr"; el.appendChild(this.sr);
     for (const ch of text) {
       if (ch >= "0" && ch <= "9") {
-        const d = document.createElement("span"); d.className = "counter-digit";
-        const strip = document.createElement("span"); strip.className = "counter-strip";
-        // 0,9,8,...,1,0 from the top: counting up moves the strip down.
-        for (let k = 0; k <= 10; k++) { const n = document.createElement("span"); n.textContent = String((10 - k) % 10); strip.appendChild(n); }
-        d.setAttribute("aria-hidden", "true");
-        d.appendChild(strip); el.appendChild(d);
-        this.wheels.push({el: d, strip: strip, pos: 0, vel: 0, target: 0, mode: "still", next: 0, frac: 0, value: null});
+        const w = makeWheel();
+        el.appendChild(w.el);
+        this.wheels.push(w);
       } else {
         const t = document.createElement("span"); t.className = "counter-char"; t.setAttribute("aria-hidden", "true"); t.textContent = ch; el.appendChild(t);
       }
@@ -11348,8 +11542,9 @@ const ScoreCounter = (function(){
   Display.prototype.show = function(text, uncertainFrom, fracs, dir) {
     if (!this.el) return;
     const pattern = text.replace(/[0-9]/g, "0");
+    if (raf && this.alive() && this.pattern === "00.0%" && pattern === "000%") this.closePoint(pattern);
     if (pattern !== this.pattern || !this.alive() || !raf) {
-      // A new shape ("…" to a number, 99.9% to 100%) is set at once.
+      // Any other new shape ("…" to a number) is set at once.
       if (!raf) { this.el.textContent = text; this.text = text; this.pattern = null; return; }
       this.build(text);
       const digits = text.replace(/[^0-9]/g, "");
@@ -11438,19 +11633,24 @@ const ScoreCounter = (function(){
     // The percentage: shown = travel time so far; bound = the best it may
     // still reach (null when final).
     percent: function(el, par, travelTime, boundTime) {
-      const text = travelTime <= par + 0.01 && boundTime == null ? "100%" : estimatePercentText(par, travelTime);
+      const text = scorePercentText(par, travelTime);
       let first = -1;
       const fracs = [];
       if (boundTime != null) {
-        const b = estimatePercentText(par, Math.max(Math.min(boundTime, travelTime), par));
+        // Below the planner's best the bound stops short of it, and at 99.9%
+        // the last digit is live; from there on it may go beyond.
+        const reached = travelTime <= par + 0.01;
+        const b = reached ? scorePercentText(par, Math.max(boundTime, par / 2)) :
+          scorePercentText(par, Math.max(Math.min(boundTime, travelTime), par)).replace("100%", "99.9%");
         const a = text.replace(/[^0-9]/g, ""), bd = b.replace(/[^0-9]/g, "");
         if (a.length !== bd.length) first = 0;
         else for (let i = 0; i < a.length; i++) if (a[i] !== bd[i]) { first = i; break; }
-        // Place value of each digit of "NN.N", and how far the exact score is
+        if (first < 0 && text === "99.9%" && boundTime < travelTime) first = a.length - 1;
+        // Place value of each digit of "NN.N" or "NNN", and how far the exact score is
         // toward that digit's next value.
-        const exact = Math.min(99.9, 100 * par / travelTime);
+        const exact = 100 * par / travelTime;
         for (let i = 0; i < a.length; i++) {
-          const place = Math.pow(10, a.length - 2 - i);
+          const place = Math.pow(10, a.length - (reached ? 1 : 2) - i);
           fracs.push((exact / place) % 1);
         }
       }
@@ -11468,6 +11668,20 @@ const ScoreCounter = (function(){
 
 // Extracted alone by the regression harness, so read the switch defensively.
 function searchLadderOn() { return typeof TIMETABLE_SEARCH_LADDER !== "undefined" && !!TIMETABLE_SEARCH_LADDER; }
+// What an unfinished network still needs (computeScore's status).
+function unfinishedNetworkText(result) {
+  // Which places: the "!" badge by each one's name on the map
+  // (maps/unserved-place-marks.js). The line says what is wrong.
+  if (result.status === "incomplete") return (result.missing.length === 1 ? "Missing a place" : "Missing places") +
+    " -- connect every place to at least one active route.";
+  // "Assign all 1 bus" read oddly (cold tutorial review, 2026-11-20).
+  // The free buses are the fleet strip's pictograms (UI_STYLE_GUIDE.md §9);
+  // only the returning ones, and what + does with them, are said here.
+  const returning = retiringBusCount();
+  return (budget === 1 ? "Give the bus to a route" : "Assign all " + budget + " buses") +
+    (returning > 0 ? ": " + (budget === 1 ? "it is still returning, tap + to give it a route now" :
+      returning + " returning, tap + to give " + (returning === 1 ? "it" : "them") + " a route now") : "") + ".";
+}
 function setScorePercent(par, travelTime) {
   const el = document.getElementById("scorePercent");
   const best = document.getElementById("scoreBest");
@@ -11513,18 +11727,22 @@ function setProvisionalMinutes(preview, bound) {
   }
   num.removeAttribute("data-exact");
 }
-function setProvisionalScore(par, preview, bound) {
+// factor: what an unfinished network's minutes are multiplied by to be scored
+// against PAR (scoreUnfinishedNetwork); 1 for a finished one.
+function setProvisionalScore(par, preview, bound, factor) {
   const chip = document.getElementById("scoreChip");
   const num = document.getElementById("scoreNum");
   if (!chip || !num || !(Number.isFinite(par) && par > 0 && Number.isFinite(preview) && preview > 0)) return;
   const el = document.getElementById("scorePercent");
   if (searchLadderOn()) {
     // The counter shows the best so far; digits the search may still
-    // improve stay live (ScoreCounter). It never shows "100%" mid-search.
-    if (!chip.hasAttribute("data-percent")) { el.style.display = "inline"; chip.setAttribute("data-percent", ""); }
+    // improve stay live (ScoreCounter).
+    el.style.display = "inline";
+    chip.setAttribute("data-percent", "");
     const best = document.getElementById("scoreBest");
     if (best) best.textContent = "";
-    ScoreCounter.percent(el, par, preview, preview * (1 - (Number.isFinite(bound) ? bound : 1)));
+    const scored = preview * (factor || 1);
+    ScoreCounter.percent(el, par, scored, scored * (1 - (Number.isFinite(bound) ? bound : 1)));
     el.title = "Best timetable so far: planner's best " + par.toFixed(2) + " min / " + preview.toFixed(2) + " min";
     ScoreCounter.minutes(num, preview);
     num.removeAttribute("data-exact");
@@ -11532,7 +11750,7 @@ function setProvisionalScore(par, preview, bound) {
     return;
   }
   setScorePercent(par, preview);
-  el.textContent = estimatePercentText(par, preview);
+  el.textContent = scorePercentText(par, preview);
   el.title = "Estimate while the timetable is refined: planner's best " + par.toFixed(2) +
     " min / this estimate " + preview.toFixed(2) + " min";
   num.textContent = preview.toFixed(2);
@@ -11879,6 +12097,9 @@ const freeBuses = renderFleetAvailability();
       : computeScore();
 
     if (!sameScoreAlreadyRunning) {
+      // Scoring this network has put its timetable live: a quick edit back to
+      // the network cached before it must score, and go live, again.
+      renderScoreCacheResult = null;
       renderScoreInFlightPromise = scorePromise;
       renderScoreInFlightLevel = levelIndexAtCallStart;
       renderScoreInFlightSignature = networkSigAtCallStart;
@@ -11889,7 +12110,10 @@ const freeBuses = renderFleetAvailability();
       const liveSig=activeNetworkSignature(routes.filter(function(r){ return r.buses > 0; }));
       if(p&&currentLevelIndex===levelIndexAtCallStart&&liveSig===networkSigAtCallStart){
         const elapsed=Math.max(0,Math.round((Date.now()-p.started)/1000));
-        statusLine.textContent=(drawingStatus ? "Draft: " + drawingStatus + " " : "")+
+        // An unfinished network's line says what is still to do; the live
+        // digits show the search.
+        const line=p.unfinished ? (drawingStatus ? "Draft: " + drawingStatus + " " : "")+unfinishedNetworkText(p.unfinished)
+          : (drawingStatus ? "Draft: " + drawingStatus + " " : "")+
           // The preview's minutes are in the score slot (backlog A5), so the
           // line keeps only what is new: the tier so far and the progress.
           // With the score counter the moving digits show the progress, so
@@ -11899,7 +12123,9 @@ const freeBuses = renderFleetAvailability();
             : (Number.isFinite(p.preview)
               ? "Refining timetable"+provisionalTierText(p.preview)+"… "
               : "Optimizing timetable… ")+p.states+" states tried · "+elapsed+" s");
-        if(Number.isFinite(p.preview)&&p.signature===networkSigAtCallStart&&PAR>0)setProvisionalScore(PAR,p.preview,p.bound);
+        // Only a new text: writing it folds a line the player has opened.
+        if(statusLine.textContent!==line)statusLine.textContent=line;
+        if(Number.isFinite(p.preview)&&p.signature===networkSigAtCallStart&&PAR>0)setProvisionalScore(PAR,p.preview,p.bound,p.timeFactor);
         else if(Number.isFinite(p.preview)&&p.signature===networkSigAtCallStart&&isFreePlay())setProvisionalMinutes(p.preview,p.bound);
       }
     };
@@ -11909,6 +12135,8 @@ const freeBuses = renderFleetAvailability();
     // (maps/free-play-score.js): it shows at once, not on the first tick.
     if ((sameScoreAlreadyRunning || isFreePlay()) && typeof PLAYER_TIMETABLE_SEARCH_PROGRESS !== "undefined" &&
         PLAYER_TIMETABLE_SEARCH_PROGRESS && Number.isFinite(PLAYER_TIMETABLE_SEARCH_PROGRESS.preview)) showProgress();
+    else if (typeof PLAYER_TIMETABLE_SEARCH_PROGRESS !== "undefined" && PLAYER_TIMETABLE_SEARCH_PROGRESS &&
+             PLAYER_TIMETABLE_SEARCH_PROGRESS.unfinished) showProgress();
     // The score counter follows each improvement promptly (search G).
     const progressTimer = typeof setInterval === "function" ? setInterval(showProgress,searchLadderOn()?200:500) : null;
     try {
@@ -11938,26 +12166,21 @@ const freeBuses = renderFleetAvailability();
       networkSigNow !== networkSigAtCallStart) return;
   // The final result replaces any preview estimate in the score slot (the
   // score counter instead rolls on to it).
-  if (!(searchLadderOn() && result.status === "ok")) setScorePercent(null, null);
-  if (result.status === "fleet_incomplete") {
-    scoreNum.textContent = "-";
-    scoreChip.className = "score-chip wait";
-    const returning = result.returningBuses || 0;
-    // "Assign all 1 bus" read oddly (cold tutorial review, 2026-11-20).
-    // The free buses are the fleet strip's pictograms (UI_STYLE_GUIDE.md §9);
-    // only the returning ones, and what + does with them, are said here.
-    const parts = [];
-    if (returning > 0) parts.push(budget === 1 ? "it is still returning, tap + to give it a route now" : returning + " returning, tap + to give " + (returning === 1 ? "it" : "them") + " a route now");
-    statusLine.textContent = (budget === 1 ? "Give the bus to a route before scoring" : "Assign all " + budget + " buses before scoring") +
-      (parts.length ? ": " + parts.join(", ") : "") + ".";
-    parLine.textContent = "";
-  } else if (result.status === "incomplete") {
-    scoreNum.textContent = "-";
-    scoreChip.className = "score-chip wait";
-    // Which places: the "!" badge by each one's name on the map
-    // (maps/unserved-place-marks.js). The line says what is wrong.
-    statusLine.textContent = (result.missing.length === 1 ? "Missing a place" : "Missing places") +
-      " -- connect every place to at least one active route.";
+  const unfinished = result.status === "fleet_incomplete" || result.status === "incomplete";
+  if (!(searchLadderOn() && (result.status === "ok" || (unfinished && Number.isFinite(result.avgTravelTime))))) setScorePercent(null, null);
+  if (unfinished) {
+    // "unfinished": a score to show, not one to keep (rememberCurrentSolution).
+    scoreChip.className = "score-chip wait unfinished";
+    scoreNum.removeAttribute("data-exact");
+    if (Number.isFinite(result.avgTravelTime)) {
+      setScorePercent(PAR, result.avgTravelTime * result.timeFactor);
+      setScoreTier(null, null, false);
+      if (searchLadderOn()) ScoreCounter.minutes(scoreNum, result.avgTravelTime);
+      else scoreNum.textContent = result.avgTravelTime.toFixed(2);
+      if (result.timeFactor !== 1) document.getElementById("scorePercent").title =
+        "Travel-time efficiency of the trips this network serves, times their share of all trips";
+    } else scoreNum.textContent = "-";
+    statusLine.textContent = unfinishedNetworkText(result);
     parLine.textContent = "";
   } else if (result.status === "infeasible") {
     scoreNum.textContent = "!";
@@ -12059,7 +12282,7 @@ const freeBuses = renderFleetAvailability();
       }
       // The tier's sting, once per better tier on this visit (maps/game-audio.js).
       if (window.GoodServiceAudio && (!cachedScoreIsCurrent || tierChanged)) window.GoodServiceAudio.tier(tier);
-      // Gold's light along the routes, once a visit (maps/gold-pulse.js).
+      // The tier's light along the routes, once per better tier a visit (maps/gold-pulse.js).
       if (window.GoodServiceGoldPulse && (!cachedScoreIsCurrent || tierChanged)) window.GoodServiceGoldPulse.tier(tier, currentMapId());
     }
   }
@@ -12076,6 +12299,7 @@ const freeBuses = renderFleetAvailability();
       const savedLv = sessionLevelPicks[currentLevelIndex];
       if (window.GoodServiceProgress) window.GoodServiceProgress.recordScore(currentLevelIndex, savedLv && savedLv.mapId, NaN, false, LEVEL_POOLS.length, "pass");
       if (window.GoodServiceAudio) window.GoodServiceAudio.tier("pass");
+      if (window.GoodServiceGoldPulse) window.GoodServiceGoldPulse.tier("pass", currentMapId());
     }
   }
   if (drawingStatus) {
@@ -15368,11 +15592,11 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/free-play-rival.js?v=rival-20261213b"></script>
 <script src="maps/developer-mode.js?v=oneview-20261223a"></script>
 <script src="maps/network-replace.js?v=fixedstep-20261213a"></script>
-<script src="maps/search-worker.js?v=worker-20261223a"></script>
+<script src="maps/search-worker.js?v=livescore-20261223c"></script>
 <script src="maps/network-search.js?v=restore-20261130a"></script>
 <script src="maps/timetable-overlay.js?v=boards-clock-20261223a"></script>
 <script src="maps/network-picture.js?v=picture-20261223e"></script>
-<script src="maps/gold-pulse.js?v=goldpulse-20261223b"></script>
+<script src="maps/gold-pulse.js?v=goldpulse-20261224a"></script>
 <script>
 // Keep the fixed-height game inside the actually visible mobile viewport.
 // visualViewport tracks browser/system UI appearing and disappearing; the
@@ -15400,6 +15624,6 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/tutorial.js?v=happy-20261223a"></script>
 <script src="maps/action-feedback.js?v=hide-at-once-20261223a"></script>
 <script src="maps/lesson-card.js?v=lessons-20261208a"></script>
-<script src="maps/menu.js?v=pct-20261223c"></script>
+<script src="maps/menu.js?v=livescore-20261223d"></script>
 </body>
 </html>

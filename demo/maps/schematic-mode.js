@@ -71,6 +71,77 @@
   function busUnit(scale) { return busFactor(scale) / Math.max(.01, scale); }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function lerp(a, b, t) { return a + (b - a) * t; }
+
+  // The realistic view's route lines and arrows on the way out (owner,
+  // 2026-12-23: "the lines should be more exposed in a zoomed out view ...
+  // gradually go towards the schematic view"; "the schematic isn't always
+  // at 50%"; "do the arrows too, both size and spacing"). From 100% zoom to
+  // where the map's blend into the schematic view begins (blendStart: 50% on
+  // most maps and screens, the whole-map fit where that is closer, 75% for
+  // 2002 on a desktop) the lines unmute (the 35% mix toward the road,
+  // ROUTE_MUTE_MIX, goes to none) and widen from the realistic line (2.5 map
+  // units) to the schematic line's screen width, and the arrows grow and
+  // spread out to the schematic ones' size and spacing. The blend starts
+  // from there, so it has no step. Where the blend begins at 100% or closer,
+  // the approach runs over the quarter of zoom before it
+  // (LINE_APPROACH_SPAN). Display only.
+  const LINE_APPROACH_FROM = 1, LINE_APPROACH_SPAN = 1.25, LINE_APPROACH_FALLBACK_TO = .5;
+  const REALISTIC_LINE_UNITS = 2.5;
+  function lineApproachRange() {
+    const zb = window.mapZoomBlend;
+    const start = zb && typeof zb.blendStart === "function" ? Number(zb.blendStart()) : NaN;
+    const to = start > 0 && Number.isFinite(start) ? start : LINE_APPROACH_FALLBACK_TO;
+    return { from: Math.max(LINE_APPROACH_FROM, to * LINE_APPROACH_SPAN), to: to };
+  }
+  // 0 at the range's start and above, 1 at the blend's start and below,
+  // smooth in the zoom's log.
+  function lineApproach() {
+    const z = typeof window.mapZoom === "function" ? Number(window.mapZoom()) : NaN;
+    if (!(z > 0) || !Number.isFinite(z)) return 0;
+    const r = lineApproachRange();
+    const u = clamp(Math.log(r.from / z) / Math.log(r.from / r.to), 0, 1);
+    return u * u * (3 - 2 * u);
+  }
+  // The line's width toward the schematic one, as drawn (lineWidthProgress):
+  // read by routeArrowSpacing, so the arrows spread with the line.
+  window.routeLineApproach = function() {
+    const scale = typeof window.mapScreenScale === "function" ? Number(window.mapScreenScale()) : NaN;
+    return scale > 0 && Number.isFinite(scale) ? lineWidthProgress(scale) : 0;
+  };
+  // The schematic arrow's size against the realistic one (ROUTE_ARROW_SIZE map
+  // units), as appendArrows draws it at the schematic end.
+  function schematicArrowScale(scale) { return Math.max(sizeFactor(scale), SIZE_MIN_LINE) / Math.max(.01, scale); }
+  // The realistic line's width in screen px at this scale.
+  // Never wider on screen than at 100% (owner, 2026-12-24: "a cap so the
+  // line in realistic view won't get absolutely thicker than at 100%"): it
+  // widens toward the schematic line only as far as that width; the arrows
+  // follow how far it got (lineWidthProgress), the colour the zoom
+  // (lineApproach), and the blend widens it the rest of the way.
+  function realisticLinePx(scale) {
+    const kLine = Math.max(sizeFactor(scale), SIZE_MIN_LINE), own = REALISTIC_LINE_UNITS * scale;
+    const target = lerp(own, SCHEMATIC_ROUTE_LINE_PX * kLine, lineApproach());
+    const zoom = typeof window.mapZoom === "function" ? Number(window.mapZoom()) : NaN;
+    const cap = zoom > 0 && Number.isFinite(zoom) ? REALISTIC_LINE_UNITS * scale / zoom : Infinity;
+    return Math.max(own, Math.min(target, cap));
+  }
+  // How far the line got from its own width toward the schematic one's, 0..1.
+  function lineWidthProgress(scale) {
+    const kLine = Math.max(sizeFactor(scale), SIZE_MIN_LINE), own = REALISTIC_LINE_UNITS * scale;
+    const span = SCHEMATIC_ROUTE_LINE_PX * kLine - own;
+    return span > 1e-6 ? clamp((realisticLinePx(scale) - own) / span, 0, 1) : lineApproach();
+  }
+  // The arrows' size in the realistic view, against ROUTE_ARROW_SIZE (read by
+  // drawRouteArrows in game_with_real_city-8.html; each arrow keeps the
+  // scale it was drawn at in data-arrow-scale). Their spacing follows the
+  // line's width (routeArrowSpacing).
+  window.routeArrowApproachScale = function() {
+    const scale = typeof window.mapScreenScale === "function" ? Number(window.mapScreenScale()) : NaN;
+    if (!(scale > 0) || !Number.isFinite(scale)) return 1;
+    return lerp(1, schematicArrowScale(scale), lineWidthProgress(scale));
+  };
+  // How much of the realistic mute a line keeps (read by
+  // realisticRouteDisplayColour in game_with_real_city-8.html).
+  window.routeLineMuteShare = function() { return 1 - lineApproach(); };
   // The scenery picture's opacity: ease-out, because the dark schematic
   // picture reads as little more than a darker realistic map until well past
   // half opacity (measured: linear in pixel value).
@@ -323,9 +394,12 @@
       // is redrawn only once a zoom rests (schematicBlend.set): until then
       // they grow no further than that spacing allows, or they bunch up.
       const ta = Math.min(viewT(), blending() && blendLaneT !== null ? blendLaneT : 0);
-      const f = lerp(1, Math.max(sizeFactor(scale), SIZE_MIN_LINE) / Math.max(.01, scale), ta);
+      // From the size each arrow was drawn at (the approach's, on the way out).
+      const full = schematicArrowScale(scale);
       const realEdge = viewT() < .5;
       map.querySelectorAll(".route-arrow").forEach(function(arrow) {
+        const drawn = Number(arrow.getAttribute("data-arrow-scale")) > 0 ? Number(arrow.getAttribute("data-arrow-scale")) : 1;
+        const f = lerp(drawn, full, ta) / drawn;
         const transform = (arrow.getAttribute("transform") || "") + " scale(" + f.toFixed(4) + ")";
         const copy = arrow.cloneNode(true);
         stripIds(copy);
@@ -358,7 +432,7 @@
         const r = id !== null && routes.find(function(route) { return String(route.id) === id; });
         if (!r || !/^#[0-9a-f]{6}$/i.test(String(r.color))) return null;
         if (!ROUTE_DISPLAY.mutedColour || r.id === emphasisedRouteId) return r.color;
-        return mixHexColours(r.color, ROAD_BASE_COLOR, ROUTE_MUTE_MIX * (1 - t));
+        return mixHexColours(r.color, ROAD_BASE_COLOR, ROUTE_MUTE_MIX * (1 - lineApproach()) * (1 - t));
       } catch (_) { return null; }
     }
 
@@ -714,7 +788,7 @@
       const kLine = Math.max(k, SIZE_MIN_LINE);
       // Blend: from the realistic line (2.5 map units, .route-line) and the
       // realistic stop's 2.1-unit border, in screen px.
-      const realLine = 2.5 * scale, realStop = 2.1 * scale;
+      const realLine = realisticLinePx(scale), realStop = 2.1 * scale;
       set("--schematic-line-w", lerp(realLine, SCHEMATIC_ROUTE_LINE_PX * kLine, t));
       set("--schematic-casing-w", lerp(realLine, SCHEMATIC_ROUTE_CASING_PX * kLine, t));
       set("--schematic-stop-active-w", lerp(realStop, Math.max(1.2, SCHEMATIC_STOP_ACTIVE_STROKE_PX * k), t));
@@ -807,10 +881,61 @@
       const oldRenderMap = renderMap;
       renderMap = function() {
         const result = oldRenderMap.apply(this,arguments);
+        applyRealisticLines(true);
         if (blending()) { rebuildOverlay(); apply(); } else syncOverlayViewBox();
         return result;
       };
     }
+    // The realistic lines' width and colour for the zoom (lineApproach),
+    // set on the few drawn line elements themselves: a property inherited
+    // from #map restyled every map element. Their colour is the one
+    // realisticRouteDisplayColour gives at this zoom.
+    let realisticLineKey = "", realisticLineTimer = null, realisticArrowStep = null;
+    function cameraScale() { return typeof window.mapScreenScale === "function" ? Number(window.mapScreenScale()) : NaN; }
+    function applyRealisticLines(force) {
+      const scale = cameraScale();
+      if (!(scale > 0) || !Number.isFinite(scale)) return;
+      const units = realisticLinePx(scale) / scale, mute = (1 - lineApproach()).toFixed(2);
+      const key = units.toFixed(3) + "|" + mute;
+      if (!force && key === realisticLineKey) return;
+      const muteChanged = force || realisticLineKey.split("|")[1] !== mute;
+      // The arrows' size and spacing: drawn again, in place, when the
+      // approach has moved on by 2% (at rest, outside the blend, whose own
+      // redraws lay them out).
+      const arrowStep = Math.round(lineWidthProgress(scale) * 50);
+      if (!force && !blending() && arrowStep !== realisticArrowStep && typeof window.redrawRouteArrows === "function") {
+        try { window.redrawRouteArrows(map); } catch (_) {}
+      }
+      realisticArrowStep = arrowStep;
+      realisticLineKey = key;
+      const width = units.toFixed(3);
+      map.querySelectorAll(".route-line").forEach(function(line) {
+        if (line.style.strokeWidth !== width) line.style.strokeWidth = width;
+      });
+      if (!muteChanged || typeof realisticRouteDisplayColour !== "function") return;
+      try {
+        routes.forEach(function(r) {
+          const colour = realisticRouteDisplayColour(r.color, r.id);
+          map.querySelectorAll('[data-route-id="' + r.id + '"]').forEach(function(el) {
+            if (el.classList.contains("route-line")) { if (el.getAttribute("stroke") !== colour) el.setAttribute("stroke", colour); }
+            else if (el.classList.contains("route-arrow")) { if (el.getAttribute("fill") !== colour) el.setAttribute("fill", colour); }
+          });
+        });
+      } catch (_) {}
+    }
+    // Once the camera rests: during a pinch or wheel preview the map is moved
+    // and scaled as a picture, and a change inside it would draw it again on
+    // every frame.
+    window.addEventListener("mapcamerachange", function() {
+      if (realisticLineTimer !== null) clearTimeout(realisticLineTimer);
+      realisticLineTimer = setTimeout(function() { realisticLineTimer = null; applyRealisticLines(false); }, 120);
+    });
+    // For the drag preview (maps/route-drag-edit.js): the realistic line's
+    // width in map units at this zoom.
+    window.realisticRouteLineUnits = function() {
+      const scale = cameraScale();
+      return scale > 0 && Number.isFinite(scale) ? realisticLinePx(scale) / scale : REALISTIC_LINE_UNITS;
+    };
 
     // The schematic view is on screen: the blend's schematic end.
     window.schematicViewShown = function() { return blendT >= 1; };

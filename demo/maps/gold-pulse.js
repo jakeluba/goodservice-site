@@ -2,12 +2,15 @@
    payoff"; DECISIONS.md 2026-12-23). When a newly computed final score
    reaches gold, a short gold light runs once along each of the player's
    route lines, in the direction its buses run, while the lines are edged in
-   the gold accent; then all of it fades and is removed.
+   the gold accent; then all of it fades and is removed. A pass and silver
+   play it too, edged in their tiers' colours (owner, 2026-12-24: "zero
+   effects when only pass, easy to miss"): the off-white of the text and
+   --silver, as the Next button takes them (UI_STYLE_GUIDE.md).
 
    Display only: it copies the route lines already drawn and never touches
-   routes, scoring or the simulation. Once per map visit, like the gold
-   sting (maps/game-audio.js): a rescore or redraw of a gold network does
-   not replay it. With reduced motion there is no travelling light, only
+   routes, scoring or the simulation. Once per better tier a map visit,
+   like the tier stings (maps/game-audio.js): a rescore or redraw does not
+   replay it, a pass then gold plays it twice. With reduced motion there is no travelling light, only
    the gold edge fading in and out.
 
    It draws above everything on the map: in the realistic view into
@@ -19,8 +22,9 @@
   "use strict";
   const NS = "http://www.w3.org/2000/svg";
   const GOLD = "#ddb44f", LIGHT = "#fffaeb";
+  const EDGES = { pass: "#f2efe7", silver: "#c4c8bf", gold: GOLD }, RANK = { pass: 1, silver: 2, gold: 3 };
   const TRAVEL_MS = 1400, EDGE_IN_MS = 250, TOTAL_MS = 2100;
-  let playedKey = null, running = null;
+  let playedKey = null, playedRank = 0, running = null;
 
   function reducedMotion() {
     try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (err) { return false; }
@@ -58,7 +62,8 @@
   }
 
   // Draw the pulse now (also the check's and the developer's way in).
-  function play() {
+  function play(tier) {
+    const edgeColour = EDGES[tier] || GOLD;
     stop();
     const src = sources();
     if (!src || !src.paths.length) return false;
@@ -71,11 +76,12 @@
     const EDGE_PX = 8, LIGHT_PX = 5;
     const group = document.createElementNS(NS, "g");
     group.setAttribute("id", "goldPulse");
+    group.setAttribute("data-tier", EDGES[tier] ? tier : "gold");
     group.setAttribute("pointer-events", "none");
     const items = src.paths.map(function(sp) {
       const edge = copyPath(sp, "gold-pulse-edge"), light = copyPath(sp, "gold-pulse-light");
       [edge, light].forEach(function(p) { p.setAttribute("stroke-linecap", "round"); p.setAttribute("stroke-linejoin", "round"); });
-      edge.setAttribute("stroke", GOLD);
+      edge.setAttribute("stroke", edgeColour);
       edge.setAttribute("stroke-width", (EDGE_PX * perPx).toFixed(2));
       edge.setAttribute("opacity", "0");
       const len = sp.getTotalLength() || 0;
@@ -115,20 +121,22 @@
   }
 
   window.GoodServiceGoldPulse = {
-    // A newly computed final score's tier, on the map with this key: gold
-    // plays the pulse, the first time this visit.
+    // A newly computed final score's tier (or a pass by happy passengers),
+    // on the map with this key: a tier better than any played this visit
+    // plays the pulse.
     tier: function(tier, mapKey) {
-      if (tier !== "gold") return false;
+      if (!RANK[tier]) return false;
       const key = String(mapKey);
-      if (playedKey === key) return false;
+      if (playedKey === key && RANK[tier] <= playedRank) return false;
       // Marked played only once it drew: with no route lines on screen yet,
-      // the visit's next gold score tries again (review of #509).
-      if (!play()) return false;
-      playedKey = key;
+      // the visit's next score tries again (review of #509).
+      if (!play(tier)) return false;
+      if (playedKey !== key) { playedKey = key; playedRank = 0; }
+      playedRank = RANK[tier];
       return true;
     },
-    // A map opened (again): its gold pulses again.
-    visit: function() { playedKey = null; stop(); },
+    // A map opened (again): its tiers pulse again.
+    visit: function() { playedKey = null; playedRank = 0; stop(); },
     play: play,
     playing: function() { return !!running; },
   };

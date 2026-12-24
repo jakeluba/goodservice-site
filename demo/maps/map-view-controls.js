@@ -1,6 +1,6 @@
-document.write('<script src="maps/schematic-mode.js?v=oneview-20261223a"><\/script>');
+document.write('<script src="maps/schematic-mode.js?v=lineapproach-20261224b"><\/script>');
 document.write('<script src="maps/route-drag-pathfinder-gate.js?v=pan-20261020a"><\/script>');
-document.write('<script src="maps/route-drag-edit.js?v=oneview-20261223a"><\/script>');
+document.write('<script src="maps/route-drag-edit.js?v=lineapproach-20261224b"><\/script>');
 /* Two-level map camera: whole-map fit plus fixed-tile detail view.
    View-only: no route, timetable, simulation, passenger, or solver state changes. */
 (function() {
@@ -760,6 +760,11 @@ document.write('<script src="maps/route-drag-edit.js?v=oneview-20261223a"><\/scr
       const mid = { x:(Math.min.apply(null, xs) + Math.max.apply(null, xs)) / 2,
                     y:(Math.min.apply(null, ys) + Math.max.apply(null, ys)) / 2 };
       const insets = currentPanelInsets();
+      // The happiness bar makes the score box taller. The stops must be clear
+      // of it, but it does not push the centre down: that cost a zoom step on
+      // maps whose stops were nowhere near it (DECISIONS.md 2026-12-23).
+      const meter = document.getElementById("happinessMeter");
+      const top = Math.max(0, insets.top - (meter ? meter.offsetHeight : 0));
       const margin = 12;  // px kept between a stop and an edge or panel
       const fit = fitBox();
       function viewAt(zoom, centred) {
@@ -767,10 +772,10 @@ document.write('<script src="maps/route-drag-edit.js?v=oneview-20261223a"><\/scr
         // Either the usual centre of the map, or the stops centred in the free
         // area, whichever shows them all.
         const center = clampCenter(centred || !fit ? { x:mid.x - (insets.left - insets.right) / 2 * u,
-                                                       y:mid.y - (insets.top - insets.bottom) / 2 * u } : alignedMid(fit, w), w, h);
-        const left = center.x - w / 2, top = center.y - h / 2;
+                                                       y:mid.y - (top - insets.bottom) / 2 * u } : alignedMid(fit, w), w, h);
+        const left = center.x - w / 2, upper = center.y - h / 2;
         const clear = points.every(function(p) {
-          const sx = wrapRect.left + (p.x - left) / u, sy = wrapRect.top + (p.y - top) / u;
+          const sx = wrapRect.left + (p.x - left) / u, sy = wrapRect.top + (p.y - upper) / u;
           if (sx < wrapRect.left + margin || sy < wrapRect.top + margin ||
               sx > wrapRect.right - margin || sy > wrapRect.bottom - margin) return false;
           return !panels.some(function(r) {

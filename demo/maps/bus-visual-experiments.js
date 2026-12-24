@@ -15,12 +15,12 @@ document.write('<script src="maps/passenger-stop-layout.js?v=oneview-figures-202
 document.write('<script src="maps/passenger-patience.js?v=oneview-figures-20261223a"><\/script>');
 document.write('<script src="maps/passenger-figures.js?v=oneview-figures-20261223a"><\/script>');  // the realistic view's little people; ?figures=0 for the dots
 document.write('<script src="maps/view-mode-policy.js?v=oneview-20261223a"><\/script>');
-document.write('<script src="maps/map-view-controls.js?v=oneview-20261223a"><\/script>');
+document.write('<script src="maps/map-view-controls.js?v=livescore-20261224c"><\/script>');
 document.write('<script src="maps/map-labels.js?v=oneview-20261223a"><\/script>');
 document.write('<script src="maps/schematic-label-layout.js?v=oneview-20261223a"><\/script>');
 document.write('<script src="maps/route-draw-feedback.js?v=stop-taps-20261223a"><\/script>');
 document.write('<script src="maps/route-served-rings.js?v=cross-20261130c"><\/script>');
-document.write('<script src="maps/unserved-place-marks.js?v=review-20261130a"><\/script>');
+document.write('<script src="maps/unserved-place-marks.js?v=empty-20261224a"><\/script>');
 document.write('<script src="maps/chart-dot-error.js?v=streaks-20261213-5003"><\/script>');
 document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/script>');
 
