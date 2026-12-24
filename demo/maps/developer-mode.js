@@ -74,8 +74,7 @@
     }
     // Reuse the final OD allocation. These display-only shares neither change
     // demand nor multiply a parcel's activity when it contains an annex.
-    const textured = window.cityTexturesStatus && window.cityTexturesStatus.ready && PERF.roofTexture &&
-      !(window.schematicModeEnabled && window.schematicModeEnabled());
+    const textured = window.cityTexturesStatus && window.cityTexturesStatus.ready && PERF.roofTexture;
     const scene = textured ? window.cityScenePlan() : null;
     BUILDINGS.forEach(function(b) {
       const key = [b.col,b.row,b.w||1,b.h||1].join(",");

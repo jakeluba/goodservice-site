@@ -11,6 +11,12 @@
  * The schematic drawing exists only while that view is shown, so the view is
  * switched to it behind the dialog for the moment the picture is taken, and
  * back. Display only: nothing here touches routes, scoring or the simulation.
+ *
+ * Opened from a file (file://), the browser lets a page show a canvas that
+ * holds a picture read from disk, here the map's overview, but not turn it
+ * into an image file. The canvas itself is then shown, and Save image stays
+ * off with the reason beside it (owner, 2026-12-23: "It shows 'The picture
+ * could not be drawn.'").
  */
 (function() {
   "use strict";
@@ -36,11 +42,12 @@
       "#networkPicture .np-head{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;flex:none}",
       "#networkPicture h2{font:620 18px var(--display,var(--sans));margin:0}",
       "#networkPicture .np-body{flex:1 1 auto;min-height:0;display:flex;align-items:center;justify-content:center;padding:0 18px}",
-      "#networkPicture img{max-width:100%;max-height:100%;display:block;border:1px solid var(--border-soft,#2c312a)}",
+      "#networkPicture img,#networkPicture canvas{max-width:100%;max-height:100%;display:block;border:1px solid var(--border-soft,#2c312a)}",
       "#networkPicture .np-note{font:14px var(--sans);color:var(--muted,#a1a69c)}",
-      "#networkPicture .np-foot{display:flex;gap:8px;justify-content:flex-end;padding:14px 18px;flex:none}",
+      "#networkPicture .np-foot{display:flex;gap:12px;justify-content:flex-end;align-items:center;padding:14px 18px;flex:none}",
+      "#networkPicture .np-why{margin-right:auto}",
       "#networkPicture button{font:600 14px var(--sans);min-height:40px;padding:0 16px;color:var(--text,#f2efe7);background:var(--surface,#191c18);",
-      "border:1px solid var(--border,#3a4037);border-radius:0;cursor:pointer}",
+      "border:1px solid var(--border,#3a4037);border-radius:0;cursor:pointer;white-space:nowrap;flex:none}",
       "#networkPicture button.primary{background:var(--accent,#ddb44f);border-color:var(--accent,#ddb44f);color:#1a1a1a}",
       "#networkPicture button:disabled{opacity:.5;cursor:default}",
       "#networkPictureBtn svg{width:16px;height:16px;display:block;margin:auto}",
@@ -56,17 +63,24 @@
     dialog.setAttribute("aria-label", "Network picture");
     dialog.innerHTML = '<div class="np-head"><h2>Network picture</h2><button type="button" id="networkPictureClose" aria-label="Close" title="Close">\u00d7</button></div>' +
       '<div class="np-body"><span class="np-note" role="status"></span></div>' +
-      '<div class="np-foot"><button type="button" class="primary" id="networkPictureSave" disabled>Save image</button></div>';
+      '<div class="np-foot"><span class="np-note np-why" role="status"></span><button type="button" class="primary" id="networkPictureSave" disabled>Save image</button></div>';
     dialog.querySelector("#networkPictureClose").onclick = close;
     dialog.querySelector("#networkPictureSave").onclick = save;
     dialog.addEventListener("close", release);
     document.body.appendChild(dialog);
     return dialog;
   }
+  // A closed dialog holds no picture and offers none to save, whether it
+  // was closed before the picture came or after. (The close event comes a
+  // moment after the closing: the dialog may be open again by then.)
   function release() {
     showing++;
     if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
     blob = null;
+    if (!dialog || dialog.open) return;
+    dialog.querySelector(".np-body").innerHTML = "";
+    dialog.querySelector(".np-why").textContent = "";
+    dialog.querySelector("#networkPictureSave").disabled = true;
   }
   function close() {
     if (!dialog || !dialog.open) return;
@@ -225,6 +239,7 @@
     const d = ensure();
     release();
     d.querySelector("#networkPictureSave").disabled = true;
+    d.querySelector(".np-why").textContent = "";
     note("Drawing the picture\u2026");
     if (!d.open) { if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", ""); }
     // Opened again while the last picture's view is still being put back:
@@ -244,8 +259,19 @@
       await frames(2);
       const canvas = ok && live() ? await compose() : null;
       if (!live()) return;
-      const made = canvas && await new Promise(function(done) { canvas.toBlob(done, "image/png"); });
+      // A canvas that holds a picture read from disk may be shown, not exported.
+      let made = null, shownOnly = false;
+      if (canvas) try { made = await new Promise(function(done) { canvas.toBlob(done, "image/png"); }); }
+      catch (err) { if (err && err.name === "SecurityError") shownOnly = true; else throw err; }
       if (!live()) return;                   // closed meanwhile: nothing is kept, nothing shown
+      if (shownOnly) {
+        canvas.setAttribute("role", "img");
+        canvas.setAttribute("aria-label", "Your network: " + [captionParts().level, captionParts().score].filter(Boolean).join(", "));
+        const body = d.querySelector(".np-body");
+        body.innerHTML = ""; body.appendChild(canvas);
+        d.querySelector(".np-why").textContent = "The game is open from a file, so the picture cannot be saved here.";
+        return;
+      }
       if (!made) { note("The picture could not be drawn."); return; }
       blob = made;
       blobUrl = URL.createObjectURL(blob);

@@ -1,6 +1,6 @@
-document.write('<script src="maps/schematic-mode.js?v=blendupper-20261223a"><\/script>');
+document.write('<script src="maps/schematic-mode.js?v=oneview-20261223a"><\/script>');
 document.write('<script src="maps/route-drag-pathfinder-gate.js?v=pan-20261020a"><\/script>');
-document.write('<script src="maps/route-drag-edit.js?v=stop-taps-20261223a"><\/script>');
+document.write('<script src="maps/route-drag-edit.js?v=oneview-20261223a"><\/script>');
 /* Two-level map camera: whole-map fit plus fixed-tile detail view.
    View-only: no route, timetable, simulation, passenger, or solver state changes. */
 (function() {
@@ -10,22 +10,6 @@ document.write('<script src="maps/route-drag-edit.js?v=stop-taps-20261223a"><\/s
   const ZOOM_SETTLE_MS = 200;
   // The smallest scale a zoom preview may show the drawn stage at.
   const PREVIEW_MIN_SCALE = 0.7;
-  // Zoom blend (zooming out past the whole-map fit becomes the schematic
-  // view): on by default (owner, 2026-12-22). ?zoomblend=0 turns it off and
-  // remembers that (the web demo reloads without the query), ?zoomblend=1
-  // turns it back on. Read by maps/schematic-mode.js too (window.zoomBlendEnabled).
-  const ZOOM_BLEND_KEY = "lineDispatchZoomBlend";
-  window.zoomBlendEnabled = (function() {
-    const search = typeof location !== "undefined" ? location.search || "" : "";
-    const m = /[?&]zoomblend=([01])(&|$)/.exec(search);
-    try {
-      if (m) {
-        if (m[1] === "0") localStorage.setItem(ZOOM_BLEND_KEY, "off"); else localStorage.removeItem(ZOOM_BLEND_KEY);
-        return m[1] === "1";
-      }
-      return localStorage.getItem(ZOOM_BLEND_KEY) !== "off";
-    } catch (err) { return !m || m[1] === "1"; }
-  })();
   const PAN_THRESHOLD_PX = 4;
 
   window.addEventListener("load", function() {
@@ -46,7 +30,8 @@ document.write('<script src="maps/route-drag-edit.js?v=stop-taps-20261223a"><\/s
     // Up to 200% (owner, 2026-12-11: "After that pixels become too large").
     const REALISTIC_ZOOMS = [0.5, 0.6666666667, 0.8, 1, 1.25, 1.5, 2];
     let realisticZoom = 1;
-    // Zoom blend (on by default since 2026-12-22, ?zoomblend=0 off; docs/measurements/
+    // Zoom blend: zooming out past the whole-map fit becomes the schematic
+    // view (the only way into it since 2026-12-23; docs/measurements/
     // zoom-blend/NOTES.md). The zoom here is absolute: 28 * zoom / TILE CSS px
     // per map unit on every window, so a bus (VEHICLE_LENGTH) is
     // BUS_PX_PER_ZOOM * zoom CSS px long. The blend follows how big things
@@ -65,7 +50,6 @@ document.write('<script src="maps/route-drag-edit.js?v=stop-taps-20261223a"><\/s
     //  - Released part way, t eases to the nearer end (snap).
     // realisticZoom is the zoom the input drives; cameraZoom() is where the
     // camera is. maps/schematic-mode.js draws the blend.
-    const ZOOM_BLEND = window.zoomBlendEnabled === true;
     const BUS_PX_PER_ZOOM = 2 * DETAIL_TILE_PX;          // VEHICLE_LENGTH (2 tiles) at zoom 1
     const REALISTIC_BUS_PX = BUS_PX_PER_ZOOM * 0.5;      // 28.0 px: 50%
     const SCHEMATIC_BUS_PX = BUS_PX_PER_ZOOM * 34 / (28 * (72 * 34 + 24) / 390);  // 10.7 px: 5002's fit at 390 px
@@ -87,14 +71,13 @@ document.write('<script src="maps/route-drag-edit.js?v=stop-taps-20261223a"><\/s
     function inPlace() { return holdZoom() > blendEnd() * 1.001; }
     // The input's floor: the blend's end (or the hold zoom, were it further out).
     function floorZoom() { return Math.min(blendEnd(), holdZoom()); }
-    function hasBlend() { return ZOOM_BLEND; }
-    function minZoom() { return ZOOM_BLEND ? floorZoom() : REALISTIC_ZOOMS[0]; }
+    function minZoom() { return floorZoom(); }
     function cameraZoom(z) {
       if (z === undefined) z = realisticZoom;
-      return ZOOM_BLEND ? Math.max(z, holdZoom()) : z;
+      return Math.max(z, holdZoom());
     }
     function blendT(z) {
-      if (!ZOOM_BLEND || mode !== "detail") return 0;
+      if (mode !== "detail") return 0;
       if (z === undefined) z = realisticZoom;
       return clamp(Math.log(blendStart() / Math.max(z, floorZoom())) / BLEND_LOG_SPAN, 0, 1);
     }
@@ -103,9 +86,8 @@ document.write('<script src="maps/route-drag-edit.js?v=stop-taps-20261223a"><\/s
     // schematic: BLEND_SWITCH_T in maps/schematic-mode.js) the view is
     // schematic: centred and fixed.
     const SCHEMATIC_LOCK_T = 0.5;
-    function schematicLocked() { return ZOOM_BLEND && mode === "detail" && blendT() >= SCHEMATIC_LOCK_T; }
+    function schematicLocked() { return mode === "detail" && blendT() >= SCHEMATIC_LOCK_T; }
     function zoomSteps() {
-      if (!ZOOM_BLEND) return REALISTIC_ZOOMS;
       // One step across the blend (a part-way step would only snap back),
       // then the usual steps above it.
       return [zoomAtT(1), zoomAtT(0)].concat(REALISTIC_ZOOMS.filter(function(z) { return z > blendStart() * 1.04; }));
@@ -680,7 +662,6 @@ document.write('<script src="maps/route-drag-edit.js?v=stop-taps-20261223a"><\/s
       notifyBlend(preview);
     }
     function notifyBlend(preview) {
-      if (!ZOOM_BLEND) return;
       blendPreviewed = !!preview;
       if (!preview) { const t = blendT(); if (t <= 0) restedEnd = 0; else if (t >= 1) restedEnd = 1; }
       if (window.schematicBlend) window.schematicBlend.set(blendT(), !!preview);
@@ -692,17 +673,18 @@ document.write('<script src="maps/route-drag-edit.js?v=stop-taps-20261223a"><\/s
     // takes care of it.
     let restedEnd = null, blendPreviewed = false;
     function keepBlendEnd() {
-      if (!ZOOM_BLEND || mode !== "detail") return;
+      if (mode !== "detail") return;
       if (pinching || pan || heldPointers.size || zoomFrame || zoomSettle || snapFrame) { snapArmed = true; return; }
       const t = blendT();
       if (t > 0 && t < 1 && restedEnd !== null) realisticZoom = zoomAtT(restedEnd);
     }
-    if (ZOOM_BLEND) {
-      // For the prototype's tools and the schematic button.
+    {
+      // For the tools and for the way to the schematic end and back
+      // (maps/schematic-mode.js).
       window.mapZoomBlend = {
         fitZoom: fitZoom, blendStart: blendStart, blendEnd: blendEnd, floorZoom: floorZoom, holdZoom: holdZoom, inPlace: inPlace,
         busPx: function() { return BUS_PX_PER_ZOOM * cameraZoom(); }, realisticBusPx: REALISTIC_BUS_PX, schematicBusPx: SCHEMATIC_BUS_PX,
-        zoomAtT: zoomAtT, hasBlend: hasBlend, t: function() { return blendT(); },
+        zoomAtT: zoomAtT, t: function() { return blendT(); },
         zoom: function() { return realisticZoom; },
         // Settled at once (no preview), as a button step would end.
         // The tools' settled states: no snap.
@@ -884,7 +866,7 @@ document.write('<script src="maps/route-drag-edit.js?v=stop-taps-20261223a"><\/s
     }
     function settleZoom() {
       if (pinching || pan || heldPointers.size || zoomSettle) return;
-      if (ZOOM_BLEND && snapArmed) { snapArmed = false; if (startSnap()) return; }
+      if (snapArmed) { snapArmed = false; if (startSnap()) return; }
       // blendPreviewed: a zoom past the fit changes only the blend (the camera
       // holds), so the stage is never previewed; it must still be settled,
       // or the map stays frozen as the gesture began (owner, 2026-12-14:

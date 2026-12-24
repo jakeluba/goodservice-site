@@ -434,8 +434,7 @@
  }
  // Drives, above the walkways they cross. The pavement is not broken where a
  // drive crosses it: the drive is masked off the footway, which only darkens
- // a little there. Without ground textures
- // (Lite) a drive is one flat colour near the pavement's.
+ // a little there.
  // What a drive is made of: a house's is the region's (poured concrete in
  // California, asphalt in the Midwest and Northeast, gravel in the north);
  // every other building's is asphalt.
@@ -447,17 +446,12 @@
   return climate==='mediterranean'?{kind:'concrete',fill:window.cityPavingFill(svg,'concrete')}:{kind:'gravel',fill:'url(#city-gravel)'};
  }
  const INK='#16140f',KERB_DEPTH=.085;
- window.drawCityDriveways=function(svg,flat){
+ window.drawCityDriveways=function(svg){
   const g=svgNS('g'),drives=drawnDrives();g.setAttribute('class','city-driveways');g.setAttribute('pointer-events','none');
-  const asphalt=window.cityFallbackPalette.rgb.asphalt,flatFill=flat&&window.cityFallbackHex(window.cityFallbackPavingRGB().map((v,i)=>v*.45+asphalt[i]*.55));
   for(const s of drives){
-   const d=s.drive,m=flat?{kind:'flat',fill:flatFill}:driveMaterial(svg,s);
+   const d=s.drive,m=driveMaterial(svg,s);
    const stroke=(points,paint,width,extra)=>{const el=svgNS('path');el.setAttribute('d',sweep(points,TILE*.42));
     Object.entries({fill:'none',stroke:paint,'stroke-width':width,'stroke-linejoin':'round','stroke-linecap':'butt',...extra}).forEach(([k,v])=>el.setAttribute(k,v));g.appendChild(el);return el;};
-   if(flat){
-    d.pads.forEach(a=>{const el=rectNode(a,m.fill);el.setAttribute('data-city-drive-pad',s.key);g.appendChild(el);});
-    stroke(d.body,m.fill,d.width,{'data-city-driveway':s.key});continue;
-   }
    // A thin dark edge: the drive lies a little below the lawn beside it. A
    // yard's own paving needs none.
    const rim=TILE*(m.kind==='gravel'?.03:.045),shade=m.kind==='gravel'?'.16':'.3';
@@ -478,7 +472,6 @@
    stroke(d.street,window.cityPavingFill(svg,d.paving),d.width,{'data-city-driveway':s.key,'data-city-drive-apron':d.paving});
   }
   svg.appendChild(g);
-  if(flat)return;
   const defs=sceneDefs(svg),fm=window.cityFootwayMask(),box={x:fm.x,y:fm.y,width:fm.w,height:fm.h};
   const mask=svgNS('mask'),keep=svgNS('rect'),cut=svgNS('image');
   Object.entries({id:'city-off-footway-mask',maskUnits:'userSpaceOnUse',...box}).forEach(([k,v])=>mask.setAttribute(k,v));

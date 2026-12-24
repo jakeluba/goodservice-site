@@ -40,8 +40,8 @@
   const streetAssets=['lane-straight','lane-left','lane-right','lane-straight-left','lane-straight-right','lane-left-right','lane-all','lane-uturn',
     ...Object.keys(native).filter(id=>id.startsWith('us-signal-')),'street-lamp','trash-bin','mailbox','hydrant','bus-shelter',
     'paint-stop','paint-dashed','paint-double-yellow','paint-yield-teeth','paint-yield-tooth','paint-zebra','bench','road-inside-corner',
-    'bank-natural','bank-canal','bank-corner-natural','bank-corner-canal','road-round-return','road-round-cut','road-outer-return','road-outer-cut','road-outer-small','road-outer-small-cut','road-bend-lines-2','road-bend-lines-3','road-bend-lines-4',
-    ...[2,3,4].map(w=>'road-bend-lines-'+w+'-square'),
+    'bank-natural','bank-canal','bank-corner-natural','bank-corner-canal','road-round-return','road-round-cut','road-outer-return','road-outer-cut','road-outer-small','road-outer-small-cut','road-bend-lines-2','road-bend-lines-4',
+    ...[2,4].map(w=>'road-bend-lines-'+w+'-square'),
     ...[3,6,9,12].map(m=>'shore-land-'+m),...['natural','canal'].flatMap(kind=>Array.from({length:15},(_,i)=>'shore-'+kind+'-'+(i+1)))];
   const files = [...new Set(Object.keys(window.cityPropViewAssets||{}).concat(buildingIds,lotAssets,Object.keys(entranceKit.assets),trees, surfaces.map(surfaceField),roadSurfaces,roadBorders,Object.keys(fields),streetAssets,
     ['parking-bay','arrow-straight','sign-yield','sign-parking','crosswalk','utility-box','bush','hedge','hvac'],Object.keys(native).filter(id=>native[id].vegetation)))];
@@ -696,10 +696,9 @@
   // drawn from its baked pictures (maps/map-bake.js) never draws a building
   // picture, and neither does a live map with roof textures off, so there the
   // core is enough. The buildings are fetched the first time a map needs them
-  // drawn live; until they have arrived that map keeps the plain drawing, as
-  // every map did before while everything was fetched up front.
+  // drawn live; until they have arrived that map shows no scenery (renderMap
+  // in the game): there is no flat stand-in for the pictures any more.
   let ready = false, core = false, coreFailed = false, buildingsFailed = false, fetchBuildings = null, retryBuildings = null;
-  const schematic=()=>!!(window.schematicModeEnabled&&window.schematicModeEnabled());
   function buildingsNeeded() {
     const baked=window.cityMapBake&&window.cityMapBake.applies?window.cityMapBake.applies():false;
     if(baked===undefined)return undefined;          // no level yet: nothing to decide
@@ -716,16 +715,19 @@
     if(needed&&fetch&&fetchBuildings){if(!buildingsFailed)fetchBuildings();else if(retryBuildings)retryBuildings();}
     return needed===false;
   }
-  const texturesEnabled=()=>!schematic()&&usable(true);
+  const texturesEnabled=()=>usable(true);
   window.cityTexturesEnabled=texturesEnabled;
   window.cityTexturesStatus = { tilePixels: 128, failed: [],
     // Usable for the map on screen. Reading it starts no download.
     get ready(){return usable(false);},
     get core(){return core;},
-    // The core will not arrive: it failed, or the legacy switch below.
+    // The core will not arrive: it failed, or the switch below.
     get unavailable(){return legacy||coreFailed;},
+    // Switched off for the session: not even a bake is shown (maps/map-bake.js).
+    get off(){return legacy;},
     get complete(){return ready;} };
-  // Diagnostic comparison switch; normal play uses the adapted textures.
+  // No pictures at all (?textures=legacy): for tools that only run the game
+  // (tools/traffic-snapshot-harness.cjs). The map then shows no scenery.
   const legacy=new URLSearchParams(location.search).get('textures') === 'legacy';
   if (legacy) return;
 
@@ -848,11 +850,9 @@
     // The old bitmap art was pixelated; these 128px tiles use linear filtering.
     style.textContent = 'svg#map image.city-texture-image{image-rendering:auto}@media(prefers-reduced-motion:reduce){[data-city-water-motion]{display:none!important}}';
     document.head.appendChild(style);
-    const oldGround = drawGroundLayer, oldBuilding = drawBuilding, oldTree = drawTree;
-
     drawGroundLayer = function (svg) {
       waterMotion.detach(svg);
-      if (!texturesEnabled()) return oldGround(svg);
+      if (!texturesEnabled()) return;
       const scene=window.cityScenePlan();
       const defs = svgNS('defs');
       const pavingFilter=svgNS('filter');pavingFilter.setAttribute('id','city-soft-paving');pavingFilter.setAttribute('color-interpolation-filters','sRGB');
@@ -880,7 +880,6 @@
       }
       bushOutlines(defs);
       svg.appendChild(defs);
-      if(!PERF.groundTexture){oldGround(svg);if(window.drawCityDriveways)window.drawCityDriveways(svg,true);return;}
       const buckets = {};
       for (let row=GRID_BOUNDS.minRow;row<=GRID_BOUNDS.maxRow;row++) {
         for (let col=GRID_BOUNDS.minCol;col<=GRID_BOUNDS.maxCol;col++) {
@@ -1126,7 +1125,7 @@
     }
     drawBuilding = function (svg,b) {
       const w=b.w||1,h=b.h||1;
-      if(!texturesEnabled() || !PERF.roofTexture) return oldBuilding(svg,b);
+      if(!texturesEnabled() || !PERF.roofTexture) return;
       const front=window.cityBuildingAccessPlan?window.cityBuildingAccessPlan().fronts[[b.col,b.row,w,h].join(',')]:undefined;
       const p=window.cityScenePlan().lots[[b.col,b.row,w,h].join(',')],{id,cx,cy,iw,ih}=p;
       p.objects.forEach(o=>{
@@ -1160,8 +1159,7 @@
     };
 
     drawTree = function (svg,t) {
-      if(schematic()||!PERF.trees)return;
-      if(!texturesEnabled()) return oldTree(svg,t);
+      if(!texturesEnabled()||!PERF.trees)return;
       const c=cellCenter(t.col,t.row),id=window.cityClimateTree?window.cityClimateTree('existing:'+t.col+','+t.row):trees[((t.variant%4)+4)%4],s=window.cityPropSize(id);
       // The map's own trees were all one size: each is 80 to 100% of it, inside the box the planting keeps clear.
       // A tree that stands is no taller than its tile: the tile north of it may be a road.
@@ -1171,11 +1169,9 @@
     };
 
     // No sign beside a stop bar: from above, at 6 m a tile, a yield or STOP
-    // sign is a dozen pixels wide and says nothing (owner, 2026-12-14). The
-    // plain drawing keeps its own.
-    const oldSigns=drawGiveWaySigns;
-    drawGiveWaySigns=function(svg){if(!texturesEnabled())return oldSigns(svg);window.cityYieldSignPlacements=[];};
-    const oldYield=drawGiveWayLines,oldStopLines=drawTrafficLightStopLines;
+    // sign is a dozen pixels wide and says nothing (owner, 2026-12-14).
+    drawGiveWaySigns=function(){window.cityYieldSignPlacements=[];};
+    const oldStopLines=drawTrafficLightStopLines;
     // A stop bar runs from the edge line to the centre line. The game's bar
     // spans its lanes' whole tiles: it lay over the gutter and the kerb at
     // one end and over the yellow line at the other (owner, 2026-12-15).
@@ -1189,7 +1185,7 @@
       return [cut(p1,-1),cut(p2,1)];
     }
     drawGiveWayLines=function(svg){
-      if(!texturesEnabled())return oldYield(svg);
+      if(!texturesEnabled())return;
       const g=svgNS('g');g.setAttribute('pointer-events','none');
       Object.values(GIVE_WAY_RULES||{}).forEach(rule=>(rule.approaches||[]).forEach(appr=>{
         if(!appr.tiles||!appr.tiles.length||!APPROACH_UNIT[appr.side])return;
@@ -1237,7 +1233,7 @@
       const g=window.__trafficLightGroup;if(!g||!TRAFFIC_LIGHTS)return;
       const state=trafficLightState(simClockMinutes()),key='texture-us-mast-v6|'+state.phase+'|'+state.color;
       if(g.__signalKey===key&&g.__signalLights===TRAFFIC_LIGHTS)return;
-      // Other signals, or the plain drawing was here: draw the masts afresh.
+      // Other signals, or none were drawn: draw the masts afresh.
       // Otherwise only the lights that changed are touched.
       if(g.__signalLights!==TRAFFIC_LIGHTS||!String(g.__signalKey).startsWith('texture-us-mast-v6|')){g.innerHTML='';g.__signalHeads=null;}
       g.__signalKey=key;g.__signalLights=TRAFFIC_LIGHTS;
@@ -1257,7 +1253,6 @@
         img.src=assetPath(id);
       });
     })).then(r=>{if(r.some(x=>x.status==='rejected'))throw new Error('missing textures');});
-    // Leave the existing complete renderer active where art is unavailable.
     const buildings=new Set(buildingIds);
     const coreIds=files.filter(id=>!buildings.has(id)),buildingFileIds=files.filter(id=>buildings.has(id));
     let fetching=false;
@@ -1277,14 +1272,15 @@
         if(typeof renderMap==='function') renderMap();
       }).catch(function(){
         coreFetching=false;
-        // A map may already show its bake (maps/map-bake.js): redraw it live.
+        // A map that shows its bake (maps/map-bake.js) keeps it: the bake
+        // needs none of these. A live map shows no scenery until they come.
         const was=coreFailed;coreFailed=true;
         if(!was&&typeof renderMap==='function') renderMap();
         retryLater();
       });
     }
     // One request that fails (a network blip, a discarded tab reloading while
-    // the connection wakes up) used to leave the plain drawing for the whole
+    // the connection wakes up) used to leave the map without them for the whole
     // session. The missing pictures are asked for again, backing off to a
     // minute, and at once when the connection or the tab comes back.
     let retryTimer=0,retryDelay=2000;

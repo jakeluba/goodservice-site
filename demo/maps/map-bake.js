@@ -10,8 +10,8 @@
    A detail level (16-tile chunks) is shown when the map is drawn at more
    than OVERVIEW_MAX device pixels per tile, only the chunks in view plus
    a margin, so only those are decoded; the ground's overview picture is
-   always underneath. Any setting the bake was not made with (a texture switch off,
-   the schematic view, the building debug view) draws the live scenery
+   always underneath. Any setting the bake was not made with (roof pictures
+   or trees switched off, the building debug view) draws the live scenery
    instead.
 
    Two more sets of pictures lie above the vehicles and under the traffic
@@ -24,7 +24,7 @@
    hold everything. */
 (function() {
   "use strict";
-  const data = window.cityMapBakeData, NS = "http://www.w3.org/2000/svg", VERSION = "bake-20261216a";
+  const data = window.cityMapBakeData, NS = "http://www.w3.org/2000/svg", VERSION = "bake-20261223a";
   const OVERVIEW_MAX = 20;
   // Detail pictures are shown this far beyond the view. A whole chunk of
   // margin kept up to 25 pictures of a set decoded on a phone.
@@ -47,18 +47,19 @@
     if (!data || disabled) return null;
     try {
       const e = data.maps[String(pick.mapId)];
-      if (!e || !PERF.groundTexture || !PERF.roofTexture || !PERF.trees) return null;
+      if (!e || !PERF.roofTexture || !PERF.trees) return null;
       if (DEBUG_BUILDING_OWNER) return null;
-      if (window.schematicModeEnabled && window.schematicModeEnabled()) return null;
       if (GRID_BOUNDS.maxCol - GRID_BOUNDS.minCol + 1 !== e.tiles[0] || GRID_BOUNDS.maxRow - GRID_BOUNDS.minRow + 1 !== e.tiles[1]) return null;
       return Object.assign({ id: String(pick.mapId) }, e);
     } catch (err) { return null; }
   }
   // The pictures need none of the textures, so a map is drawn from them while
-  // the core is still arriving: the first map never shows the plain drawing.
+  // the core is still arriving, and also if it never arrives: only the live
+  // traffic lights are missing then. Not with the pictures switched off for
+  // the session (?textures=legacy).
   function entry() {
     const e = match(), s = window.cityTexturesStatus;
-    return e && s && !s.unavailable ? e : null;
+    return e && s && !s.off ? e : null;
   }
   function url(id, file) { return data.base + id + "/" + file + data.ext + "?v=" + VERSION; }
 

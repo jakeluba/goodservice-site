@@ -530,12 +530,24 @@
   }
   // Kerb points: a free pavement cell crossed straight onto a usable lane,
   // like a one-cell drive with no building behind it.
+  // A tile a planted tree stands on is not free (owner, 2026-12-23: "since
+  // we've put roadside trees some cars drive through them when accessing a
+  // building"). The street trees stand on the pavement tiles at the kerb, a
+  // quarter of all kerb points. Where they stand is the planting plan's to
+  // say, and that takes seconds to work out, so the game reads a list made
+  // from it beforehand (maps/kerb-trees.js, tools/kerb-trees.cjs). Drives
+  // need none of this: the planting keeps off them.
+  function plantedCells() {
+    const lv=typeof sessionLevelPicks==='undefined'?null:sessionLevelPicks[currentLevelIndex];
+    const entry=lv&&window.cityKerbTrees&&window.cityKerbTrees.maps[String(lv.mapId)];
+    return new Set(entry&&entry.tiles?entry.tiles.split(' '):[]);
+  }
   function buildKerbs() {
-    const blocked=blockedCells();
+    const blocked=blockedCells(),planted=plantedCells();
     kerbs=[];
     for(let row=CITY_TILES.minRow;row<=CITY_TILES.maxRow;row++)
       for(let col=CITY_TILES.minCol;col<=CITY_TILES.maxCol;col++) {
-        if(blocked.has(col+","+row) || ![0,3,5,6].includes(surfaceTypeAt(col,row))) continue;
+        if(blocked.has(col+","+row) || planted.has(col+","+row) || ![0,3,5,6].includes(surfaceTypeAt(col,row))) continue;
         for(const dir of DIRS) {
           const cells=crossing([col,row],dir,blocked);
           if(!cells || cells.length!==2) continue;
@@ -2279,5 +2291,7 @@
     drivewayPaths:()=>{sync();if(!drives) buildAccess();return drives;},
     // The same accesses with their building, for scenery that draws them.
     driveways:()=>{sync();if(!drives) buildAccess();return driveways;},
-    buildingDrive:b=>{sync();return regularDrives().get(b)||null;},accessLock};
+    buildingDrive:b=>{sync();return regularDrives().get(b)||null;},
+    // The kerb points a trip without a drive may use, for checks.
+    kerbPoints:()=>{sync();if(!kerbs) buildKerbs();return kerbs;},accessLock};
 })();

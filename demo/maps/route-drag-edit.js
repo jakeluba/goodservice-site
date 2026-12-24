@@ -639,8 +639,7 @@
     // bucket list 9: "dragging in schematic view should look similar to
     // realistic view").
     function schematicLook() {
-      if (typeof window.schematicDragLook === "function") return !!window.schematicDragLook();
-      return typeof window.schematicModeEnabled === "function" && !!window.schematicModeEnabled();
+      return typeof window.schematicDragLook === "function" && !!window.schematicDragLook();
     }
     function laneSegments(tileSeq, routeId) {
       if (typeof routeSeparatedGeometry !== "function" || typeof routes === "undefined") return null;

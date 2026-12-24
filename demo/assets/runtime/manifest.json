@@ -6830,52 +6830,6 @@
       "sourceLimited": false
     },
     {
-      "source": "assets/city-v1/native/road-bend-lines-3-square.png",
-      "file": "assets/runtime/city-v1/native/road-bend-lines-3-square.png",
-      "sourceSize": [
-        1536,
-        1536
-      ],
-      "displayTiles": [
-        3,
-        3
-      ],
-      "requiredSize": [
-        336,
-        336
-      ],
-      "size": [
-        336,
-        336
-      ],
-      "cap": 336,
-      "sha256": "8885568b7be58418e8353df8d4a64b6c024999bc3c5f7ce0731092906a9c679e",
-      "sourceLimited": false
-    },
-    {
-      "source": "assets/city-v1/native/road-bend-lines-3.png",
-      "file": "assets/runtime/city-v1/native/road-bend-lines-3.png",
-      "sourceSize": [
-        1728,
-        1728
-      ],
-      "displayTiles": [
-        3.375,
-        3.375
-      ],
-      "requiredSize": [
-        378,
-        378
-      ],
-      "size": [
-        378,
-        378
-      ],
-      "cap": 378,
-      "sha256": "59e58f0385a4ba89040df6b3f7309faeb0cc5edb93ef18de9b6402e4690fd659",
-      "sourceLimited": false
-    },
-    {
       "source": "assets/city-v1/native/road-bend-lines-4-square.png",
       "file": "assets/runtime/city-v1/native/road-bend-lines-4-square.png",
       "sourceSize": [
@@ -6895,7 +6849,7 @@
         448
       ],
       "cap": 448,
-      "sha256": "3925b42db78c306a7213370d03fc254c9b10d5d1700fde7bc2d767fb2739c6da",
+      "sha256": "2c86fb749a025d66d8cf2ccb925acc070a8df0ede1045b4329d46960455737e9",
       "sourceLimited": false
     },
     {
@@ -6918,7 +6872,7 @@
         490
       ],
       "cap": 490,
-      "sha256": "2c01a8be52a514a8f4271629baab52caede3dc1e61f7a9876c506bd77838975f",
+      "sha256": "5a4dd52a73fa9962d3d281134e9e90d942a0a3ac9a4e61fa5bf32c1bd90462b9",
       "sourceLimited": false
     },
     {
