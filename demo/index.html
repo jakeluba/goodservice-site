@@ -283,7 +283,7 @@
      paints first, instead of being attached to the DOM well after window
      "load" the way it was before -- see the :root comment above. -->
 <link rel="stylesheet" href="maps/ui-skin.css?v=nostrip-20261223a">
-<link rel="stylesheet" href="maps/layout-shell.css?v=toggle-foot-20261223a">
+<link rel="stylesheet" href="maps/layout-shell.css?v=passflag-20261224a">
 </head>
 <body>
 <div id="app">
@@ -389,11 +389,11 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=unserved-20261224d"></script>
+<script src="maps/index.js?v=merge-20261224e"></script>
 <script src="maps/progress.js?v=happy1-freemerge-20261215b"></script>
 <script src="maps/goals.js?v=panels-20261214a"></script>
 <script src="maps/happiness-yardsticks.js?v=med10-20261223a"></script>
-<script src="maps/passenger-happiness.js?v=always-20261223c"></script>
+<script src="maps/passenger-happiness.js?v=passflag-20261224a"></script>
 <script>
 
 // =====================================================================
@@ -2254,6 +2254,76 @@ function buildTurnSamples(corner, din, dout) {
 }
 
 
+// A lane change on a straight (128-tile maps' three-lane roads: a
+// sideways hop through LANE_CHANGE_NEIGHBORS, then on in the same
+// direction) is one smooth sideways shift, not two opposite corners a tile
+// apart. Each corner's own turn is longer than that tile, so the two
+// overlapped: where one ended inside the other the bus's steering angle
+// jumped, busSteeringTravelLimit allowed it no distance at all, and the bus
+// stood there for good (owner's playtest of 16501, 2026-12-22). The shift
+// starts and ends straight, with zero curvature (a quintic smoothstep
+// across), over up to LANE_SHIFT_TILES of road each side of the hop, never
+// more than half the way to the next corner nor into that corner's turn.
+const LANE_SHIFT_TILES = 2.5;
+function laneShiftGroups(path) {
+  const out = [], v = path.segVecs, cells = path.cells;
+  if (!cells || typeof isLaneChangeHop !== "function") return out;
+  const same = function(a, b) { return Math.abs(a.x-b.x) < 1e-9 && Math.abs(a.y-b.y) < 1e-9; };
+  for (let k = 1; k < v.length; k++) {
+    const f = v[k-1], s = v[k];
+    if (same(f, s) || Math.abs(f.x*s.x + f.y*s.y) > 1e-6) continue;
+    let m = k;
+    while (m < v.length && same(v[m], s) && isLaneChangeHop(cells[m], cells[m+1])) m++;
+    if (m > k && m < v.length && same(v[m], f)) { out.push({ i: k, j: m }); k = m; }
+  }
+  return out;
+}
+// reachIn and reachOut: the road used before the first corner and after the
+// last, each up to LANE_SHIFT_TILES; the shift spreads over both together.
+function laneShiftTurn(path, i, j, reachIn, reachOut) {
+  const f = path.segVecs[i-1], p0 = path.points[i], lat = { x: path.points[j].x-p0.x, y: path.points[j].y-p0.y };
+  const L = reachIn + reachOut, N = 48, theta0 = Math.atan2(f.y, f.x), samples = [];
+  for (let n = 0; n <= N; n++) {
+    const u = n/N, h = u*u*u*(10 - 15*u + 6*u*u), h1 = 30*u*u*(1-u)*(1-u), h2 = 60*u*(1-u)*(1-2*u);
+    const dx = f.x*L + lat.x*h1, dy = f.y*L + lat.y*h1, ddx = lat.x*h2, ddy = lat.y*h2, speed = Math.hypot(dx, dy);
+    samples.push({ x: p0.x - f.x*reachIn + f.x*L*u + lat.x*h, y: p0.y - f.y*reachIn + f.y*L*u + lat.y*h,
+      theta: theta0 + Math.atan2(f.x*dy - f.y*dx, f.x*dx + f.y*dy), kappa: (dx*ddy - dy*ddx)/(speed*speed*speed) });
+  }
+  return { entryDist: path.cellDist[i] - reachIn, exitDist: path.cellDist[j] + reachOut, samples, laneShift: true };
+}
+// turns with each lane change's corner turns replaced by its shift.
+function withLaneShifts(path, turns) {
+  const groups = laneShiftGroups(path);
+  if (!groups.length) return turns;
+  const cd = path.cellDist, total = path.totalLength, v = path.segVecs;
+  const closed = path.cells.length > 2 && sameTile(path.cells[0], path.cells[path.cells.length-1]);
+  const corners = [];
+  for (let k = 1; k < v.length; k++) if (Math.abs(v[k-1].x-v[k].x) > 1e-9 || Math.abs(v[k-1].y-v[k].y) > 1e-9) corners.push(k);
+  let out = turns.slice();
+  for (const g of groups) {
+    const a = corners.indexOf(g.i), b = corners.indexOf(g.j);
+    const prev = a > 0 ? cd[corners[a-1]] : (closed && corners.length > 2 ? cd[corners[corners.length-1]] - total : -Infinity);
+    const next = b < corners.length-1 ? cd[corners[b+1]] : (closed && corners.length > 2 ? cd[corners[0]] + total : Infinity);
+    let before = closed || isFinite(prev) ? (cd[g.i]-prev)*.49 : cd[g.i], after = closed || isFinite(next) ? (next-cd[g.j])*.49 : total-cd[g.j];
+    const spans = closed ? [-total, 0, total] : [0];
+    out = out.filter(function(t) {
+      return !spans.some(function(o) { return [cd[g.i], cd[g.j]].some(function(c) { return t.entryDist+o <= c+1e-6 && t.exitDist+o >= c-1e-6; }); });
+    });
+    // Nor into a neighbouring corner's own turn, which may be longer than
+    // half the way (a generic corner is TURN_TANGENT_DIST each side).
+    for (const t of out) for (const o of spans) {
+      if (t.exitDist+o <= cd[g.i]+1e-6) before = Math.min(before, cd[g.i]-(t.exitDist+o));
+      if (t.entryDist+o >= cd[g.j]-1e-6) after = Math.min(after, t.entryDist+o-cd[g.j]);
+    }
+    const cap = LANE_SHIFT_TILES*TILE;
+    const shift = laneShiftTurn(path, g.i, g.j, Math.max(1e-3, Math.min(cap, before)), Math.max(1e-3, Math.min(cap, after)));
+    out.push(shift);
+    if (closed && shift.entryDist < 0) out.push(Object.assign({}, shift, { entryDist: shift.entryDist+total, exitDist: shift.exitDist+total }));
+    if (closed && shift.exitDist > total) out.push(Object.assign({}, shift, { entryDist: shift.entryDist-total, exitDist: shift.exitDist-total }));
+  }
+  return out.sort(function(x, y) { return x.entryDist - y.entryDist; });
+}
+
 function hydrateGiveWayMainRoadCheckCells() {
   for (const rule of Object.values(GIVE_WAY_RULES || {})) {
     if (Array.isArray(rule.mainRoadCheckCells) && rule.mainRoadCheckCells.length) continue;
@@ -2608,8 +2678,12 @@ function junctionRemainingConflictEntry(path,dist,movement,obs,other) {
   }
   return Infinity;
 }
+// A left turn waits for its gap inside the junction: a car's at a main road
+// or a signal, a bus's at a signal, which it clears on amber like a car
+// (carEnteredSignalJunction). Waiting at its line, a bus facing an unbroken
+// oncoming stream sat through cycle after cycle (16501 seed 6, 2026-12-21).
 function carStagesLeft(path,movement) {
-  return !!path.motion&&movement.turn==='left'&&(movement.controlCode===CONTROL_MAIN||movement.phase!=null)&&
+  return movement.turn==='left'&&(movement.phase!=null||!!path.motion&&movement.controlCode===CONTROL_MAIN)&&
     (path.turns||[]).some(t=>t.kind==='left'&&(t.entryDist+t.exitDist)/2>=movement.lineDist-SAFETY_RADIUS&&
       (t.entryDist+t.exitDist)/2<=movement.clearDist+SAFETY_RADIUS);
 }
@@ -2636,9 +2710,15 @@ function leftStageThroughStop(path,dist,movement,otherPath,other,hold) {
   // entire body-conflict interval. Once committed, never pull the stop back.
   return dist<=stage+1e-6&&hold<=crossing.last+ROAD_VEHICLE_GAP?Math.min(hold,stage):hold;
 }
+// A vehicle inside a signal junction, clearing it whatever the light now
+// shows: its own red does not hold it, and traffic released by the next
+// phase waits for it. Every car; a bus on a left turn too, since it waits
+// in the box for oncoming traffic and can only turn once the light stops
+// that traffic (owner, 2026-12-20: held by its red there, a bus on 16501
+// waited 7.9 minutes across a stream).
 function carEnteredSignalJunction(path,dist,movement) {
   const entry=movement.junctionEntryDist??movement.lineDist+(0.5-TRAFFIC_LIGHT_LINE_FORWARD_TILES)*TILE;
-  return !!path.motion&&movement.phase!=null&&dist>=entry;
+  return (!!path.motion||movement.turn==='left')&&movement.phase!=null&&dist>=entry;
 }
 // Where a bus held for a car may wait: the point where its body has visibly
 // turned (3 degrees), capped at the line. A compact bus left turn starts 1.38
@@ -2750,6 +2830,26 @@ function keepBoxClearStop(gp,dist,obstacles,selfKey) {
       const f=obs.footprint||roadVehicleFootprint(obs.path,obs.dist);
       if (Math.hypot(f.x-centre.x,f.y-centre.y)>reach) continue;
       if (!stationaryClearOfMovement(gp,dist,movement,obs)) { stop=Math.min(stop,movement.lineDist); break; }
+    }
+    if (stop<=movement.lineDist) continue;
+    // A bus on its way stands next at its stop: following it in when that
+    // stop leaves no room beyond the box stops us inside it for the whole
+    // dwell (16501 seed 8, 2026-12-21: a car followed a bus through a
+    // junction, the bus laid over 8.5 minutes just past it, and the car's
+    // tail locked the crossing). Only a bus ahead of us: one behind cannot
+    // reach that stop before we have gone.
+    const here=pointAtDistance(gp,dist),ahead=headingVectorAtDistance(gp,dist);
+    for (const obs of obstacles) {
+      const st=obs.state;
+      if (obs.key===selfKey || !obs.path || !st || st.dwelling || obs.speed<=0.01 || !(obs.path.stopList||[]).length) continue;
+      const now=obs.footprint||roadVehicleFootprint(obs.path,obs.dist);
+      if (Math.hypot(now.x-centre.x,now.y-centre.y)>reach || (now.x-here.x)*ahead.x+(now.y-here.y)*ahead.y<=0) continue;
+      let next=st.d1ServiceTarget||nextStopAhead(obs.path,obs.dist);
+      if (!st.d1ServiceTarget && justServedStopAhead(st,next)) next=nextStopAhead(obs.path,next.frontDist);
+      const at={path:obs.path,dist:next.frontDist,speed:0};
+      const f=at.footprint=roadVehicleFootprint(obs.path,next.frontDist);
+      if (Math.hypot(f.x-centre.x,f.y-centre.y)>reach) continue;
+      if (!stationaryClearOfMovement(gp,dist,movement,at)) { stop=Math.min(stop,movement.lineDist); break; }
     }
   }
   return stop;
@@ -3000,6 +3100,12 @@ function priorityMovementThreat(gp,driver,movement,obs,other,obstacles) {
   const arrival=observedTrafficArrivalSeconds(distance,obs.speed,obs.acceleration||0,(obs.path.motion||{}).maxSpeed||MAX_SPEED);
   return arrival<=clearTime;
 }
+// Whether a vehicle stands where it does only for this one body ahead of it.
+function heldByBody(obs,self) {
+  if(!obs.path||!self.path)return false;
+  const stop=blockingDistanceAhead(obs.path,obs.dist,[self],obs.key,obs.routeId,obs.serviceStopNid);
+  return isFinite(stop)&&stop-obs.dist<=TILE*.25;
+}
 function junctionPriorityStop(gp,driver,obstacles,key) {
   let stop=Infinity;
   // Junction rules only act on two movements at the same junction (every
@@ -3035,6 +3141,11 @@ function junctionPriorityStop(gp,driver,obstacles,key) {
         if(other.junctionId!==movement.junctionId)continue; // both rules below need the same junction
         if(movementYieldsTo(movement,other)) {
           if(driver.dist>movement.lineDist+1e-6&&driver.dist>=junctionConflictEntry(gp,movement,obs.path,other))continue;
+          // A standing priority vehicle held by our own body waits for us:
+          // giving way to it held both for good (16501 seed 6, 2026-12-20: a
+          // bus deep in its left turn gave way to the next bus of its route,
+          // which stood behind the first one's body).
+          if(self&&!obs.reservation&&obs.speed<=.01&&heldByBody(obs,self))continue;
           if(priorityMovementThreat(gp,driver,movement,obs,other,obstacles)){
             let hold=movement.lineDist;
             const following=junctionFollowingEntry(gp,driver.dist,movement,obs,other,obstacles);
@@ -3062,8 +3173,67 @@ function junctionPriorityStop(gp,driver,obstacles,key) {
   }
   return stop;
 }
-function acceptedJunctionOccupancyStop(gp,dist,obstacles,selfKey) {
-  let stopAt=Infinity;
+// cap: the caller needs the stop only below this distance. The answer is
+// then exactly min(stop, cap), and a pair that provably cannot hold us short
+// of the cap is skipped before its costly sweep tests (DECISIONS.md
+// 2026-12-16). Without a cap every pair is weighed, as before.
+const OCCUPANCY_CLAIM_BOXES = new WeakMap();
+// Where any remaining sweep of `claim` (the hold's `rest` below, for every
+// position an occupying vehicle can have) has its body centres, and their
+// largest half extent.
+function occupancyClaimBox(path,claim) {
+  let boxes=OCCUPANCY_CLAIM_BOXES.get(path);
+  if(!boxes){boxes=new WeakMap();OCCUPANCY_CLAIM_BOXES.set(path,boxes);}
+  let box=boxes.get(claim);if(box)return box;
+  box={minX:Infinity,minY:Infinity,maxX:-Infinity,maxY:-Infinity,extent:0};
+  const entry=movementEntryDistance(path,claim),clear=movementClearDistance(path,claim),q=TILE*.25;
+  // occupied(): entry+1e-6 < cur <= clear+SAFETY_RADIUS; the hold sweeps from floor(cur/q)*q.
+  for(let k=Math.floor((entry+1e-6)/q);k<=Math.floor((clear+SAFETY_RADIUS)/q);k++){
+    for(const b of junctionBodySweep(path,k*TILE*.25,clear)){
+      box.minX=Math.min(box.minX,b.x);box.maxX=Math.max(box.maxX,b.x);box.minY=Math.min(box.minY,b.y);box.maxY=Math.max(box.maxY,b.y);
+      box.extent=Math.max(box.extent,b.halfLength+b.halfWidth);
+    }
+  }
+  boxes.set(claim,box);return box;
+}
+function acceptedJunctionOccupancyStop(gp,dist,obstacles,selfKey,cap=Infinity) {
+  let stopAt=cap;
+  // Per movement of ours, with a cap: the least hold each way of setting it
+  // (following an entrant, or short of its remaining sweep) can give.
+  const bounds=new Map();
+  const bound=function(movement){
+    let b=bounds.get(movement);if(b)return b;
+    b={following:-Infinity,body:null};
+    if(gp.points){
+      // As junctionRemainingConflictEntry: its answer is one of our poses at or
+      // past dist (in the movement's lap), less a fortieth of a tile, less the lap.
+      const lap=!gp.open&&dist<movementEntryDistance(gp,movement)&&
+        dist+gp.totalLength<=movementClearDistance(gp,movement)+SAFETY_RADIUS?gp.totalLength:0;
+      const sweep=junctionMovementSweep(gp,movement),from=dist+lap;
+      if(!sweep.length||sweep[sweep.length-1].frontDist<from)b.following=Infinity;
+      else b.following=Math.max(from,sweep[0].frontDist)-TILE*.025-lap-ROAD_VEHICLE_GAP;
+    }
+    // The hold short of their sweep steps back from hold0 a tenth of a tile at
+    // a time while our body touches it. Its last step at or beyond the cap:
+    // if our body there is clear of every possible sweep, the hold stays there or beyond.
+    const buffered=movement.lineDist-SAFETY_RADIUS;
+    let hold=dist<=buffered+1e-6?buffered:movement.lineDist;
+    if(hold>=cap){
+      while(hold-TILE*.1>=cap)hold-=TILE*.1;
+      b.body=roadVehicleFootprint(gp,hold);
+    }
+    bounds.set(movement,b);return b;
+  };
+  const beyondCap=function(movement,obs,claim){
+    if(!(cap<Infinity)||!gp.points||!obs.path.points)return false;
+    const b=bound(movement);
+    if(!b.body||!(b.following>=cap))return false;
+    const box=occupancyClaimBox(obs.path,claim),a=b.body;
+    // roadFootprintsOverlap rejects a pair this far apart on one axis; a tile
+    // in a thousand more covers the rounding of its own sum.
+    const reach=(a.halfLength+a.halfWidth+box.extent+ROAD_VEHICLE_GAP)*(1+1e-9)+TILE*1e-3;
+    return box.minX-a.x>reach||a.x-box.maxX>reach||box.minY-a.y>reach||a.y-box.maxY>reach;
+  };
   // Junction rules only act on two movements at the same junction (every
   // yield/conflict test compares junctionId), so only obstacles with a
   // movement at one of ours matter. The index is built once per obstacle
@@ -3124,6 +3294,7 @@ function acceptedJunctionOccupancyStop(gp,dist,obstacles,selfKey) {
         const clearingSignal=claim.junctionId===movement.junctionId&&movement.phase!=null&&
           claim.phase!==movement.phase&&carEnteredSignalJunction(obs.path,cur,claim);
         if (!yields && !opposing && !clearingSignal) continue;
+        if(beyondCap(movement,obs,claim))continue;
         if(junctionExitLeader(gp,dist,movement,obs,claim,obstacles))continue;
         // Every test here only skips the pair, so the cheap ones go first:
         // the remaining-sweep comparisons below dominate the cost.
@@ -3269,10 +3440,12 @@ function buildRoutePath(tileSeq) {
     }
   }
 
-  const path={ cells, points, cellDist, segVecs, totalLength, dwellDist, frontStopDist, stopList, turns, giveWays, trafficLightStops, junctionMovements };
+  // cornerTurns keeps one turn per corner, in order, for busTurns; turns
+  // has each lane change's two corners as one shift (withLaneShifts).
+  const path={ cells, points, cellDist, segVecs, totalLength, dwellDist, frontStopDist, stopList, turns, cornerTurns: turns, giveWays, trafficLightStops, junctionMovements };
   if(window.privateCarTraffic&&cells.length>2&&sameTile(cells[0],cells[cells.length-1])) {
     path.turns=window.privateCarTraffic.busTurns(path);
-  }
+  } else path.turns=withLaneShifts(path,turns);
   return path;
 }
 
@@ -3699,11 +3872,24 @@ function frequencyFeasible(route,buses,frequency) {
   if(stops.length<2)return minuteGridLayoverSplits(route,buses,frequency).length>0;
   return stops.some(function(anchor){return minuteGridLayoverSplits(route,buses,frequency,anchor).length>0;});
 }
+// fMax reads only the route's cycle time and stops (every stop is tried as
+// anchor, so anchor1 does not count) and the bus count: kept per route object
+// while those two are the same. Each bus asked it several times a frame,
+// through activeNetworkSignature (16501 profile, 2026-12-23: 4% of a step).
+const F_MAX_CACHE = new WeakMap();
 function fMax(route, buses) {
   if (buses < 1) return 0;
+  let memo = F_MAX_CACHE.get(route);
+  if (!memo || memo.base !== route.baseCycleTime || memo.stops !== route.stopPositions) {
+    memo = { base: route.baseCycleTime, stops: route.stopPositions, byBuses: new Map() };
+    F_MAX_CACHE.set(route, memo);
+  }
+  if (memo.byBuses.has(buses)) return memo.byBuses.get(buses);
+  let found = 0;
   const busLimited = Math.floor((buses * 60.0) / physicalMinRoundTrip(route));
-  for(let frequency=busLimited;frequency>=1;frequency--) if(frequencyFeasible(route,buses,frequency)) return frequency;
-  return 0;
+  for(let frequency=busLimited;frequency>=1;frequency--) if(frequencyFeasible(route,buses,frequency)) { found = frequency; break; }
+  memo.byBuses.set(buses, found);
+  return found;
 }
 function makeContext(route, buses) {
   const frac = route.layoverFraction===undefined ? 0.5 : Number(route.layoverFraction);
@@ -10811,32 +10997,53 @@ function drawRouteArrows(svg) {
   const arrowScaleRaw = typeof window.routeArrowApproachScale === "function" ? Number(window.routeArrowApproachScale()) : 1;
   const arrowScale = arrowScaleRaw > 0 && Number.isFinite(arrowScaleRaw) ? arrowScaleRaw : 1;
   const geometry = routeSeparatedGeometry(allRoutesForLines);
+  // One group per route, not one polygon per arrow: 16501's 364 arrows were
+  // as many paint chunks for the browser to sort every frame (about 1 ms a
+  // frame; docs/FREE_PLAY.md, "What the browser's drawing is made of"). The
+  // group keeps what the arrows carried (class route-arrow, the route id,
+  // the fill, the 0.95 opacity), so recolouring, dimming and the schematic
+  // CSS find it as before. Inside: every triangle's fill as one path, and
+  // as another every arrow's edge in the road's own colour (owner,
+  // 2026-12-10) along the two sides that meet at the tip, not across the
+  // back: the open path a-tip-c, the line the dash pattern drew before.
+  // Each arrow's points and transform stay on the group (arrowShapes) for
+  // schematic mode, which scales each arrow about its own centre.
   for (const item of geometry) {
     const r = item.route;
+    const size=r.isDraft ? DRAFT_ROUTE_ARROW_SIZE : ROUTE_ARROW_SIZE;
+    const drawn=size*arrowScale;
+    const local=[[-drawn,-drawn*0.7],[drawn,0],[-drawn,drawn*0.7]];
+    const shapes=[];let fill="",edge="";
     for (const p of routeArrowPlacements(item.segments)) {
-      const arrow=svgNS("polygon");
-      const size=r.isDraft ? DRAFT_ROUTE_ARROW_SIZE : ROUTE_ARROW_SIZE;
-      const drawn=size*arrowScale;
-      arrow.setAttribute("points",(-drawn)+","+(-drawn*0.7)+" "+drawn+",0 "+(-drawn)+","+(drawn*0.7));
-      arrow.setAttribute("transform","translate("+p.x.toFixed(1)+","+p.y.toFixed(1)+") rotate("+p.ang.toFixed(1)+")");
-      // The draft keeps its full colour, like its line (review of #355).
-      arrow.setAttribute("fill",r.isDraft ? r.color : realisticRouteDisplayColour(r.color, r.id));
-      arrow.setAttribute("opacity","0.95");
-      // A thin edge in the road's own colour (owner, 2026-12-10; dark
-      // before) along the two sides that meet at the tip only, not across
-      // the back, as in the schematic view: the dash runs the two sides from
-      // the first point through the tip and leaves out the closing back edge.
-      arrow.setAttribute("stroke",ROUTE_ARROW_EDGE_COLOR);
-      arrow.setAttribute("stroke-width",(0.8*arrowScale).toFixed(3));
-      if (arrowScale !== 1) arrow.setAttribute("data-arrow-scale", arrowScale.toFixed(4));
-      arrow.setAttribute("stroke-linejoin","miter");
-      const side=drawn*Math.hypot(2,0.7);
-      arrow.setAttribute("stroke-dasharray",(2*side).toFixed(3)+" "+(1.4*drawn).toFixed(3));
-      arrow.setAttribute("pointer-events","none");
-      arrow.setAttribute("class","route-arrow");
-      if (r.id !== undefined) arrow.setAttribute("data-route-id", String(r.id));
-      g.appendChild(arrow);
+      const x=p.x.toFixed(1),y=p.y.toFixed(1),a=p.ang.toFixed(1),rad=Number(a)*Math.PI/180,c=Math.cos(rad),s2=Math.sin(rad);
+      const v=local.map(function(q){ return (Number(x)+q[0]*c-q[1]*s2).toFixed(2)+","+(Number(y)+q[0]*s2+q[1]*c).toFixed(2); });
+      fill+="M"+v[0]+"L"+v[1]+"L"+v[2]+"Z";
+      edge+="M"+v[0]+"L"+v[1]+"L"+v[2];
+      shapes.push({ points:local.map(function(q){ return q[0]+","+q[1]; }).join(" "), transform:"translate("+x+","+y+") rotate("+a+")" });
     }
+    if (!shapes.length) continue;
+    const arrows=svgNS("g");
+    arrows.setAttribute("class","route-arrow");
+    // The draft keeps its full colour, like its line (review of #355).
+    arrows.setAttribute("fill",r.isDraft ? r.color : realisticRouteDisplayColour(r.color, r.id));
+    arrows.setAttribute("opacity","0.95");
+    arrows.setAttribute("pointer-events","none");
+    if (r.id !== undefined) arrows.setAttribute("data-route-id", String(r.id));
+    if (arrowScale !== 1) arrows.setAttribute("data-arrow-scale", arrowScale.toFixed(4));
+    arrows.arrowShapes=shapes;
+    const body=svgNS("path");
+    body.setAttribute("class","route-arrow-fill");
+    body.setAttribute("d",fill);
+    body.setAttribute("stroke","none");
+    const rim=svgNS("path");
+    rim.setAttribute("class","route-arrow-edge");
+    rim.setAttribute("d",edge);
+    rim.setAttribute("fill","none");
+    rim.setAttribute("stroke",ROUTE_ARROW_EDGE_COLOR);
+    rim.setAttribute("stroke-width",(0.8*arrowScale).toFixed(3));
+    rim.setAttribute("stroke-linejoin","miter");
+    arrows.appendChild(body);arrows.appendChild(rim);
+    g.appendChild(arrows);
   }
   svg.appendChild(g);
 }
@@ -11289,6 +11496,8 @@ function renderMap() {
       svg.insertBefore(node, cache.streetLayerStart);
     });
     drawNetworkLayers(svg);
+    // The baked tiles over the route lines follow the routes (maps/map-bake.js).
+    if (window.cityMapBake && window.cityMapBake.pinRoutes) window.cityMapBake.pinRoutes();
     return;
   }
 
@@ -13173,6 +13382,11 @@ function roadObstacleBox(obs) {
   try { Object.defineProperty(obs,"collisionBox",{value:result,writable:true,configurable:true}); } catch (_) {}
   return result;
 }
+function sameRouteElsewhere(gp,dist,obs) {
+  if(obs.path!==gp||gp.open||!isFinite(obs.dist))return false;
+  const L=gp.totalLength,near=LOOKAHEAD_DISTANCE+roadVehicleLength(gp);
+  return mod(obs.dist-dist,L)>near&&mod(dist-obs.dist,L)>near;
+}
 function blockingDistanceAhead(gp, dist, obstacles, selfKey, selfRouteId, selfStopNid) {
   const selfYielding = approachingGiveWay(gp, dist);
   const recoveryBody=k=>window.privateCarTraffic&&window.privateCarTraffic.gridlockControl&&window.privateCarTraffic.gridlockControl(k);
@@ -13208,7 +13422,11 @@ function blockingDistanceAhead(gp, dist, obstacles, selfKey, selfRouteId, selfSt
         while (clear>d-step && roadFootprintsOverlap(roadVehicleFootprint(gp,clear),body)) clear-=0.5;
         return Math.max(dist,clear);
       }
-      const crossRoute = obs.routeId !== selfRouteId;
+      // A bus of our own route is crossing traffic too where the route
+      // crosses itself: far ahead and far behind along the loop at once
+      // (16501 seed 6, 2026-12-20: two route-2 buses met at a junction it
+      // passes twice, and each stood for the other's body for good).
+      const crossRoute = obs.routeId !== selfRouteId || sameRouteElsewhere(gp,dist,obs);
       const sizedPair=!!gp.vehicleWidth || !!(obs.path && obs.path.vehicleWidth) || !!recoveryBody(selfKey) || !!recoveryBody(obs.key);
       if (!sizedPair && crossRoute && (obs.giveWayHolding || obs.redLightBoxHold) && obs.path) {
         const ma = pointAtDistance(gp, roadPathDistance(gp, d - OCCUPANCY_SAMPLE_STEP));
@@ -13804,8 +14022,18 @@ function advanceRoadVehicle(bs, gp, dt, obstacles, key, routeId, stopNid, target
   let brakeRate = serviceDecel;
   // Accept a gap only when priority traffic can keep its right of way.
   let priorityStopAt=junctionPriorityStop(gp,bs,ruleObstacles,key);
+  // Every use of priorityStopAt below gives the same answer for any stop at
+  // or beyond this: braking from the faster of now and top speed, one step
+  // and a vehicle length, with a tile to spare. Whether a give-way line counts
+  // as blocked matters only for a line that near (its braking limit, its
+  // clamp and giveWayHolding are all inert beyond it), so the cap reaches
+  // past such a line (DECISIONS.md 2026-12-16).
+  const fastest=Math.max(bs.speed,motion.maxSpeed||MAX_SPEED);
+  let occupancyCap=bs.dist+fastest*fastest/(2*serviceDecel)+fastest*dt+roadVehicleLength(gp)+TILE;
+  if(gp.giveWays){let nearest=Infinity;for(const gw of gp.giveWays)if(bs.dist<=gw.stopDist+1e-6)nearest=Math.min(nearest,gw.stopDist);
+    if(nearest<=occupancyCap)occupancyCap=Math.max(occupancyCap,nearest+TILE);}
   priorityStopAt=Math.min(priorityStopAt,keepBoxClearStop(gp,bs.dist,ruleObstacles,key),
-    acceptedJunctionOccupancyStop(gp,bs.dist,ruleObstacles,key),busJunctionAdmissionStop(gp,bs.dist,ruleObstacles,key));
+    acceptedJunctionOccupancyStop(gp,bs.dist,ruleObstacles,key,occupancyCap),busJunctionAdmissionStop(gp,bs.dist,ruleObstacles,key));
   // A stop point already behind the vehicle (it waits past its entry point)
   // means "stop here": never move it backwards into the vehicle behind.
   if (isFinite(priorityStopAt)) priorityStopAt=Math.max(priorityStopAt,bs.dist);
@@ -15592,7 +15820,7 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/free-play-rival.js?v=rival-20261213b"></script>
 <script src="maps/developer-mode.js?v=oneview-20261223a"></script>
 <script src="maps/network-replace.js?v=fixedstep-20261213a"></script>
-<script src="maps/search-worker.js?v=livescore-20261223c"></script>
+<script src="maps/search-worker.js?v=merge-20261224d"></script>
 <script src="maps/network-search.js?v=restore-20261130a"></script>
 <script src="maps/timetable-overlay.js?v=boards-clock-20261223a"></script>
 <script src="maps/network-picture.js?v=picture-20261223e"></script>

@@ -8,14 +8,14 @@ document.write('<script src="maps/private-car-sheets.js?v=sheets-20261105a"><\/s
 document.write('<script src="maps/private-car-sprites.js?v=tier-20261211a"><\/script>');
 document.write('<script src="maps/private-car-art.js?v=oneview-20261223a"><\/script>');
 
-document.write('<script src="maps/private-car-traffic.js?v=kerbtrees-20261223a"><\/script>');
+document.write('<script src="maps/private-car-traffic.js?v=merge-20261224a"><\/script>');
 
 document.write('<script src="maps/passenger-arrival-process.js?v=merge-20261215a"><\/script>');
 document.write('<script src="maps/passenger-stop-layout.js?v=oneview-figures-20261223a"><\/script>');
 document.write('<script src="maps/passenger-patience.js?v=oneview-figures-20261223a"><\/script>');
 document.write('<script src="maps/passenger-figures.js?v=oneview-figures-20261223a"><\/script>');  // the realistic view's little people; ?figures=0 for the dots
 document.write('<script src="maps/view-mode-policy.js?v=oneview-20261223a"><\/script>');
-document.write('<script src="maps/map-view-controls.js?v=livescore-20261224c"><\/script>');
+document.write('<script src="maps/map-view-controls.js?v=merge-20261224d"><\/script>');
 document.write('<script src="maps/map-labels.js?v=oneview-20261223a"><\/script>');
 document.write('<script src="maps/schematic-label-layout.js?v=oneview-20261223a"><\/script>');
 document.write('<script src="maps/route-draw-feedback.js?v=stop-taps-20261223a"><\/script>');

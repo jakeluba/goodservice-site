@@ -156,7 +156,7 @@
 #layoutScoreStatus #scoreChip .score-tier:empty {display:none}
 #layoutScoreStatus #scoreChip .score-tier.tier-gold {color:var(--accent)!important;font-weight:650!important}
 #layoutScoreStatus #scoreChip .score-tier.tier-silver {color:var(--text)!important;font-weight:600!important}
-/* The happiness meter (maps/passenger-happiness.js): a face and a hairline bar under the score, with a tick at the pass line. The bar is on
+/* The happiness meter (maps/passenger-happiness.js): a face and a hairline bar under the score, with a flag at the pass line, which becomes a check once the map has passed. The bar is on
    a log scale and its colour goes from coral to green as it nears the line
    (--happy-mix, set by the script; owner, 2026-12-22). */
 #layoutScoreStatus #happinessMeter {
@@ -178,7 +178,14 @@
    between its updates. */
 #happinessMeter .happiness-fill {transition:width .15s linear}
 @media (prefers-reduced-motion:reduce){#happinessMeter .happiness-fill {transition:none}}
-#happinessMeter .happiness-line {position:absolute;top:-3px;bottom:-3px;width:1px;background:var(--text)}
+/* A goal flag, its pole on the pass line; once passed, a check in a gap of the bar. */
+#happinessMeter .happiness-line {position:absolute;top:-9px;width:11px;height:15px}
+#happinessMeter .happiness-line svg {display:block;width:11px;height:15px;overflow:visible}
+#happinessMeter .happiness-goal {fill:var(--text)}
+#happinessMeter .happiness-done {display:none;fill:none;stroke:var(--good);stroke-width:2;stroke-linecap:square;stroke-linejoin:miter}
+#happinessMeter.passed .happiness-goal {display:none}
+#happinessMeter.passed .happiness-done {display:inline}
+#happinessMeter.passed .happiness-line {top:-6px;width:17px;margin-left:-8px;padding-left:3px;box-sizing:border-box;background:var(--bg,#111310)}
 #layoutScoreStatus #statusLine {
   position:static!important;display:block!important;
   width:100%;min-width:0;max-width:none;

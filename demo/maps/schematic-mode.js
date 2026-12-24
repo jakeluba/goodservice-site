@@ -397,12 +397,21 @@
       // From the size each arrow was drawn at (the approach's, on the way out).
       const full = schematicArrowScale(scale);
       const realEdge = viewT() < .5;
-      map.querySelectorAll(".route-arrow").forEach(function(arrow) {
-        const drawn = Number(arrow.getAttribute("data-arrow-scale")) > 0 ? Number(arrow.getAttribute("data-arrow-scale")) : 1;
+      // The realistic arrows are one group per route (drawRouteArrows); each
+      // arrow's points and transform are on the group as arrowShapes, drawn
+      // at the group's data-arrow-scale.
+      map.querySelectorAll(".route-arrow").forEach(function(group) {
+        const rim = group.querySelector(".route-arrow-edge");
+        const drawn = Number(group.getAttribute("data-arrow-scale")) > 0 ? Number(group.getAttribute("data-arrow-scale")) : 1;
         const f = lerp(drawn, full, ta) / drawn;
-        const transform = (arrow.getAttribute("transform") || "") + " scale(" + f.toFixed(4) + ")";
-        const copy = arrow.cloneNode(true);
-        stripIds(copy);
+        (group.arrowShapes || []).forEach(function(shape) {
+        const transform = shape.transform + " scale(" + f.toFixed(4) + ")";
+        const copy = document.createElementNS(NS, "polygon");
+        copy.setAttribute("points", shape.points);
+        ["fill", "opacity", "data-route-id"].forEach(function(name) {
+          const v = group.getAttribute(name);
+          if (v !== null) copy.setAttribute(name, v);
+        });
         copy.setAttribute("class", "schematic-route-arrow");
         copy.setAttribute("transform", transform);
         copy.setAttribute("stroke", "none");
@@ -410,11 +419,15 @@
         fragment.appendChild(copy);
         const edge = document.createElementNS(NS, "polyline");
         edge.setAttribute("class", "schematic-route-arrow-edge");
-        edge.setAttribute("points", arrow.getAttribute("points") || "");
+        edge.setAttribute("points", shape.points);
         edge.setAttribute("transform", transform);
-        ["stroke-width", "stroke-linejoin", "opacity", "data-route-id"].forEach(function(name) {
-          const v = arrow.getAttribute(name);
+        ["opacity", "data-route-id"].forEach(function(name) {
+          const v = group.getAttribute(name);
           if (v !== null) edge.setAttribute(name, v);
+        });
+        ["stroke-width", "stroke-linejoin"].forEach(function(name) {
+          const v = rim && rim.getAttribute(name);
+          if (v !== null && v !== undefined) edge.setAttribute(name, v);
         });
         // The realistic edge is the asphalt's colour (2026-12-10); here it
         // stays dark against the darker schematic road.
@@ -422,6 +435,7 @@
         edge.setAttribute("stroke-linecap", "butt");
         edge.setAttribute("pointer-events", "none");
         fragment.appendChild(edge);
+        });
       });
     }
 

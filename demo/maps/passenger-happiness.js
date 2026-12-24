@@ -197,7 +197,7 @@
 
   /* ---- The meter (browser only): one line under the score ----
      "93% passengers happy", "pass at 95%" at the right, over a hairline bar from 0 to
-     100 % happy with a tick at the line (owner, 2026-12-21: the full scale,
+     100 % happy with a flag at the line, a check once the map has passed (owner, 2026-12-21: the full scale,
      and passengers happy rather than late). At the right "keep it up" at or
      over the line until every place has been served on time, then "passed"; the good colour at or over the line, the bad
      colour under it with "pass at 95%". Shown from the moment the map opens
@@ -221,7 +221,8 @@
     meter.innerHTML = '<svg class="happiness-icon" viewBox="0 0 16 16" aria-hidden="true"><circle class="happiness-face" cx="8" cy="8" r="7.5"/>' +
       '<rect class="happiness-eye" x="4.6" y="4.6" width="2" height="2"/><rect class="happiness-eye" x="9.4" y="4.6" width="2" height="2"/>' +
       '<path class="happiness-mouth" d=""/></svg><span class="happiness-bar" aria-hidden="true">' +
-      '<span class="happiness-fill"></span><span class="happiness-line"></span></span>';
+      '<span class="happiness-fill"></span><span class="happiness-line"><svg viewBox="0 0 11 15"><path class="happiness-goal" d="M0 0H1V15H0ZM1 0L9 3.5L1 7Z"/>' +
+      '<path class="happiness-done" d="M1.5 7.5L4.5 10.5L9.5 4.5"/></svg></span></span>';
     meter.querySelector(".happiness-line").style.left = (100 * position(LINE)) + "%";
     score.parentNode.insertBefore(meter, score.nextSibling);
     shownText = null;
@@ -258,6 +259,7 @@
     // No words; the figure is read aloud and in the tooltip. good/bad name
     // which side of the line it is on; the colour itself is mixed.
     m.className = late === null ? "" : st.passed || late <= LINE + 1e-9 ? "good" : "bad";
+    m.classList.toggle("passed", !!(st && st.passed));  // the flag at the line becomes a check
     m.setAttribute("aria-label", spoken);
     if (late !== null) {
       m.style.setProperty("--happy-mix", mix(late) + "%");
