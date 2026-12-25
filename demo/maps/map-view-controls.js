@@ -1,6 +1,6 @@
 document.write('<script src="maps/schematic-mode.js?v=merge-20261224c"><\/script>');
 document.write('<script src="maps/route-drag-pathfinder-gate.js?v=pan-20261020a"><\/script>');
-document.write('<script src="maps/route-drag-edit.js?v=lineapproach-20261224b"><\/script>');
+document.write('<script src="maps/route-drag-edit.js?v=redrawclick-20261225a"><\/script>');
 /* Two-level map camera: whole-map fit plus fixed-tile detail view.
    View-only: no route, timetable, simulation, passenger, or solver state changes. */
 (function() {
@@ -696,21 +696,6 @@ document.write('<script src="maps/route-drag-edit.js?v=lineapproach-20261224b"><
       };
     }
 
-    // The camera's centre in map units; given a point, the detail camera is
-    // put there (within the pan limits) at once. For maps/network-picture.js,
-    // which takes the view to the schematic and back where the player was.
-    window.mapViewCentre = function(point) {
-      if (!point) return camera ? boxCenter(camera) : null;
-      if (mode !== "detail" || !camera || !(wrapWidth() > 0)) return null;
-      const now = boxCenter(camera), fixed = clampCenter({ x:Number(point.x), y:Number(point.y) }, camera.w, camera.h);
-      if (Math.abs(fixed.x - now.x) < 0.01 && Math.abs(fixed.y - now.y) < 0.01) return now;
-      leaveRest();
-      camera = { x:fixed.x - camera.w / 2, y:fixed.y - camera.h / 2, w:camera.w, h:camera.h };
-      detailCenter = fixed;
-      applyBox(camera, zoomPreviewing);
-      return fixed;
-    };
-
     // For maps/bus-follow.js: get() gives the point in map units, or null
     // once it is gone; onStop runs however following ends.
     window.mapCameraFollow = {
@@ -1159,6 +1144,44 @@ document.write('<script src="maps/route-drag-edit.js?v=lineapproach-20261224b"><
       event.preventDefault();
       event.stopImmediatePropagation();
       suppressClick = false;
+    }, true);
+
+    // A mouse or pen click goes to the element that was pressed, and nowhere
+    // once that element has left the page. A map redraw replaces the stop
+    // markers and the route overlay, and one comes seconds after an edit,
+    // when its search ends: a stop clicked just then did nothing.
+    // So a press that nothing captured, whose element was redrawn away by the
+    // release and which got no click, is given one on the element now at
+    // that place. A touch tap is hit-tested at its release and always arrives
+    // (DECISIONS.md 2026-12-25).
+    let pressed = null;
+    mapWrap.addEventListener("pointerdown", function(event) {
+      pressed = null;
+      if (event.pointerType === "touch" || !event.isPrimary || event.button !== 0) return;
+      if (!event.target || !event.target.closest || !event.target.closest("#mapWrap > svg")) return;
+      pressed = { id:event.pointerId, target:event.target, x:event.clientX, y:event.clientY };
+    }, true);
+    const dropPressed = function(event) { if (pressed && event.pointerId === pressed.id) pressed = null; };
+    mapWrap.addEventListener("gotpointercapture", dropPressed, true);
+    window.addEventListener("pointercancel", dropPressed, true);
+    window.addEventListener("pointerup", function(event) {
+      const down = pressed;
+      if (!down || event.pointerId !== down.id) return;
+      pressed = null;
+      if (down.target.isConnected) return;
+      const x = event.clientX, y = event.clientY, type = event.pointerType;
+      let clicked = false;
+      const seen = function() { clicked = true; };
+      window.addEventListener("click", seen, true);
+      setTimeout(function() {
+        window.removeEventListener("click", seen, true);
+        const now = clicked ? null : document.elementFromPoint(x, y);
+        // As a click needs: released on what was pressed.
+        if (!now || !now.closest || !now.closest("#mapWrap > svg") || document.elementFromPoint(down.x, down.y) !== now) return;
+        const Click = typeof PointerEvent === "function" ? PointerEvent : MouseEvent;
+        now.dispatchEvent(new Click("click", { bubbles:true, cancelable:true, composed:true, view:window, detail:1,
+          clientX:x, clientY:y, button:0, pointerId:down.id, pointerType:type, isPrimary:true }));
+      }, 0);
     }, true);
 
     // renderMap() deliberately restores the level's fit viewBox each time it

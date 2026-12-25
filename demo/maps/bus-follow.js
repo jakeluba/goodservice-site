@@ -52,6 +52,14 @@
       notice.style.cssText = "position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:69;display:flex;align-items:center;gap:10px;max-width:calc(100% - 32px);padding:6px 6px 6px 12px;background:var(--panel);color:var(--text);border:1px solid var(--border);font:12px/1.5 var(--sans);box-shadow:0 6px 18px #0008;pointer-events:none;white-space:nowrap;";
       const text = document.createElement("span");
       text.className = "bus-follow-text";
+      // Below it, how the bus runs and the next stops it leaves, with when
+      // (bucket list item 17; maps/timetable-overlay.js, busNext).
+      const next = document.createElement("span");
+      next.className = "bus-follow-next";
+      next.style.cssText = "color:var(--muted);font-variant-numeric:tabular-nums;";
+      const lines = document.createElement("span");
+      lines.style.cssText = "display:flex;flex-direction:column;";
+      lines.appendChild(text); lines.appendChild(next);
       const close = document.createElement("button");
       close.type = "button";
       close.textContent = "×";
@@ -59,12 +67,53 @@
       close.setAttribute("aria-label", "Stop following the bus");
       close.style.cssText = "pointer-events:auto;min-width:28px;height:28px;padding:0;background:none;color:var(--text);border:1px solid var(--border);font:16px/1 var(--sans);cursor:pointer;";
       close.addEventListener("click", function(event) { event.stopPropagation(); stop(); });
-      notice.appendChild(text); notice.appendChild(close);
+      notice.appendChild(lines); notice.appendChild(close);
     }
     if (!notice.isConnected) { wrap.appendChild(notice); placeNotice(); watchHud(true); }
     const text = label(r);
     const span = notice.querySelector(".bus-follow-text");
     if (span.textContent !== text) span.textContent = text;
+    showNext(r);
+  }
+
+  // Worked out twice a second, not every frame.
+  const NEXT_MS = 500;
+  let nextAt = 0, nextShown = null;
+  function minuteText(abs) { return String(((Math.round(abs) % 60) + 60) % 60).padStart(2, "0"); }
+  function showNext(r) {
+    const now = Date.now();
+    if (now - nextAt < NEXT_MS) return;
+    nextAt = now;
+    const tt = window.GoodServiceTimetableOverlay;
+    const info = tt && typeof tt.busNext === "function" && followed ? tt.busNext(r, followed, 3) : null;
+    const parts = [];
+    if (info && info.delay !== null) {
+      const d = info.delay;
+      parts.push(["Now ", null], d === 0 ? ["on time", "good"] : d > 0 ? [d + " min late", "bad"] : [(-d) + " min early", "accent"]);
+    }
+    if (info && info.stops.length) {
+      if (parts.length) parts.push([" \u00b7 next ", null]); else parts.push(["Next ", null]);
+      info.stops.forEach(function(x, i) {
+        let code = x.stop;
+        try { code = compactStopId(x.stop); } catch (err) {}
+        parts.push([(i ? " \u00b7 " : "") + code, null]);
+        if (x.expected !== null) parts.push([" ", null], [minuteText(x.expected), "text"]);
+      });
+    }
+    const sig = JSON.stringify(parts);
+    if (sig === nextShown) return;
+    nextShown = sig;
+    const el = notice.querySelector(".bus-follow-next");
+    el.textContent = "";
+    el.hidden = !parts.length;
+    parts.forEach(function(p) {
+      if (!p[1]) { el.appendChild(document.createTextNode(p[0])); return; }
+      const b = document.createElement("b");
+      b.textContent = p[0];
+      b.style.color = "var(--" + p[1] + ")";
+      if (p[1] === "text") b.style.fontWeight = "400";
+      el.appendChild(b);
+    });
   }
 
   // Below the score box where it spans the map's middle (a phone). Read
@@ -126,6 +175,7 @@
 
   function cleanUp() {
     followed = null;
+    nextAt = 0; nextShown = null;
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     if (ring) ring.remove();

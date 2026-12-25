@@ -69,7 +69,7 @@
     // Developer controls belong with the other tool icons, not behind the
     // expandable left information box. Keep the same DOM nodes and handlers.
     // The Levels button (maps/menu.js) comes first: the way out of a map.
-    const toolbarIds = ["menuBtn", "undoBtn", "schematicModeBtn", "realisticZoomBtn", "realisticZoomOutBtn", "odBtn", "timetableBtn", "networkPictureBtn", "networkSearchBtn", "infoBtn", "settingsBtn",
+    const toolbarIds = ["menuBtn", "undoBtn", "schematicModeBtn", "realisticZoomBtn", "realisticZoomOutBtn", "odBtn", "timetableBtn", "networkSearchBtn", "infoBtn", "settingsBtn",
                         "debugToggleBtn"];
     const toolbarButtons = toolbarIds.map(function (id) {
       return document.getElementById(id);
