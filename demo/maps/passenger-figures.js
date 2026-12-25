@@ -519,12 +519,30 @@
 
     // Overdue passengers jump to be noticed (maps/passenger-patience.js makes their dots jump; the dots
     // are hidden here, so their figures do it: straight up and down, the shadow staying on the ground).
+    // Returns how high they jump, in map units (0: nobody), for the cue that rides up with them.
     const jumping = new Set(), JUMP_UP = 4;   // map units
     window.passengerFiguresJump = function(dots, ms, stagger) {
-      if (off || schematic()) return;
+      if (off || schematic()) return 0;
       const now = performance.now();
-      dots.forEach(function(d, i) { const f = figures.get(d.dataset.stopId + "|" + d.dataset.travelerKey); if (f && !f.gone) { f.jumpAt = now + i * stagger; f.jumpMs = ms; jumping.add(f); } });
-      stats.jumps = (stats.jumps || 0) + jumping.size;
+      let n = 0;
+      dots.forEach(function(d, i) { const f = figures.get(d.dataset.stopId + "|" + d.dataset.travelerKey); if (f && !f.gone) { f.jumpAt = now + i * stagger; f.jumpMs = ms; jumping.add(f); n++; } });
+      stats.jumps = (stats.jumps || 0) + n;
+      return n ? JUMP_UP : 0;
+    };
+    // For the cue that stands over one passenger (maps/passenger-patience.js): the top of the head of a
+    // waiting dot's figure, in map units, or null where the dot has none. Read once from the outline's own
+    // points (a polygon: M, L and Z), not asked of the page, which would have to lay the map out to answer.
+    window.passengerFigureHead = function(dot) {
+      if (off || schematic()) return null;
+      const f = figures.get(dot.dataset.stopId + "|" + dot.dataset.travelerKey);
+      if (!f || f.gone || !(f.x === f.x) || !f.q) return null;
+      if (f.q.top === undefined) {
+        const n = String(f.q.line).match(/-?\d*\.?\d+/g) || [];
+        let top = 0;
+        for (let i = 1; i < n.length; i += 2) if (+n[i] < top) top = +n[i];
+        f.q.top = top;
+      }
+      return { x: f.x, y: f.y + f.q.top };
     };
     function jumpsTick() {
       const now = performance.now();

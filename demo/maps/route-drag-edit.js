@@ -1026,7 +1026,11 @@
     function forwardStopClick(event) {
       const pending = pendingStopClick;
       pendingStopClick = null;
-      if (!pending || pending.target !== event.currentTarget) return false;
+      // The shape that was pressed; or, once a map redraw has replaced it
+      // while the button was down, the same route's shape now there, which
+      // the click is then given to (maps/map-view-controls.js).
+      if (!pending || (pending.target !== event.currentTarget &&
+          (pending.target.isConnected || pending.routeId !== event.currentTarget.dataset.routeId))) return false;
       const point = clientToSvgPoint(overlay, event.clientX, event.clientY);
       const stopHit = stopHitAtPointer(point);
       if (!stopHit || stopHit.nodeId !== pending.nodeId) return false;
@@ -1087,6 +1091,7 @@
       if (stopHit) {
         pendingStopClick = {
           target:event.currentTarget,
+          routeId:event.currentTarget.dataset.routeId,
           nodeId:stopHit.nodeId,
           tile:stopHit.tile
         };

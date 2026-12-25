@@ -177,6 +177,10 @@
       press = null;
       update();
     };
+    // A finger held on a stop becomes a peek at its place's board
+    // (maps/timetable-overlay.js, DECISIONS.md 2026-12-25): the press no
+    // longer starts a route, so its cue goes.
+    window.routeDrawPressCancel = function() { clearPress(); };
     const mapWrap = document.getElementById("mapWrap"), mapSvg = document.getElementById("map");
     if (mapWrap && mapSvg) {
       mapWrap.addEventListener("pointerdown", function(e) {

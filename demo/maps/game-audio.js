@@ -321,13 +321,13 @@
   // engines volume x2").
   const ENGINE_PEAK = 0.024, MAX_ENGINES = 48, MASS_EXPONENT = 2.2;
   // The output's lift over the old level (+5 dB), and the cars' trim that
-  // kept them where they were (see start()). Raised 4 dB more, the cars
+  // kept them where they were (see start()). Raised 6 dB more, the cars
   // too (owner, 2026-12-24: "the city sounds (vehicles, people) and the
   // music were too quiet. Every time I turn on the game I turn up the
   // volume"): normal play had measured -38.5 dBFS (median) on the output.
-  // Not 6 dB: at 100 % volumes, zoomed in on 5003, that reached 0.284, the
-  // guard's limit 0.3 (RUNAWAY_RMS).
-  const LIFT = 2.85, CAR_TRIM = 1 / 1.8;
+  // The guard's output limits rise with it ("Keep the guard, raise its
+  // limit with the volume"): GUARD_LIFT below.
+  const LIFT = 3.6, CAR_TRIM = 1 / 1.8;
   const ENGINE_BASE = 45, BUS_SPEED_SEMITONES = 2, SIZE_SEMITONES = 18, PULSE_HZ = [1.5, 9];  // 2x slower than first tried (owner, 2026-12-11)
   let engineVoices = new Map(), engineLoop = 0, unheardUntil = new WeakMap(), lastSpeed = new WeakMap(), brakingUntil = new WeakMap();
   function busLength() { try { return VEHICLE_LENGTH; } catch (e) { return 68; } }
@@ -1018,13 +1018,21 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // Firefox or Chromium. Normal play measured since (100 % volumes, 200 %
   // zoom, two minutes of a full network) reached 0.21 on the whole output
   // (one bus pulling away in the middle of the screen), so the whole
-  // output's limit (now RUNAWAY_RMS 0.3) cannot be low enough to catch a
+  // output's limit (then RUNAWAY_RMS 0.3) cannot be low enough to catch a
   // sound merely far too loud. Each part has a meter of its own as well,
   // tripping at PART_RUNAWAY: about three times the most it reached (music
   // 0.048, effects 0.089) and, for the pad, five times (0.006; it cannot
   // pass about 0.02, its eight voices all at their peak at once). The record
   // says which part it was.
-  const CEILING_KNEE = 0.5, CEILING_MAX = 0.7, RUNAWAY_RMS = 0.3, RUNAWAY_AGAIN_S = 30;
+  // The output's limits were set at a lift of 1.8 and rise with it (owner,
+  // 2026-12-24: "Keep the guard, raise its limit with the volume"): the
+  // runaway limit in proportion (0.3 at 1.8, 0.6 at 3.6: at 100 % volumes
+  // and 2x zoom on 5003 the most measured at 3.6 was 0.284, the margin the
+  // limit was set with). The ceiling as far as full scale lets it: its knee
+  // from 0.5 to 0.7, its top from 0.7 to 0.9. The part meters read before
+  // the lift, so they and PART_RUNAWAY are unchanged.
+  const GUARD_LIFT = LIFT / 1.8;
+  const CEILING_KNEE = 0.7, CEILING_MAX = 0.9, RUNAWAY_RMS = 0.3 * GUARD_LIFT, RUNAWAY_AGAIN_S = 30;
   const PART_RUNAWAY = { pad: 0.03, music: 0.15, effects: 0.27 };
   let loudChecks = {}, lastRunaway = -1e9, guardMuted = false, incident = null;
   // After healGains() puts a gain back, the meters still hold what played
@@ -2559,7 +2567,14 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // serves). And the mood: every waiting passenger's wait beyond that
   // headway, in headways, summed over the map (a stop no bus serves adds
   // nothing, so the empty map before the first route is calm).
+  // A wait counts from when the network first reached every place (the
+  // game's passengerServiceStartMs; owner, 2026-12-23): until then nobody
+  // has waited, since no route yet does not mean no bus will come.
   const UNSERVED_WAIT_MIN = 10;
+  function serviceStartMinutes() {
+    let ms; try { ms = passengerServiceStartMs(); } catch (e) { return -Infinity; }
+    return ms === null ? Infinity : ms / 1000 / PAD_SECONDS_PER_MIN;
+  }
   function watch() {
     const key = mapKeyNow();
     if (key !== mapKey) { mapKey = key; firstSeen = new Map(); resetReveal(); readClimate(); readTheme(); if (tierKey !== key) settled = false; }
@@ -2571,7 +2586,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       if (!(f > 0)) return;
       stopsOn(r.route).forEach(function(s) { headway[s] = Math.min(headway[s] || Infinity, 60 / f); });
     });
-    const nextSeen = new Map(), next = new Map();
+    const nextSeen = new Map(), next = new Map(), startMin = serviceStartMinutes();
     let overdue = 0;
     try {
       for (const stop in WAITING_TRAVELERS) {
@@ -2583,7 +2598,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
           let since = firstSeen.get(k);
           if (since === undefined) since = nowMin;
           nextSeen.set(k, since);
-          const w = Math.max(0, nowMin - since), rc = plannedContext(p, stop), h = rc && rc.frequency > 0 ? 60 / rc.frequency : headway[stop];
+          const w = Math.max(0, nowMin - Math.max(since, startMin)), rc = plannedContext(p, stop), h = rc && rc.frequency > 0 ? 60 / rc.frequency : headway[stop];
           if (w > longest) longest = w;
           if (h > 0) { served = true; const x = w / h; each[p.id] = x; if (x > worst) worst = x; if (x > 1) overdue += x - 1; }
           else each[p.id] = w / UNSERVED_WAIT_MIN;

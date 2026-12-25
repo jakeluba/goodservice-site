@@ -7,6 +7,19 @@
 // boards' forecast (maps/timetable-overlay.js), so a late bus still counts as
 // coming. The yardsticks are maps/happiness-yardsticks.js.
 //
+// Nobody judges before the network has reached every place once (owner,
+// 2026-12-23: passengers "shouldn't assume that the bus will not come, just
+// because there's no timetable yet"). Until then no one is sampled, no car
+// trip is counted and the meter stays at its neutral start; and a trip that
+// began before then is timed from then (the game's passengerServiceStartMs).
+// The meter used to fall to 0% happy before the first route, and the first
+// full network opened on a map of stops whose passengers were late already.
+// Nor is a passenger
+// judged from a stop they are about to leave: one who has yet to hear of a
+// timetable change that gives their trip a better stop (the game's news
+// delay) is not sampled until they have looked. At the start that is
+// everyone the first network finds at the wrong stop of their place.
+//
 // At each quarter of a simulated minute every waiting passenger is sampled.
 // The late share is the share of passengers seen waiting in the last WINDOW
 // simulated minutes who were late at some moment in them, so a city whose
@@ -63,6 +76,12 @@
   let lateAtStop = new Map();
   let lastShare = null, smoothShare = START, smoothAt = null;
 
+  // The game clock when the passengers began to judge, null before that.
+  function serviceStartMs() { return typeof passengerServiceStartMs === "function" ? passengerServiceStartMs() : -Infinity; }
+  // A passenger who has yet to hear of a timetable change that gives their
+  // trip a better stop (the game's PENDING_STOP_LOOKS, newsDelayMs) is not
+  // judged from the stop they are about to leave.
+  function awaitsNews(t) { return typeof PENDING_STOP_LOOKS !== "undefined" && PENDING_STOP_LOOKS.has(t.id); }
   function yardsticks() {
     const all = window.GOOD_SERVICE_HAPPINESS_YARDSTICKS;
     return all && mapId != null ? all[String(mapId)] || null : null;
@@ -118,15 +137,17 @@
   }
   function sample(now) {
     const yard = yardsticks(), clock = simClockMinutes(), nowMs = gameClockMs(), msPerMin = PAD_SECONDS_PER_MIN * 1000;
+    const startMs = serviceStartMs();
     const atStop = new Map();
     for (const stop of Object.keys(WAITING_TRAVELERS)) {
       for (const t of WAITING_TRAVELERS[stop] || []) {
         if (!t || t.reserved || !Number.isFinite(t.spawnedAt)) continue;
         const origin = t.originPlace || t.tripOrigin;
         if (!origin || !t.destPlace) continue;
+        if (awaitsNews(t)) continue;
         let s = seen.get(t.id);
         if (!s || s.stop !== stop) { s = { stop: stop, last: now, lastLate: -Infinity }; seen.set(t.id, s); }
-        const proj = projected(stop, t.destPlace, clock, now, (nowMs - t.spawnedAt) / msPerMin);
+        const proj = projected(stop, t.destPlace, clock, now, (nowMs - Math.max(t.spawnedAt, startMs)) / msPerMin);
         const y = yard[origin + "|" + t.destPlace];
         const late = proj === null || (Number.isFinite(y) && proj > y + SLACK);
         s.last = now;
@@ -166,7 +187,7 @@
     // Whether this map can be judged: it has yardsticks.
     available: function () { if (mapId !== (typeof currentMapId === "function" ? currentMapId() : null)) reset(); return !!yardsticks(); },
     update: function () {
-      if (!api.available()) return;
+      if (!api.available() || serviceStartMs() === null) return;
       const now = simClockAbsoluteMinutes();
       if (now + 1e-9 >= nextSample) { nextSample = now + SAMPLE; sample(now); }
       smooth(now);
@@ -182,7 +203,7 @@
     // A car trip from `origin` (maps/private-car-traffic.js chooseCar): its
     // pair's bus share now, and the share at a given trip time.
     noteCarTrip: function (origin, dest, share, shareAtMinutes) {
-      if (!origin || !api.available()) return;
+      if (!origin || !api.available() || serviceStartMs() === null) return;
       const y = yardsticks()[origin + "|" + dest];
       if (!Number.isFinite(y)) return;
       const expected = shareAtMinutes(y + SLACK);
@@ -202,7 +223,8 @@
      over the line until every place has been served on time, then "passed"; the good colour at or over the line, the bad
      colour under it with "pass at 95%". Shown from the moment the map opens
      (owner, 2026-12-23; it used to wait for the first route), neutral until
-     someone waits; hidden only on a map without yardsticks. Text first, so
+     someone is judged, which is not before the network has reached every
+     place once; hidden only on a map without yardsticks. Text first, so
      colour is never the only cue. */
   const PASS_AT = 100 - LINE;
   let meter = null, shownText = null;
@@ -249,7 +271,8 @@
     const late = st ? (st.share === null ? smoothShare : st.share) : null;
     let spoken = "";
     if (late !== null) {
-      spoken = (st.share === null ? "Nobody waiting yet, " : pct(100 - late) + "% passengers happy, ") +
+      spoken = (st.share !== null ? pct(100 - late) + "% passengers happy, " :
+        serviceStartMs() === null ? "No network reaches every place yet, " : "Nobody waiting yet, ") +
         (st.passed ? "passed" : late <= LINE + 1e-9 ? "keep it up" : "pass at " + PASS_AT + "%");
     }
     const key = spoken + "|" + (late !== null ? position(late).toFixed(3) : "");

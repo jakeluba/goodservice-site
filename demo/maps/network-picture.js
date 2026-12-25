@@ -1,16 +1,20 @@
-/* The network picture (owner, 2026-12-23; DECISIONS.md): the player's network
- * as a picture without the interface, to look at and to save.
+/* The network picture (owner, 2026-12-23 and 2026-12-24; DECISIONS.md): the
+ * player's network as a poster without the interface, to look at and to save.
  *
- * A rail button opens a full-window dialog. The picture is the schematic
- * view's own drawing (maps/schematic-mode.js: the route lines, arrows and
- * stops, with the place names) over the map's baked overview under the same
- * dark veil the zoom blend uses, and a caption: the game's name, the level
- * and the score. It is drawn on a canvas of its own, never from the screen,
- * so the panels, the camera and the window's size do not matter.
+ * Once the map is passed, a camera button beside Next opens a full-window dialog (the
+ * rail had one too until the owner found it unnecessary, 2026-12-24). The
+ * poster is a portrait sheet: the map's baked
+ * overview with its colour taken out and darkened, so that only the routes
+ * carry colour; the route lines, bold, laid by the game's own lane rules
+ * (routeSeparatedGeometry) at the poster's width; a light dot where a route
+ * serves a stop and a bar where routes share one; the place names in one
+ * quiet colour, moved clear of the lines; and a title block with the level,
+ * the result, three plain facts and the route colours. No stop codes, no
+ * arrows, no stops left unserved. It is drawn on a canvas of its own from the
+ * network itself, never from the screen, so the panels, the camera, the
+ * window's size and the view shown do not matter.
  *
- * The schematic drawing exists only while that view is shown, so the view is
- * switched to it behind the dialog for the moment the picture is taken, and
- * back. Display only: nothing here touches routes, scoring or the simulation.
+ * Display only: nothing here touches routes, scoring or the simulation.
  *
  * Opened from a file (file://), the browser lets a page show a canvas that
  * holds a picture read from disk, here the map's overview, but not turn it
@@ -21,15 +25,19 @@
 (function() {
   "use strict";
   if (typeof document === "undefined") return;
-  const BG = "#111310", VEIL = 0.72;        // the zoom blend's veil (BASE_VEIL_OPACITY)
-  const LONG_SIDE = 1800;                   // the map's longer side in the picture, px
-  const MAX_SCALE = 2;                      // px per map unit at most (a small map stays crisp, not huge)
-  const SVG_NS = "http://www.w3.org/2000/svg";
-  let dialog = null, blobUrl = null, blob = null, taking = false;
+  const BG = "#111310", INK = "#f2efe7", MUTED = "#a1a69c", RULE = "#3a4037", GOLD = "#ddb44f";
+  // The sheet, in its own pixels: 1600 wide, the map in a field of 1380 at
+  // most 1.25 times as high, a margin of 110 around.
+  const SHEET_W = 1600, MARGIN = 110, FIELD = SHEET_W - 2 * MARGIN, FIELD_MAX_H = Math.round(FIELD * 1.25);
+  const TITLE_GAP = 70, TITLE_H = 250, FOOT = 60;
+  const LINE = 14, CASING = 3, LANE = LINE + 2 * CASING, CORNER = 16;   // a route line, its dark edge, lane to lane
+  const DOT = 4.6, NAME = 21;               // a stop's dot (radius), a place name's size
+  const CITY_DIM = 0.38;                    // how far the grey city is darkened towards the sheet
+  let dialog = null, blobUrl = null, blob = null, taking = 0, laid = null;
   // Each showing of the dialog has a number; closing it moves the number on,
   // so a picture still being drawn for a dialog since closed is thrown away
   // (review of #496: it filled the closed dialog and enabled Save).
-  let showing = 0, again = false;
+  let showing = 0;
 
   function css() {
     if (document.getElementById("networkPictureCss")) return;
@@ -50,7 +58,21 @@
       "border:1px solid var(--border,#3a4037);border-radius:0;cursor:pointer;white-space:nowrap;flex:none}",
       "#networkPicture button.primary{background:var(--accent,#ddb44f);border-color:var(--accent,#ddb44f);color:#1a1a1a}",
       "#networkPicture button:disabled{opacity:.5;cursor:default}",
-      "#networkPictureBtn svg{width:16px;height:16px;display:block;margin:auto}",
+      // Beside Next once the map is passed: a quiet square with a camera (owner,
+      // 2026-12-25). The panel is a column, so the button is drawn up into
+      // Next's row and Next leaves it the room.
+      "#networkPicturePassBtn{display:flex;align-items:center;justify-content:center;flex:none;align-self:flex-end;box-sizing:border-box;",
+      "width:var(--ui-control-size,36px);height:var(--ui-control-size,36px);margin:calc(-12px - var(--ui-control-size,36px)) 14px 12px 0;padding:0;",
+      "border:1px solid var(--border,#3a4037);border-radius:0;background:transparent;color:var(--text,#f2efe7);cursor:pointer}",
+      "#networkPicturePassBtn[hidden]{display:none}",
+      "#networkPicturePassBtn:hover,#networkPicturePassBtn:focus-visible{border-color:var(--accent,#ddb44f)}",
+      "#networkPicturePassBtn svg{width:var(--ui-symbol-size,18px);height:var(--ui-symbol-size,18px);flex:none}",
+      "#layoutTopHud.has-picture #nextLevelBtn{margin-right:calc(22px + var(--ui-control-size,36px))!important}",
+      "#layoutTopHud.has-notes #networkPicturePassBtn{order:-2}",
+      // A phone held upright lays the panel out as a grid: both stand in Next's row.
+      "@media (orientation:portrait) and (max-width:600px){",
+      "#layoutTopHud.has-picture #nextLevelBtn{margin-right:64px!important}",
+      "#layoutTopHud #networkPicturePassBtn{grid-column:1 / -1;grid-row:2;justify-self:end;align-self:stretch;width:44px;height:auto;margin:8px 12px 8px 0}}",
     ].join("");
     document.head.appendChild(style);
   }
@@ -66,13 +88,16 @@
       '<div class="np-foot"><span class="np-note np-why" role="status"></span><button type="button" class="primary" id="networkPictureSave" disabled>Save image</button></div>';
     dialog.querySelector("#networkPictureClose").onclick = close;
     dialog.querySelector("#networkPictureSave").onclick = save;
-    dialog.addEventListener("close", release);
+    // Escape closes it without close() below: the number moves on at once all
+    // the same. The close event comes a moment after the closing, and the
+    // dialog may be open again by then, with a picture of its own on the way.
+    dialog.addEventListener("cancel", function() { showing++; });
+    dialog.addEventListener("close", function() { if (!dialog.open) release(); });
     document.body.appendChild(dialog);
     return dialog;
   }
   // A closed dialog holds no picture and offers none to save, whether it
-  // was closed before the picture came or after. (The close event comes a
-  // moment after the closing: the dialog may be open again by then.)
+  // was closed before the picture came or after.
   function release() {
     showing++;
     if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
@@ -84,6 +109,7 @@
   }
   function close() {
     if (!dialog || !dialog.open) return;
+    showing++;
     if (typeof dialog.close === "function") dialog.close(); else { dialog.removeAttribute("open"); release(); }
   }
   function note(text) {
@@ -98,13 +124,6 @@
       step();
     });
   };
-  const shown = function() { return typeof window.schematicViewShown === "function" && window.schematicViewShown(); };
-  async function until(test, ms) {
-    const end = performance.now() + ms;
-    while (!test()) { if (performance.now() > end) return false; await frames(1); }
-    return true;
-  }
-
   // The map's extent in map units: the bake's tiles, or else what the map draws.
   function mapBox() {
     const under = document.getElementById("mapUnderlay");
@@ -114,124 +133,324 @@
     return { x: b.x, y: b.y, w: b.width, h: b.height, under: null };
   }
 
-  // The schematic drawing as a picture of its own: a copy whose every shape
-  // carries its computed paint, with the widths the screen gives in pixels
-  // (non-scaling strokes) turned into map units.
-  const PAINT = ["fill", "stroke", "opacity", "fill-opacity", "stroke-opacity", "stroke-linejoin", "stroke-linecap", "stroke-miterlimit"];
-  function overlayPicture(box, k) {
-    const overlay = document.getElementById("mapSchematicTransit");
-    if (!overlay) return Promise.resolve(null);
-    const ctm = overlay.getScreenCTM(), s = ctm ? ctm.a : 1;
-    const copy = document.createElementNS(SVG_NS, "svg");
-    copy.setAttribute("xmlns", SVG_NS);
-    copy.setAttribute("viewBox", [box.x, box.y, box.w, box.h].join(" "));
-    copy.setAttribute("width", Math.round(box.w * k)); copy.setAttribute("height", Math.round(box.h * k));
-    const walk = function(from, to) {
-      Array.from(from.children).forEach(function(el) {
-        const cs = getComputedStyle(el);
-        if (cs.display === "none" || cs.visibility === "hidden") return;
-        const c = document.createElementNS(SVG_NS, el.tagName);
-        Array.from(el.attributes).forEach(function(a) { if (a.name !== "class" && a.name !== "style" && a.name !== "id") c.setAttribute(a.name, a.value); });
-        if (el.tagName !== "g") {
-          PAINT.forEach(function(p) { c.setAttribute(p, cs.getPropertyValue(p)); });
-          const fixed = cs.getPropertyValue("vector-effect") === "non-scaling-stroke", unit = fixed ? 1 / s : 1;
-          c.setAttribute("stroke-width", (parseFloat(cs.strokeWidth) || 0) * unit);
-          const dash = cs.strokeDasharray;
-          if (dash && dash !== "none") c.setAttribute("stroke-dasharray", dash.split(/[\s,]+/).map(function(v) { return parseFloat(v) * unit; }).join(" "));
-          c.removeAttribute("vector-effect");
-        } else if (cs.opacity !== "1") c.setAttribute("opacity", cs.opacity);
-        to.appendChild(c);
-        walk(el, c);
-      });
-    };
-    walk(overlay, copy);
-    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)], { type: "image/svg+xml" }));
-    return new Promise(function(done) {
-      const img = new Image();
-      img.onload = function() { URL.revokeObjectURL(url); done(img); };
-      img.onerror = function() { URL.revokeObjectURL(url); done(null); };
-      img.src = url;
-    });
-  }
-
-  // The place names and stop codes, where the schematic view has laid them
-  // out and at the size it shows them, as the lines are: the picture is the
-  // player's own schematic view, heavier on a phone than on a desk (sizing a
-  // phone's for a desk left its names far from their stops and its arrows huge).
-  function labels(box, k) {
-    const map = document.getElementById("map"), m = map.getScreenCTM(), out = [];
-    const wrap = document.getElementById("mapWrap");
-    if (!m || (wrap && wrap.classList.contains("map-labels-off"))) return out;
-    document.querySelectorAll("#mapLabels text").forEach(function(t) {
-      const cs = getComputedStyle(t), text = t.textContent;
-      if (!text || cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0) return;
-      const r = t.getBoundingClientRect();
-      if (!r.width || !r.height) return;
-      const own = t.getScreenCTM(), px = (own ? own.a : m.a) / m.a * k, sw = parseFloat(cs.strokeWidth);
-      out.push({
-        text: text,
-        // The rectangle on screen, back to map units, into the picture.
-        x: ((r.left + r.width / 2 - m.e) / m.a - box.x) * k, y: ((r.top + r.height / 2 - m.f) / m.d - box.y) * k,
-        w: r.width / m.a * k, h: r.height / m.d * k,
-        font: cs.fontWeight + " " + (parseFloat(cs.fontSize) * px).toFixed(2) + "px " + cs.fontFamily,
-        fill: cs.fill, stroke: cs.stroke && cs.stroke !== "none" && sw > 0 ? cs.stroke : null, line: sw * px,
-      });
-    });
-    return out;
-  }
-  function drawLabels(ctx, list) {
-    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "miter";
-    list.forEach(function(l) {
-      ctx.font = l.font;
-      if (l.stroke) { ctx.lineWidth = l.line; ctx.strokeStyle = l.stroke; ctx.strokeText(l.text, l.x, l.y); }
-      ctx.fillStyle = l.fill; ctx.fillText(l.text, l.x, l.y);
-    });
-  }
-
   function captionParts() {
-    let level = "", score = "";
+    let level = "", score = "", tier = "";
     try { level = levelLabelText(); } catch (_) {}
     const el = document.getElementById("scorePercent");
     if (el && el.style.display !== "none") score = ((el.innerText || "").replace(/\s+/g, "").match(/^\d+(\.\d)?%/) || [""])[0];
-    return { level: level, score: score };
+    const t = document.getElementById("scoreTier");
+    if (t) tier = (/\btier-(gold|silver|pass)\b/.exec(t.className) || ["", ""])[1];
+    return { level: level, score: score, tier: tier };
   }
   function fileName() {
     const level = captionParts().level.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     return "good-service" + (level ? "-" + level : "") + ".png";
   }
+  function says() {
+    const p = captionParts();
+    return "Your network: " + [p.level, p.tier === "pass" ? "passed" : p.tier, p.score].filter(Boolean).join(", ");
+  }
 
-  async function compose() {
+  // A route on the poster runs down the middle of its road, whichever lane
+  // the bus takes: out and back along a road is one line, and the routes of
+  // a road make one bundle (drawn lane by lane, at this width, the two
+  // directions' bundles lay over each other). The path is the route's tiles
+  // run by run, each straight run moved to the middle of the road it is on,
+  // as steps of half a tile so that routes sharing a road share its steps.
+  const MAX_ROAD = 8;                       // tiles across at most: further than that is the cross street
+  function roadMiddle(c, r, along) {
+    const road = function(n) { return surfaceTypeAt(along ? c : c + n, along ? r + n : r) === SURFACE_ROAD; };
+    let lo = 0, hi = 0;
+    while (lo > -MAX_ROAD - 1 && road(lo - 1)) lo--;
+    while (hi < MAX_ROAD + 1 && road(hi + 1)) hi++;
+    return hi - lo + 1 > MAX_ROAD ? null : (along ? r : c) + (lo + hi) / 2;
+  }
+  function centreline(tiles) {
+    const n = tiles.length, closed = n > 2 && tiles[0][0] === tiles[n - 1][0] && tiles[0][1] === tiles[n - 1][1];
+    const steps = [];
+    for (let i = 0; i + 1 < n; i++) steps.push([tiles[i + 1][0] - tiles[i][0], tiles[i + 1][1] - tiles[i][1]]);
+    if (!steps.length || steps.some(function(d) { return Math.abs(d[0]) + Math.abs(d[1]) !== 1; })) return null;
+    const same = function(a, b) { return a[0] === b[0] && a[1] === b[1]; }, m = steps.length;
+    // A loop is read from one of its corners, so that no run is cut in two.
+    let start = 0;
+    if (closed) { while (start < m && same(steps[start], steps[(start + m - 1) % m])) start++; if (start === m) return null; }
+    const runs = [];
+    for (let j = 0; j < m; j++) {
+      const i = (start + j) % m, d = steps[i], last = runs[runs.length - 1];
+      if (last && same(last.d, d)) last.tiles.push(tiles[i + 1]); else runs.push({ d: d, tiles: [tiles[i], tiles[i + 1]] });
+    }
+    runs.forEach(function(run) {
+      const along = run.d[0] !== 0;          // travelling along x: the road is measured across, in y
+      const mids = run.tiles.map(function(t) { return roadMiddle(t[0], t[1], along); }).filter(function(v) { return v !== null; }).sort(function(a, b) { return a - b; });
+      run.along = along;
+      run.mid = mids.length ? mids[Math.floor((mids.length - 1) / 2)] : run.tiles[0][along ? 1 : 0];
+    });
+    const point = function(run, t) { return run.along ? [t[0], run.mid] : [run.mid, t[1]]; };
+    const turn = function(a, b) {             // where run a hands over to run b
+      if (a.along !== b.along) return [a.along ? b.mid : a.mid, a.along ? a.mid : b.mid];
+      return point(a, a.tiles[a.tiles.length - 1]);
+    };
+    const corners = [];
+    if (!closed) corners.push(point(runs[0], runs[0].tiles[0]));
+    for (let j = 0; j + 1 < runs.length; j++) corners.push(turn(runs[j], runs[j + 1]));
+    if (closed) corners.push(turn(runs[runs.length - 1], runs[0])); else corners.push(point(runs[runs.length - 1], runs[runs.length - 1].tiles[runs[runs.length - 1].tiles.length - 1]));
+    if (closed) corners.push(corners[0]);
+    const edges = [];
+    let at = corners[0];
+    corners.slice(1).forEach(function(to) {
+      [0, 1].forEach(function(axis) {
+        while (at[axis] !== to[axis]) {
+          const next = at.slice(); next[axis] += to[axis] > at[axis] ? 0.5 : -0.5;
+          edges.push({ u: at, v: next }); at = next;
+        }
+      });
+    });
+    return edges;
+  }
+
+  // The routes as lines on the sheet: each a list of points, its corners
+  // rounded, and whether it closes. `to` turns a map point into a sheet point.
+  function routeLines(k, to) {
+    let list = [], geometry = [];
+    try {
+      list = routes.filter(function(r) { return r && r.route && r.route.edges && r.route.edges.length; });
+      // Laid by the game's own lane rules, on the middles of the roads.
+      geometry = routeSeparatedGeometry(list.map(function(r) {
+        let edges = null;
+        try { edges = centreline(r.route.tileSeq || []); } catch (_) {}
+        return { route: { edges: edges && edges.length ? edges : r.route.edges } };
+      }), LANE / k);
+    } catch (_) { return []; }
+    return geometry.map(function(item, i) {
+      const pts = [];
+      const add = function(x, y) {
+        const q = to(x, y), last = pts[pts.length - 1];
+        if (!last || Math.hypot(q[0] - last[0], q[1] - last[1]) > 0.01) pts.push(q);
+      };
+      (item.segments || []).forEach(function(s) { add(s.x1, s.y1); add(s.x2, s.y2); });
+      const closed = pts.length > 3 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 0.5;
+      if (closed) pts.pop();
+      return { route: list[i], colour: list[i].color, pts: rounded(straightened(pts, closed), closed), closed: closed };
+    }).filter(function(l) { return l.pts.length > 1; });
+  }
+  // Without the points that lie on a straight run.
+  function straightened(pts, closed) {
+    const n = pts.length;
+    return pts.filter(function(p, i) {
+      if (!closed && (i === 0 || i === n - 1)) return true;
+      const a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
+      return Math.abs((p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0])) > 0.01;
+    });
+  }
+  // Each corner replaced by a short curve, as points: the same list is drawn,
+  // measured for the stops and kept clear of the names.
+  function rounded(pts, closed) {
+    const n = pts.length, out = [];
+    if (n < 3) return pts.slice();
+    for (let i = 0; i < n; i++) {
+      const p = pts[i];
+      if (!closed && (i === 0 || i === n - 1)) { out.push(p); continue; }
+      const a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
+      const la = Math.hypot(a[0] - p[0], a[1] - p[1]), lb = Math.hypot(b[0] - p[0], b[1] - p[1]);
+      const r = Math.min(CORNER, la / 2, lb / 2);
+      const s = [p[0] + (a[0] - p[0]) / la * r, p[1] + (a[1] - p[1]) / la * r], e = [p[0] + (b[0] - p[0]) / lb * r, p[1] + (b[1] - p[1]) / lb * r];
+      for (let t = 0; t <= 6; t++) {
+        const u = t / 6, v = 1 - u;
+        out.push([v * v * s[0] + 2 * v * u * p[0] + u * u * e[0], v * v * s[1] + 2 * v * u * p[1] + u * u * e[1]]);
+      }
+    }
+    return out;
+  }
+  function eachSegment(line, fn) {
+    const n = line.pts.length;
+    for (let i = 0; i < (line.closed ? n : n - 1); i++) fn(line.pts[i], line.pts[(i + 1) % n]);
+  }
+  function nearestOn(line, x, y) {
+    let best = null;
+    eachSegment(line, function(a, b) {
+      const dx = b[0] - a[0], dy = b[1] - a[1], len2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / len2));
+      const q = [a[0] + dx * t, a[1] + dy * t], d = Math.hypot(q[0] - x, q[1] - y);
+      if (!best || d < best.d) best = { x: q[0], y: q[1], d: d };
+    });
+    return best;
+  }
+  // Points every few pixels along the lines: what a name must stay clear of.
+  function samples(lines) {
+    const out = [];
+    lines.forEach(function(line) {
+      eachSegment(line, function(a, b) {
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]), steps = Math.max(1, Math.ceil(len / 6));
+        for (let i = 0; i <= steps; i++) out.push([a[0] + (b[0] - a[0]) * i / steps, a[1] + (b[1] - a[1]) * i / steps]);
+      });
+    });
+    return out;
+  }
+
+  // Where the routes stop: for each stop a route serves, the point of that
+  // route's line beside it. A stop two routes serve gets one mark across them.
+  function stopMarks(lines, to, k) {
+    const byStop = {};
+    lines.forEach(function(line) {
+      let ids = [];
+      try { ids = stopsOn(line.route.route); } catch (_) {}
+      Array.from(new Set(ids)).forEach(function(id) {
+        let rect = null;
+        try { rect = stopFootprintRect(id); } catch (_) {}
+        if (!rect) return;
+        const c = to(rect.cx, rect.cy), q = nearestOn(line, c[0], c[1]);
+        if (q && q.d < 2.5 * TILE * k) (byStop[id] = byStop[id] || []).push(q);
+      });
+    });
+    return Object.keys(byStop).map(function(id) { return byStop[id]; });
+  }
+
+  // The place names: each at the middle of its place's stops, or the nearest
+  // spot beside that where it covers no line, no stop and no other name.
+  function placeNames(ctx, to, lines, marks, field) {
+    let places = {}, ids = { names: {}, places: {} };
+    try { places = GRAPH.places || {}; ids = compactDisplayIds(); } catch (_) { return []; }
+    const wanted = [];
+    Object.keys(places).forEach(function(place) {
+      const rects = (places[place] || []).map(function(stop) { try { return stopFootprintRect(stop); } catch (_) { return null; } }).filter(Boolean);
+      const text = String(ids.names[place] || ids.places[place] || place).toUpperCase();
+      if (!rects.length || !text) return;
+      const c = to(rects.reduce(function(s, r) { return s + r.cx; }, 0) / rects.length, rects.reduce(function(s, r) { return s + r.cy; }, 0) / rects.length);
+      wanted.push({ text: text, x: c[0], y: c[1], w: ctx.measureText(text).width, h: NAME });
+    });
+    wanted.sort(function(a, b) { return a.y - b.y || a.x - b.x; });
+    const dots = samples(lines), keep = LINE / 2 + CASING + 5, placed = [];
+    marks.forEach(function(m) { m.forEach(function(q) { dots.push([q.x, q.y]); }); });
+    const free = function(x, y, w, h) {
+      if (x < field.x - MARGIN * 0.45 || x + w > field.x + field.w + MARGIN * 0.45 || y < field.y - MARGIN * 0.5 || y + h > field.y + field.h + 24) return false;
+      for (const p of placed) if (x < p.x + p.w + 10 && p.x < x + w + 10 && y < p.y + p.h + 5 && p.y < y + h + 5) return false;
+      for (const q of dots) if (q[0] > x - keep && q[0] < x + w + keep && q[1] > y - keep && q[1] < y + h + keep) return false;
+      return true;
+    };
+    // Below, above, right, left, then the corners, each a little further out.
+    const sides = [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [-1, 1], [1, -1], [-1, -1]];
+    wanted.forEach(function(n) {
+      let at = null;
+      for (let d = 0; d <= 130 && !at; d += 13) {
+        for (const s of sides) {
+          const cx = n.x + s[0] * (d + (s[0] ? n.w / 2 : 0)), cy = n.y + s[1] * (d + (s[1] ? n.h / 2 : 0));
+          if (free(cx - n.w / 2, cy - n.h / 2, n.w, n.h)) { at = [cx, cy]; break; }
+          if (d === 0) break;
+        }
+      }
+      if (!at) return;                       // no room near its place: a name on a line is worse than none
+      n.x = at[0]; n.y = at[1]; n.placed = true;
+      placed.push({ x: n.x - n.w / 2, y: n.y - n.h / 2, w: n.w, h: n.h });
+    });
+    return wanted.filter(function(n) { return n.placed; });
+  }
+
+  const spaced = function(ctx, px) { try { ctx.letterSpacing = px + "px"; } catch (_) {} };
+  const count = function(n, one) { return n + " " + one + (n === 1 ? "" : one === "bus" ? "es" : "s"); };
+
+  // The overview is 14 px to a tile and the sheet shows a tile at 19 to 43:
+  // the bake's detail pictures (56 px to a tile, the ones the game shows
+  // zoomed in; maps/map-bake.js) are drawn over it, four at a time, each
+  // dropped once drawn. One that does not come leaves the overview there.
+  function sharpened(ctx, to, live) {
+    const chunks = Array.from(document.querySelectorAll(".city-baked-scenery [data-city-baked-detail] image")).filter(function(c) { return c.__bakeSrc && c.__bakeBox; });
+    let next = 0, over = false;         // over: the wait has ended, and nothing more is drawn under the lines
+    const one = function() {
+      if (over || next >= chunks.length || !live()) return Promise.resolve();
+      const c = chunks[next++], b = c.__bakeBox;
+      return new Promise(function(done) {
+        const img = new Image();
+        img.onload = function() {
+          const a = to(b.x, b.y).map(Math.round), z = to(b.x + b.w, b.y + b.h).map(Math.round);
+          if (!over && live()) ctx.drawImage(img, a[0], a[1], z[0] - a[0], z[1] - a[1]);
+          done();
+        };
+        img.onerror = done;
+        img.src = c.__bakeSrc;
+      }).then(one);
+    };
+    const all = Promise.all([one(), one(), one(), one()]);
+    return Promise.race([all, new Promise(function(done) { setTimeout(done, 12000); })]).then(function() { over = true; });
+  }
+
+  async function compose(live) {
     const box = mapBox();
     if (!(box.w > 0 && box.h > 0)) return null;
-    const k = Math.min(MAX_SCALE, LONG_SIDE / Math.max(box.w, box.h));
+    const k = Math.min(FIELD / box.w, FIELD_MAX_H / box.h);
     const mw = Math.round(box.w * k), mh = Math.round(box.h * k);
-    // The margin holds a name that runs past the map's edge (one beside an outer stop), up to a limit.
-    const names = labels(box, k);
-    const over = names.reduce(function(o, l) { return Math.max(o, l.w / 2 - l.x, l.x + l.w / 2 - mw, l.h / 2 - l.y, l.y + l.h / 2 - mh); }, 0);
-    const pad = Math.round(Math.min(mw * 0.12, Math.max(mw * 0.035, over + mw * 0.01))), foot = Math.round(Math.max(44, mw * 0.05));
+    const field = { x: Math.round((SHEET_W - mw) / 2), y: MARGIN, w: mw, h: mh };
+    const to = function(x, y) { return [field.x + (x - box.x) * k, field.y + (y - box.y) * k]; };
+    const family = (getComputedStyle(document.body).getPropertyValue("--display") || "").trim() || "sans-serif";
+    // The sheet's letters are the game's own; they are in use on the page, and asked for all the same.
+    try { await Promise.race([Promise.all(["500 21px ", "620 40px ", "700 92px "].map(function(f) { return document.fonts.load(f + family); })), new Promise(function(done) { setTimeout(done, 1500); })]); } catch (_) {}
     const canvas = document.createElement("canvas");
-    canvas.width = mw + 2 * pad; canvas.height = mh + pad + foot;
+    canvas.width = SHEET_W; canvas.height = MARGIN + mh + TITLE_GAP + TITLE_H + FOOT;
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = BG; ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.save(); ctx.translate(pad, pad);
-    ctx.beginPath(); ctx.rect(0, 0, mw, mh); ctx.clip();
+    // The city without its colour, darkened: by blending, which every
+    // browser's canvas does (a canvas filter is not everywhere).
     if (box.under && box.under.complete && box.under.naturalWidth) {
       ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(box.under, 0, 0, mw, mh);
-      ctx.globalAlpha = VEIL; ctx.fillStyle = BG; ctx.fillRect(0, 0, mw, mh); ctx.globalAlpha = 1;
+      ctx.drawImage(box.under, field.x, field.y, mw, mh);
+      await sharpened(ctx, to, live);
+      if (!live()) return null;
+      ctx.globalCompositeOperation = "saturation"; ctx.fillStyle = "#808080"; ctx.fillRect(field.x, field.y, mw, mh);
+      ctx.globalCompositeOperation = "source-over";
+      ctx.globalAlpha = CITY_DIM; ctx.fillStyle = BG; ctx.fillRect(field.x, field.y, mw, mh); ctx.globalAlpha = 1;
     }
-    const lines = await overlayPicture(box, k);
-    if (lines) ctx.drawImage(lines, 0, 0, mw, mh);
-    ctx.restore();
-    ctx.save(); ctx.translate(pad, pad); drawLabels(ctx, names); ctx.restore();
-    // The caption: the name left, the level and score right.
-    const parts = captionParts(), size = Math.round(foot * 0.34), y = pad + mh + foot / 2;
-    const family = getComputedStyle(document.body).getPropertyValue("--display") || "sans-serif";
-    ctx.textBaseline = "middle";
-    ctx.font = "620 " + size + "px " + family; ctx.fillStyle = "#f2efe7"; ctx.textAlign = "left";
-    ctx.fillText("Good Service", pad, y);
-    ctx.font = "500 " + size + "px " + family; ctx.fillStyle = "#a1a69c"; ctx.textAlign = "right";
-    ctx.fillText([parts.level, parts.score].filter(Boolean).join("  \u00b7  "), pad + mw, y);
+    // The lines, each over a dark edge so that neighbours and crossings read.
+    const lines = routeLines(k, to), marks = stopMarks(lines, to, k);
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    const trace = function(line) {
+      ctx.beginPath();
+      line.pts.forEach(function(p, i) { if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); });
+      if (line.closed) ctx.closePath();
+    };
+    lines.forEach(function(line) {
+      trace(line); ctx.strokeStyle = BG; ctx.lineWidth = LINE + 2 * CASING; ctx.stroke();
+      trace(line); ctx.strokeStyle = line.colour; ctx.lineWidth = LINE; ctx.stroke();
+    });
+    marks.forEach(function(m) {
+      if (m.length === 1) { ctx.beginPath(); ctx.arc(m[0].x, m[0].y, DOT, 0, 2 * Math.PI); ctx.fillStyle = INK; ctx.fill(); return; }
+      // The two points furthest apart: the bar runs across every line between them.
+      let a = m[0], b = m[1], far = -1;
+      m.forEach(function(p) { m.forEach(function(q) { const d = Math.hypot(p.x - q.x, p.y - q.y); if (d > far) { far = d; a = p; b = q; } }); });
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = BG; ctx.lineWidth = 2 * DOT + 7; ctx.stroke();
+      ctx.strokeStyle = INK; ctx.lineWidth = 2 * DOT + 2; ctx.stroke();
+    });
+    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = "500 " + NAME + "px " + family; spaced(ctx, 1.5);
+    const names = placeNames(ctx, to, lines, marks, field);
+    // What was laid where, for tools/check-network-picture.cjs.
+    laid = { sheet: [canvas.width, canvas.height], field: field, line: LINE, names: names, marks: marks,
+             lines: lines.map(function(l) { return { colour: l.colour, closed: l.closed, pts: l.pts }; }) };
+    names.forEach(function(n) {
+      ctx.lineJoin = "round"; ctx.strokeStyle = "rgba(17,19,16,.9)"; ctx.lineWidth = 5; ctx.strokeText(n.text, n.x, n.y);
+      ctx.fillStyle = "#d6d9d0"; ctx.fillText(n.text, n.x, n.y);
+    });
+    // The title block: the level and three plain facts left, the result right.
+    const parts = captionParts(), top = MARGIN + mh + TITLE_GAP, left = MARGIN, right = SHEET_W - MARGIN;
+    ctx.fillStyle = RULE; ctx.fillRect(left, top, FIELD, 2);
+    ctx.textBaseline = "alphabetic"; ctx.textAlign = "left"; spaced(ctx, 0);
+    ctx.fillStyle = INK; ctx.font = "700 92px " + family; ctx.fillText(parts.level || "Good Service", left - 4, top + 118);
+    if (lines.length) {
+      const buses = lines.reduce(function(s, l) { return s + (Number(l.route.buses) || 0); }, 0), stops = marks.length;
+      ctx.font = "500 27px " + family; ctx.fillStyle = MUTED; spaced(ctx, 0.5);
+      ctx.fillText([count(lines.length, "route"), count(buses, "bus"), count(stops, "stop")].join("  \u00b7  "), left, top + 170);
+      lines.forEach(function(l, i) { ctx.fillStyle = l.colour; ctx.fillRect(left + i * 94, top + 204, 84, 14); });
+    }
+    ctx.textAlign = "right";
+    if (parts.tier) {
+      let silver = "";
+      try { silver = getComputedStyle(document.documentElement).getPropertyValue("--silver").trim(); } catch (_) {}
+      ctx.fillStyle = parts.tier === "gold" ? GOLD : parts.tier === "silver" ? (silver || "#c8cdd0") : INK;
+      ctx.font = "700 40px " + family; spaced(ctx, 4);
+      ctx.fillText(parts.tier === "pass" ? "PASSED" : parts.tier.toUpperCase(), right, top + 84);
+    }
+    spaced(ctx, 0);
+    if (parts.score) { ctx.fillStyle = INK; ctx.font = "620 40px " + family; ctx.fillText(parts.score, right, top + (parts.tier ? 134 : 84)); }
+    if (parts.level) { ctx.fillStyle = MUTED; ctx.font = "620 25px " + family; spaced(ctx, 0.5); ctx.fillText("Good Service", right, top + 218); }
+    spaced(ctx, 0);
     return canvas;
   }
 
@@ -242,22 +461,11 @@
     d.querySelector(".np-why").textContent = "";
     note("Drawing the picture\u2026");
     if (!d.open) { if (typeof d.showModal === "function") d.showModal(); else d.setAttribute("open", ""); }
-    // Opened again while the last picture's view is still being put back:
-    // the dialog shows at once and the picture is drawn when that is done.
-    if (taking) { again = true; return; }
-    again = false;
-    taking = true;
     const mine = showing, live = function() { return mine === showing; };
-    const button = document.getElementById("schematicModeBtn");
-    const switched = !shown() && !!button;
-    const centre = switched && typeof window.mapViewCentre === "function" ? window.mapViewCentre() : null;
+    taking++;
     try {
-      await frames(1);                       // the dialog is on screen before the view changes behind it
-      if (switched) button.click();
-      const ok = await until(function() { return shown() || !live(); }, 3000);
-      if (!live()) return;
-      await frames(2);
-      const canvas = ok && live() ? await compose() : null;
+      await frames(1);                       // the dialog is on screen before the drawing starts
+      const canvas = live() ? await compose(live) : null;
       if (!live()) return;
       // A canvas that holds a picture read from disk may be shown, not exported.
       let made = null, shownOnly = false;
@@ -266,7 +474,7 @@
       if (!live()) return;                   // closed meanwhile: nothing is kept, nothing shown
       if (shownOnly) {
         canvas.setAttribute("role", "img");
-        canvas.setAttribute("aria-label", "Your network: " + [captionParts().level, captionParts().score].filter(Boolean).join(", "));
+        canvas.setAttribute("aria-label", says());
         const body = d.querySelector(".np-body");
         body.innerHTML = ""; body.appendChild(canvas);
         d.querySelector(".np-why").textContent = "The game is open from a file, so the picture cannot be saved here.";
@@ -276,7 +484,7 @@
       blob = made;
       blobUrl = URL.createObjectURL(blob);
       const img = new Image();
-      img.alt = "Your network: " + [captionParts().level, captionParts().score].filter(Boolean).join(", ");
+      img.alt = says();
       img.src = blobUrl;
       const body = d.querySelector(".np-body");
       body.innerHTML = ""; body.appendChild(img);
@@ -285,15 +493,7 @@
       console.error("network picture", err);
       if (live()) note("The picture could not be drawn.");
     } finally {
-      // Back to the view the player was in.
-      if (switched && shown()) {
-        button.click();
-        // Zooming back in is about the window's middle: on a phone that is
-        // not where the player had panned to.
-        if (centre) { await frames(2); if (!shown()) window.mapViewCentre(centre); }
-      }
-      taking = false;
-      if (again) { again = false; if (d.open) open(); }
+      taking--;
     }
   }
 
@@ -304,19 +504,43 @@
     document.body.appendChild(a); a.click(); a.remove();
   }
 
-  // At once, not on load: maps/layout-shell.js mounts the tool buttons then.
+  // A camera: the one symbol read as "a picture of this" without a word
+  // beside it (owner, 2026-12-25). The words are the description on hover.
+  const CAMERA = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="miter" aria-hidden="true"><path d="M1.5 4.5h3.2l1.2-2h4.2l1.2 2h3.2v9h-13z"/><circle cx="8" cy="8.8" r="2.7"/></svg>';
+  const SAYS = "A picture of your network to save";
+
+  // The way to the picture: a button that follows Next, there while Next is
+  // (owner, 2026-12-24). Next is moved into the score panel on load
+  // (maps/layout-shell.js) and others put their lines after it later
+  // (maps/lesson-debrief.js), so the button is made when Next first shows
+  // and keeps its place right after it.
   (function() {
-    const after = document.getElementById("timetableBtn") || document.getElementById("odBtn");
-    if (!after || document.getElementById("networkPictureBtn")) return;
-    css();
-    const b = document.createElement("button");
-    b.type = "button"; b.className = "icon-btn"; b.id = "networkPictureBtn";
-    b.setAttribute("aria-label", "Network picture"); b.title = "Network picture";
-    // A frame with a line across it.
-    b.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11"/><path d="M4 10.5h3.5v-5h4.5"/></svg>';
-    b.onclick = open;
-    after.insertAdjacentElement("afterend", b);
+    const next = document.getElementById("nextLevelBtn");
+    if (!next || typeof MutationObserver === "undefined") return;
+    let b = null;
+    const place = function() {
+      if (b && next.parentNode && next.nextElementSibling !== b) next.parentNode.insertBefore(b, next.nextSibling);
+    };
+    const sync = function() {
+      const on = next.style.display !== "none";
+      if (!b) {
+        if (!on) return;
+        css();
+        b = document.createElement("button");
+        b.type = "button"; b.id = "networkPicturePassBtn";
+        b.setAttribute("aria-label", "Network picture"); b.title = SAYS;
+        b.innerHTML = CAMERA;
+        b.onclick = open;
+        place();
+        new MutationObserver(place).observe(next.parentNode, { childList: true });
+      }
+      b.hidden = !on;
+      const hud = document.getElementById("layoutTopHud");
+      if (hud) hud.classList.toggle("has-picture", on);
+    };
+    new MutationObserver(sync).observe(next, { attributes: true, attributeFilter: ["style"] });
+    sync();
   })();
 
-  window.GoodServiceNetworkPicture = { open: open, close: close, taking: function() { return taking; }, blob: function() { return blob; } };
+  window.GoodServiceNetworkPicture = { open: open, close: close, taking: function() { return taking > 0; }, blob: function() { return blob; }, laid: function() { return laid; } };
 })();

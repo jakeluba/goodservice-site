@@ -389,11 +389,11 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=merge-20261224e"></script>
+<script src="maps/index.js?v=redrawclick-20261225b"></script>
 <script src="maps/progress.js?v=happy1-freemerge-20261215b"></script>
 <script src="maps/goals.js?v=panels-20261214a"></script>
 <script src="maps/happiness-yardsticks.js?v=med10-20261223a"></script>
-<script src="maps/passenger-happiness.js?v=passflag-20261224a"></script>
+<script src="maps/passenger-happiness.js?v=passflag-goodfaith-20261224b"></script>
 <script>
 
 // =====================================================================
@@ -6416,6 +6416,7 @@ async function loadLevel(idx) {
   OFFMAP_BUSES = [];
   // Happy passengers pass this map (maps/passenger-happiness.js): judged
   // from now; an edit later resets nothing.
+  SERVICE_START_MS = null;
   if (window.GoodServiceHappiness) window.GoodServiceHappiness.reset();
   lastRecordedTier = undefined;
   drawing = null;
@@ -8559,6 +8560,17 @@ let travelerIdCounter = 0;
 // alighting plan belongs to the old event graph.  A changed signature therefore
 // restarts only the visual simulation; the analytical score is unaffected.
 let travelerNetworkSignature = null;
+// When this map's passengers began to judge the service: the game clock
+// (gameClockMs) when a network first reached every place, null before it.
+// Until then nobody counts their wait: they trust a bus will come, and no
+// route yet does not mean none (owner, 2026-12-23; DECISIONS.md "Passengers
+// wait in good faith until the network reaches every place"). Set once a
+// map visit (computeScore), cleared at level load; an edit later changes
+// nothing. Read by the happiness pass (maps/passenger-happiness.js) and the
+// crowds' moods (maps/game-audio.js); nothing in the simulation or the
+// score reads it.
+let SERVICE_START_MS = null;
+function passengerServiceStartMs() { return SERVICE_START_MS; }
 // Async recompute bookkeeping -- see computeScore()'s own comment for
 // computeScoreToken. scoringNetworkSignature is the network signature the
 // CURRENTLY DISPLAYED score/PAR/lastFeasibleResult actually corresponds to;
@@ -9834,6 +9846,11 @@ async function computeScore() {
   const networkSig = activeNetworkSignature(active);
   const networkChanged = travelerNetworkSignature !== null && networkSig !== travelerNetworkSignature;
   travelerNetworkSignature = networkSig;
+  const coveredStops = new Set(active.flatMap(function(r){ return stopsOn(r.route); }));
+  const coveredPlaces = new Set(Object.keys(GRAPH.places).filter(function(p){ return GRAPH.places[p].some(function(s){ return coveredStops.has(s); }); }));
+  const missing = Object.keys(GRAPH.places).filter(function(p){ return !coveredPlaces.has(p); });
+  // The first network to reach every place: the passengers start judging.
+  if (SERVICE_START_MS === null && active.length && missing.length === 0) SERVICE_START_MS = gameClockMs();
   // An unfinished network's result, with its score when it has one.
   const withUnfinishedScore = async function(result) {
     const score = await scoreUnfinishedNetwork(active, networkSig, myToken, result);
@@ -9845,9 +9862,6 @@ async function computeScore() {
     scoringNetworkSignature = networkSig;
     return withUnfinishedScore({ status: "fleet_incomplete", freeBuses: freeBuses, returningBuses: retiringBusCount() });
   }
-  const coveredStops = new Set(active.flatMap(function(r){ return stopsOn(r.route); }));
-  const coveredPlaces = new Set(Object.keys(GRAPH.places).filter(function(p){ return GRAPH.places[p].some(function(s){ return coveredStops.has(s); }); }));
-  const missing = Object.keys(GRAPH.places).filter(function(p){ return !coveredPlaces.has(p); });
   if (missing.length > 0) {
     installUnscoredLiveTimetable(active, networkSig, myToken, networkChanged);
     scoringNetworkSignature = networkSig;
@@ -10839,8 +10853,9 @@ function routeArrowSpacing() {
 //  4. Where a route's lane changes on a straight, it shifts sideways
 //     gradually across the junction (half a tile each side), keeping the
 //     other end of each edge in lane so a turn there stays square.
-function routeSeparatedGeometry(allRoutesForLines) {
-  const gap = routeLaneOffsetPx();
+function routeSeparatedGeometry(allRoutesForLines, laneGap) {
+  // The network picture lays the same lines at its own width (maps/network-picture.js).
+  const gap = laneGap > 0 ? laneGap : routeLaneOffsetPx();
   function sameGridPoint(a,b) {
     return !!a && !!b && a[0]===b[0] && a[1]===b[1];
   }
@@ -15823,7 +15838,7 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/search-worker.js?v=merge-20261224d"></script>
 <script src="maps/network-search.js?v=restore-20261130a"></script>
 <script src="maps/timetable-overlay.js?v=boards-clock-20261223a"></script>
-<script src="maps/network-picture.js?v=picture-20261223e"></script>
+<script src="maps/network-picture.js?v=poster-20261225a"></script>
 <script src="maps/gold-pulse.js?v=goldpulse-20261224a"></script>
 <script>
 // Keep the fixed-height game inside the actually visible mobile viewport.
