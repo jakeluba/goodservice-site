@@ -6,11 +6,35 @@
    is ahead. Its network is never shown (owner).
 
    Its progress is saved every few seconds per map (localStorage,
-   goodService.freeRival.<mapId>), so a reload resumes it. */
+   goodService.freeRival.<mapId>), so a reload resumes it.
+
+   Ahead of the planner is a pass (owner, 2026-12-25: "Make beating the
+   planner count as a pass, but when planner overtakes again, pass is
+   reverted"): the player's best this visit under the planner's best, the
+   pass's sting, light and settled band (maps/game-audio.js,
+   maps/gold-pulse.js) and "· Pass" beside the minutes. It is taken back
+   only when the planner gets ahead of that best; level with it (it takes
+   the player's networks into its own pool) keeps the pass. */
 (function () {
   "use strict";
   const SAVE_EVERY_MS = 5000;
   let worker = null, mapId = null, rivalBest = null, lastPlayer = null, saveTimer = null, tickTimer = null, lastTick = 0;
+  // The pass: the player's best this visit, whether it is ahead, whether a
+  // pass was taken back (for the status line).
+  const LEAD = 0.005;
+  let visitBest = Infinity, passed = false, passLost = false, heldBest = null;
+  function judgePass() {
+    if (!Number.isFinite(rivalBest) || !Number.isFinite(visitBest)) return;
+    if (!passed && visitBest < rivalBest - LEAD) {
+      passed = true; passLost = false;
+      if (window.GoodServiceAudio) window.GoodServiceAudio.tier("pass");
+      if (window.GoodServiceGoldPulse) window.GoodServiceGoldPulse.tier("pass", mapId);
+    } else if (passed && rivalBest < visitBest - LEAD) {
+      passed = false; passLost = true;
+      if (window.GoodServiceAudio && window.GoodServiceAudio.untier) window.GoodServiceAudio.untier();
+      if (window.GoodServiceGoldPulse) window.GoodServiceGoldPulse.visit();
+    }
+  }
   const key = () => "goodService.freeRival." + mapId;
   function load() { try { return JSON.parse(localStorage.getItem(key()) || "null"); } catch (e) { return null; } }
   function save(state) { try { localStorage.setItem(key(), JSON.stringify(state)); } catch (e) {} }
@@ -22,6 +46,8 @@
     const best = document.getElementById("scoreBest"), status = document.getElementById("statusLine"), chip = document.getElementById("scoreChip");
     if (!best || typeof isFreePlay !== "function" || !isFreePlay()) return;
     best.textContent = Number.isFinite(rivalBest) ? "· planner " + rivalBest.toFixed(2) : "";
+    judgePass();
+    if (typeof setScoreTier === "function") setScoreTier(mapId, passed ? "pass" : null, true);
     const ahead = !!(lastPlayer && Number.isFinite(rivalBest) && lastPlayer.network === currentNetworkKey() && lastPlayer.avg < rivalBest - 0.005);
     // Saved progress: the best on this map, and whether the player got ahead
     // of the planner (it opens the next free map: maps/menu.js).
@@ -29,6 +55,8 @@
     if (ahead && status && chip && !quiet) {
       status.textContent = "Ahead of the planner by " + (rivalBest - lastPlayer.avg).toFixed(2) + " min.";
       chip.className = "score-chip ok";
+    } else if (passLost && !passed && status && !quiet) {
+      status.textContent = "The planner got ahead again, by " + (visitBest - rivalBest).toFixed(2) + " min: the pass is lost until you beat it.";
     }
   }
   function currentNetwork() {
@@ -45,7 +73,7 @@
     worker = new Worker("maps/free-play-rival-worker.js?v=rival-20261213a");
     worker.onmessage = function (e) {
       const d = e.data || {};
-      if ((d.type === "best" || d.type === "status") && d.best) { rivalBest = d.best.avgTravelTime; show(); }
+      if ((d.type === "best" || d.type === "status") && d.best) { rivalBest = heldBest !== null ? heldBest : d.best.avgTravelTime; show(); }
       if (d.type === "status" || d.type === "best")
         save({ best: d.best, elite: d.elite, evaluated: d.evaluated, sinceBetter: d.sinceBetter, restarts: d.restarts, slow: d.slow, rng: d.rng });
       if (d.type === "error" && typeof console !== "undefined") console.error("Rival planner:", d.message);
@@ -69,6 +97,7 @@
     playerScored: function (avg) {
       if (!worker || !Number.isFinite(avg)) return;
       lastPlayer = { avg: avg, network: currentNetworkKey() };
+      visitBest = Math.min(visitBest, avg);
       try { worker.postMessage({ type: "player", network: currentNetwork(), avgTravelTime: avg }); } catch (e) {}
       show();
     },
@@ -78,9 +107,14 @@
     playerProgress: function (avg) {
       if (!Number.isFinite(avg)) return;
       lastPlayer = { avg: avg, network: currentNetworkKey() };
+      visitBest = Math.min(visitBest, avg);
       show(true);
     },
     best: function () { return rivalBest; },
+    // The pass (for the checks): passed, taken back, the best this visit.
+    pass: function () { return { passed: passed, lost: passLost, best: visitBest }; },
+    // For the checks: the planner's best held at v (null lets it go).
+    holdBest: function (v) { heldBest = Number.isFinite(v) ? v : null; if (heldBest !== null) rivalBest = heldBest; show(); },
     show: show
   };
   if (typeof window.addEventListener === "function") window.addEventListener("load", function () {

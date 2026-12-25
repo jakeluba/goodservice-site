@@ -94,9 +94,10 @@
     if (info && info.stops.length) {
       if (parts.length) parts.push([" \u00b7 next ", null]); else parts.push(["Next ", null]);
       info.stops.forEach(function(x, i) {
-        let code = x.stop;
-        try { code = compactStopId(x.stop); } catch (err) {}
-        parts.push([(i ? " \u00b7 " : "") + code, null]);
+        // By place, as everywhere (stopPlaceLabel; owner, 2026-12-25).
+        let name = x.stop;
+        try { name = stopPlaceLabel(x.stop, info.stops.map(function(y) { return y.stop; })); } catch (err) {}
+        parts.push([(i ? " \u00b7 " : "") + name, null]);
         if (x.expected !== null) parts.push([" ", null], [minuteText(x.expected), "text"]);
       });
     }

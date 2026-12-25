@@ -232,8 +232,9 @@
      happiness meter's, in the guide's sharp geometry). A shape, so
      colour-blind mode needs nothing more. Its side follows the map label
      size (--map-text-user-size), so it matches the labels at every zoom
-     (they change only slightly with it) and at phone size. It sits at the top of #mapDynamic, above buses, so a
-     dwelling bus never hides it, and is hidden with the waiting dots
+     (they change only slightly with it) and at phone size. It sits last in #mapDynamicTop, above buses, the
+     layover clocks and the map labels, so neither a dwelling bus nor a label
+     hides it, and is hidden with the waiting dots
      (PERF.waitingDots). It fades in briefly (not with reduced motion) and
      goes at once.
      It stands over the stop's latest caller (latestCaller), its tail at
@@ -356,8 +357,10 @@
       const v = svg && svg.style ? parseFloat(svg.style.getPropertyValue("--map-text-user-size")) : NaN;
       return v > 0 ? v : 9;
     }
+    // On #mapDynamicTop, with the layover clocks, above the map labels: a
+    // label never hides a bubble (2026-12-25).
     function ensureGroup() {
-      const dyn = document.getElementById("mapDynamic");
+      const dyn = document.getElementById("mapDynamicTop") || document.getElementById("mapDynamic");
       if (!dyn) return null;
       if (!group || group.parentNode !== dyn) {
         group = document.createElementNS(NS, "g");

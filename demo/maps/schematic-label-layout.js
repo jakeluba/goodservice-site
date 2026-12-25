@@ -1,4 +1,17 @@
-/* Schematic label placement. Visual-only: no gameplay or scoring state.
+/* Map label placement, in both views. Visual-only: no gameplay or scoring
+   state.
+
+   Since 2026-12-25 the realistic view is laid out too (owner: the clock or a
+   bubble should not hide under a map label, and the labels' placing looked
+   unaesthetic). There the things to keep clear of are the realistic stop
+   markers, route lines, waiting crowds and traffic lights; in both views
+   also the layover clocks and the patience bubbles, which count like text
+   (ICON_WEIGHT). Each label keeps two moves, one per view (data-label-moved,
+   data-schematic-moved), and the zoom blend draws the mix of the two at its
+   t. Clocks and bubbles come and go in play: a label is placed again when
+   one does, once things have rested (SETTLE_MS). A bubble moves over its
+   crowd as passengers jump, so while a stop has one its whole crowd, and
+   room above it, is kept clear, and the labels do not follow every jump.
 
    In schematic view the bright objects -- route lines, stop markers, the
    waiting-passenger queue beside each stop, and the labels -- must not cover
@@ -13,9 +26,8 @@
 
    Positions are worked out in screen pixels, because map text is sized in
    screen pixels: they are redone when the map is redrawn, when the view is
-   switched, and once a zoom or pan has come to rest (SETTLE_MS). Leaving schematic view puts every
-   label back where it was drawn. Other text (layover badges) is not moved,
-   and counts as an obstacle. */
+   switched, and once a zoom or pan has come to rest (SETTLE_MS). Other text
+   (layover badges) is not moved, and counts as an obstacle. */
 (function() {
   "use strict";
 
@@ -29,6 +41,9 @@
   const SLIGHT_COVER = 0.15;     // share of a label's area it may cover and still count as clear
   const CELL_PX = 24;            // spatial index cell
   const SETTLE_MS = 150;         // a zoom or pan at rest this long is redone
+  const ICON_WEIGHT = TEXT_WEIGHT; // covering a layover clock or a patience bubble
+  const BUBBLE_ROOM = 1.6;       // map-text sizes kept clear above a crowd with a bubble
+  const CROWD_PAD = 0.5;         // map-text sizes round a realistic crowd (the figures stand taller than their dots)
 
   window.addEventListener("load", function() {
     // After map-labels.js, schematic-mode.js and passenger-stop-layout.js.
@@ -43,18 +58,22 @@
     if (!wrap || !layer || !overlay) return;
 
     let queued = false, lastKey = "";
-    // The zoom blend moves the labels part way: each move is kept whole and
-    // drawn times the blend's t.
+    // Each label keeps its realistic move and its schematic move whole; the
+    // zoom blend draws the mix of the two at its t (0 in the realistic view).
     function schematic() { return wrap.classList.contains("zoom-blend"); }
     function blendFactor() {
-      return wrap.classList.contains("zoom-blend") && typeof window.zoomBlendT === "function" ? Number(window.zoomBlendT()) || 0 : 1;
+      return schematic() && typeof window.zoomBlendT === "function" ? Number(window.zoomBlendT()) || 0 : 0;
     }
     function drawMove(text) {
-      const k = blendFactor(), dx = Number(text.dataset.zbDx) * k, dy = Number(text.dataset.zbDy) * k;
-      text.setAttribute("transform", "translate(" + dx.toFixed(2) + "," + dy.toFixed(2) + ")");
+      const k = blendFactor(), d = text.dataset;
+      const dx = (Number(d.lbDx) || 0) * (1 - k) + (Number(d.zbDx) || 0) * k;
+      const dy = (Number(d.lbDy) || 0) * (1 - k) + (Number(d.zbDy) || 0) * k;
+      if (Math.abs(dx) < 0.005 && Math.abs(dy) < 0.005) text.removeAttribute("transform");
+      else text.setAttribute("transform", "translate(" + dx.toFixed(2) + "," + dy.toFixed(2) + ")");
     }
+    const MOVED = "text[data-schematic-moved],text[data-label-moved]";
     window.schematicLabelBlend = function() {
-      layer.querySelectorAll("text[data-schematic-moved]").forEach(drawMove);
+      layer.querySelectorAll(MOVED).forEach(drawMove);
     };
 
     function movable(text) {
@@ -68,11 +87,13 @@
       return origin && origin.classList && origin.classList.contains("stop-marker") ? origin : null;
     }
 
+    function forget(t, which) {
+      const d = t.dataset;
+      if (which !== "label") { delete d.zbDx; delete d.zbDy; t.removeAttribute("data-schematic-moved"); }
+      if (which !== "schematic") { delete d.lbDx; delete d.lbDy; t.removeAttribute("data-label-moved"); }
+    }
     function reset() {
-      layer.querySelectorAll("text[data-schematic-moved]").forEach(function(t) {
-        t.removeAttribute("transform");
-        t.removeAttribute("data-schematic-moved");
-      });
+      layer.querySelectorAll(MOVED).forEach(function(t) { forget(t); t.removeAttribute("transform"); });
     }
 
     // ---- Obstacles, in screen pixels -------------------------------------
@@ -168,18 +189,87 @@
       });
     }
 
-    function addQueues(index) {
-      if (!dyn || typeof window.waitingQueueBounds !== "function") return;
-      const ctm = dyn.getScreenCTM();
-      if (!ctm) return;
-      Object.keys(GRID_NODES || {}).forEach(function(id) {
+
+    // The realistic route lines: <line> segments, or the rounded paths that
+    // replace them (maps/index.js). Only what is near the screen.
+    function addRealRoutes(index, view) {
+      const near = view && grow(view, 40);
+      document.querySelectorAll("#map .route-line").forEach(function(el) {
+        if (el.classList.contains("route-draft-line") || getComputedStyle(el).display === "none") return;
+        const ctm = el.getScreenCTM();
+        if (!ctm) return;
+        let pts;
+        if (el.tagName.toLowerCase() === "line") {
+          pts = [[+el.getAttribute("x1"), +el.getAttribute("y1")], [+el.getAttribute("x2"), +el.getAttribute("y2")]];
+        } else pts = routePolyline(el.getAttribute("d"));
+        pts = pts.map(function(p) { return [ctm.a * p[0] + ctm.c * p[1] + ctm.e, ctm.b * p[0] + ctm.d * p[1] + ctm.f]; });
+        const half = (parseFloat(getComputedStyle(el).strokeWidth) || 2.5) * Math.hypot(ctm.a, ctm.b) / 2 + ROUTE_SAMPLE_PX / 2;
+        for (let k = 1; k < pts.length; k++) {
+          const a = pts[k - 1], b = pts[k];
+          if (near && (Math.max(a[0], b[0]) < near.x0 || Math.min(a[0], b[0]) > near.x1 ||
+                       Math.max(a[1], b[1]) < near.y0 || Math.min(a[1], b[1]) > near.y1)) continue;
+          const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / ROUTE_SAMPLE_PX));
+          for (let t = 0; t <= steps; t++) {
+            const x = a[0] + (b[0] - a[0]) * t / steps, y = a[1] + (b[1] - a[1]) * t / steps;
+            index.add({ x0:x - half, y0:y - half, x1:x + half, y1:y + half });
+          }
+        }
+      });
+    }
+    // Map-text size on screen (the clocks and bubbles are sized from it).
+    function textPx() {
+      const v = dyn && parseFloat(dyn.style.getPropertyValue("--map-text-user-size"));
+      const ctm = dyn && dyn.getScreenCTM();
+      return v > 0 && ctm ? v * Math.hypot(ctm.a, ctm.b) : 12;
+    }
+    // A stop's waiting crowd on screen: the schematic queue, or in the
+    // realistic view its first QUEUE_RESERVED waiting dots (hidden under the
+    // figures, but where they stand) with room for the figures.
+    function crowdRect(id, ctm, px) {
+      if (schematic()) {
         let b = null;
         try { if (isStop(id)) b = window.waitingQueueBounds(id, QUEUE_RESERVED); } catch (_) {}
-        if (!b) return;
+        if (!b) return null;
         const a = { x:ctm.a * b.x0 + ctm.c * b.y0 + ctm.e, y:ctm.b * b.x0 + ctm.d * b.y0 + ctm.f };
         const c = { x:ctm.a * b.x1 + ctm.c * b.y1 + ctm.e, y:ctm.b * b.x1 + ctm.d * b.y1 + ctm.f };
-        index.add({ x0:Math.min(a.x, c.x), y0:Math.min(a.y, c.y), x1:Math.max(a.x, c.x), y1:Math.max(a.y, c.y) });
+        return { x0:Math.min(a.x, c.x), y0:Math.min(a.y, c.y), x1:Math.max(a.x, c.x), y1:Math.max(a.y, c.y) };
+      }
+      const g = window.__travelerGroup;
+      if (!g) return null;
+      let r = null;
+      g.querySelectorAll('circle.waiting-passenger-dot[data-stop-id="' + id + '"]').forEach(function(d) {
+        if (Number(d.dataset.waitingIndex || 0) >= QUEUE_RESERVED) return;
+        const x = +d.getAttribute("cx"), y = +d.getAttribute("cy"), rad = +d.getAttribute("r") || 0;
+        const sx = ctm.a * x + ctm.c * y + ctm.e, sy = ctm.b * x + ctm.d * y + ctm.f, sr = rad * Math.hypot(ctm.a, ctm.b);
+        const q = { x0:sx - sr, y0:sy - sr, x1:sx + sr, y1:sy + sr };
+        r = r ? { x0:Math.min(r.x0, q.x0), y0:Math.min(r.y0, q.y0), x1:Math.max(r.x1, q.x1), y1:Math.max(r.y1, q.y1) } : q;
       });
+      return r && grow(r, CROWD_PAD * px);
+    }
+    function bubbleStops() {
+      return Array.from(document.querySelectorAll("#passengerPatience .patience-cue")).map(function(c) { return c.getAttribute("data-stop"); });
+    }
+    function addCrowdsAndIcons(index) {
+      const ctm = dyn && dyn.getScreenCTM();
+      if (!ctm) return;
+      const px = textPx(), bubbles = new Set(bubbleStops());
+      Object.keys(GRID_NODES || {}).forEach(function(id) {
+        const r = crowdRect(id, ctm, px);
+        if (r) index.add(r);
+        // A stop with a bubble: its crowd and the room above it, wherever
+        // the bubble goes as passengers jump.
+        if (r && bubbles.has(id)) index.add({ x0:r.x0, y0:r.y0 - BUBBLE_ROOM * px, x1:r.x1, y1:r.y1 }, ICON_WEIGHT);
+      });
+      document.querySelectorAll("#passengerPatience .patience-cue, .layover-clock").forEach(function(el) {
+        const r = screenRect(el);
+        if (r) index.add(r, ICON_WEIGHT);
+      });
+      if (!schematic() && window.__trafficLightGroup) {
+        Array.from(window.__trafficLightGroup.children).forEach(function(el) {
+          const r = screenRect(el);
+          if (r) index.add(r);
+        });
+      }
     }
 
     // ---- Placement -------------------------------------------------------
@@ -237,14 +327,15 @@
       return best || fallback || [0, 0];
     }
 
-    function moveText(text, c, ctm) {
-      const dx = c[0], dy = c[1];
-      if (!dx && !dy) { text.removeAttribute("transform"); return; }
-      if (!ctm) return;
+    // Keeps the move for the view it was worked out in; drawn afterwards.
+    function moveText(text, c, ctm, inSchematic) {
+      const dx = c[0], dy = c[1], which = inSchematic ? "schematic" : "label";
+      forget(text, which);
+      if ((!dx && !dy) || !ctm) return;
       // Screen delta to the holder's own units (no rotation in the map).
-      text.dataset.zbDx = String(dx / ctm.a); text.dataset.zbDy = String(dy / ctm.d);
-      drawMove(text);
-      text.setAttribute("data-schematic-moved", "");
+      if (inSchematic) { text.dataset.zbDx = String(dx / ctm.a); text.dataset.zbDy = String(dy / ctm.d); }
+      else { text.dataset.lbDx = String(dx / ctm.a); text.dataset.lbDy = String(dy / ctm.d); }
+      text.setAttribute(inSchematic ? "data-schematic-moved" : "data-label-moved", "");
     }
 
     function layout() {
@@ -253,12 +344,12 @@
     }
     function place() {
       queued = false;
-      if (!schematic() || wrap.classList.contains("map-labels-off")) { reset(); return; }
-      reset();
+      if (wrap.classList.contains("map-labels-off")) { reset(); return; }
+      const inSchematic = schematic();
       const texts = Array.from(layer.querySelectorAll("text"));
+      // Measured where they were drawn.
+      texts.forEach(function(t) { t.removeAttribute("transform"); });
       const index = new Index();
-      addRoutes(index);
-      addQueues(index);
       // Only on screen: inside the map, and not under the HUD, the dock or an
       // open panel (the map's other children that are not map layers).
       const view = screenRect(wrap);
@@ -273,12 +364,14 @@
           else if (depth < 3) collect(Array.from(el.children), depth + 1);
         });
       })(Array.from(wrap.children), 0);
+      if (inSchematic) addRoutes(index); else addRealRoutes(index, view);
+      addCrowdsAndIcons(index);
       const outside = function(r) {
         if (!view || r.x0 < view.x0 || r.y0 < view.y0 || r.x1 > view.x1 || r.y1 > view.y1) return true;
         return chrome.some(function(c) { return r.x0 < c.x1 && c.x0 < r.x1 && r.y0 < c.y1 && c.y0 < r.y1; });
       };
       const markers = [];
-      overlay.querySelectorAll(".schematic-stop").forEach(function(rect) {
+      (inSchematic ? overlay.querySelectorAll(".schematic-stop") : document.querySelectorAll("#map .stop-marker rect:not(.node-hit)")).forEach(function(rect) {
         const r = screenRect(rect);
         if (r) { index.add(r); markers.push(r); }
       });
@@ -317,7 +410,11 @@
       });
       // Read every holder's scale, then write: one layout, not one per label.
       moves.forEach(function(mv) { mv.push(mv[0].parentNode.getScreenCTM()); });
-      moves.forEach(function(mv) { moveText(mv[0], mv[1], mv[2]); });
+      moves.forEach(function(mv) { moveText(mv[0], mv[1], mv[2], inSchematic); });
+      // The realistic view drops the schematic moves (worked out again when
+      // it is next shown); both are drawn mixed at the blend's t.
+      if (!inSchematic) texts.forEach(function(t) { forget(t, "schematic"); });
+      texts.forEach(drawMove);
     }
 
     function schedule() {
@@ -333,15 +430,25 @@
     new MutationObserver(schedule).observe(layer, { childList: true });
     new MutationObserver(schedule).observe(wrap, { attributes: true, attributeFilter: ["class"] });
     let settleTimer = 0;
+    // Where the clocks stand and which stops have a bubble: placed again
+    // when either changes (a clock's place, not its countdown; a bubble's
+    // stop, not its jumps).
+    function iconKey() {
+      let k = "";
+      const clocks = window.__layoverClockGroup;
+      if (clocks) Array.from(clocks.children).forEach(function(g) {
+        const c = g.firstElementChild;
+        if (c) k += Math.round(+c.getAttribute("cx")) + "," + Math.round(+c.getAttribute("cy")) + ";";
+      });
+      return k + "|" + bubbleStops().join(",");
+    }
     (function watch() {
       let key = "";
-      if (schematic()) {
-        try {
-          const ctm = layer.getScreenCTM();
-          const size = layer.style.getPropertyValue("--map-text-user-size");
-          key = ctm ? [ctm.a, ctm.d, ctm.e, ctm.f].map(function(v) { return v.toFixed(2); }).join("|") + "|" + size : "";
-        } catch (_) {}
-      }
+      try {
+        const ctm = layer.getScreenCTM();
+        const size = layer.style.getPropertyValue("--map-text-user-size");
+        key = ctm ? [ctm.a, ctm.d, ctm.e, ctm.f].map(function(v) { return v.toFixed(2); }).join("|") + "|" + size + "|" + schematic() + "|" + iconKey() : "";
+      } catch (_) {}
       if (key !== lastKey) {
         lastKey = key;
         clearTimeout(settleTimer);
