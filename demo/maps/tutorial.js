@@ -505,7 +505,7 @@
       entry: read(function() { return currentLevelIndex; }, 0),
       lastInLevel: read(function() { return courseTips(currentLevelIndex).last; }, read(function() { const e = courseEntry(currentLevelIndex); return e.map === e.maps - 1; }, true)),
       drawing: !!d,
-      drawingFrom: startId && typeof window.compactStopId === "function" ? window.compactStopId(startId) : startId,
+      drawingFrom: startId && typeof window.stopPlaceLabel === "function" ? window.stopPlaceLabel(startId) : startId,
       drawingStart: d ? d.tileSeq[0] : null,
       draftEnd: d ? d.tileSeq[d.tileSeq.length - 1] : null,
       visitedPlaces: visitedPlaces,

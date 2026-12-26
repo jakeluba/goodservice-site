@@ -168,6 +168,20 @@
     const wrap = document.getElementById("mapWrap");
     const map = document.getElementById("map");
     const dyn = document.getElementById("mapDynamic");
+    // Raised over the schematic layers (z-index 1) while blending: the
+    // vehicles (#mapDynamic, 2) and, above them, the traffic lights, layover
+    // clocks and patience bubbles (#mapDynamicTop, 4, as in the realistic
+    // view), which otherwise sat under the schematic lines and buses there
+    // (2026-12-24). They are above the labels (3) too, so a label never
+    // hides them (2026-12-25); route editing (4, later in the page) stays
+    // on top.
+    function raiseDynamicLayers(on) {
+      const top = document.getElementById("mapDynamicTop");
+      [[dyn, "2"], [top, "4"]].forEach(function(l) {
+        if (!l[0]) return;
+        if (on) l[0].style.zIndex = l[1]; else l[0].style.removeProperty("z-index");
+      });
+    }
     if (!wrap || !map || !dyn || document.getElementById("schematicModeBtn")) return;
 
     const NS = "http://www.w3.org/2000/svg";
@@ -222,6 +236,7 @@
       #mapZoomBlendVeil{position:absolute;inset:0;background:var(--bg,#111310);opacity:0;pointer-events:none;will-change:opacity;display:none}
       #mapWrap.zoom-blend #mapZoomBlendVeil{display:block}
       #mapWrap.zoom-blend #mapDynamic{z-index:2}
+      #mapWrap.zoom-blend #mapDynamicTop{z-index:4}
       #mapWrap.zoom-blend .schematic-bus-body,#mapWrap.zoom-blend .schematic-bus-frame{stroke:none!important;shape-rendering:geometricPrecision}
       #mapWrap.zoom-blend #mapDynamic .schematic-bus-passenger-dot{stroke:var(--bg,#111310)!important;stroke-width:var(--schematic-bus-dot-outline-w,${BUS_DOT_OUTLINE_PX}px)!important;vector-effect:non-scaling-stroke}
       .zb-real-stop{pointer-events:none}
@@ -1195,7 +1210,7 @@
         window.__zoomBlendGestureBitmaps = (window.__zoomBlendGestureBitmaps || 0) + 1;
         syncOverlayViewBox();
         [baseLayer, overlay, gestureLayer].forEach(function(el) { el.style.display = "block"; el.style.willChange = "opacity, transform"; });
-        dyn.style.zIndex = "2";
+        raiseDynamicLayers(true);
         return;
       }
       // The transit as at t = 1, with its line widths, once per gesture.
@@ -1221,7 +1236,7 @@
       syncOverlayViewBox();
       // Shown directly, not by a class on #mapWrap (which restyles the map).
       [baseLayer, overlay, gestureLayer].forEach(function(el) { el.style.display = "block"; el.style.willChange = "opacity, transform"; });
-      dyn.style.zIndex = "2";
+      raiseDynamicLayers(true);
     }
     function gestureFrame(t) {
       if (!gesture) startGesture();
@@ -1258,7 +1273,7 @@
       setOpacity(baseLayer, null); setOpacity(veil, null);
       blendSceneryLayers(0).forEach(function(l) { setOpacity(l.el, null); });
       gestureLayer.innerHTML = "";
-      dyn.style.removeProperty("z-index");
+      raiseDynamicLayers(false);
     }
     window.schematicBusShortSide = busShortSide;
     window.schematicSizeFactor = sizeFactor;

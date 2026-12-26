@@ -132,7 +132,8 @@
   /* Traffic lights and layover clocks: above the baked shadows and the
      buildings and trees that maps/map-bake.js puts at the top of
      #mapDynamic, over the vehicles (DECISIONS.md 2026-12-10). */
-  svg#mapDynamicTop { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; will-change: transform; }
+  /* Above the labels (#mapLabels, 3): a layover clock or a patience bubble is never hidden under a label (owner, 2026-12-25). Route editing (4, later in the page) stays on top. */
+  svg#mapDynamicTop { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; will-change: transform; z-index: 4; }
   /* loadLevel() renders the map before PAR verification finishes. Route
      drawing remains interactive during that background check; only
      PAR-dependent allocation/scoring is held until the benchmark is ready. */
@@ -169,9 +170,9 @@
   .od-cell-paths { display: block; font-size: 12px; font-weight: 700; white-space: nowrap; }
   .od-unreached { color: var(--bad, #f06e69); }
   .od-section-title { color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; font-size: 9.5px; margin: 12px 0 6px; }
-  .od-edge-row { display: flex; justify-content: space-between; gap: 6px; padding: 3px 0; }
-  .od-edge-bar-wrap { flex: 1; background: #0E1A24; border-radius: 3px; height: 8px; margin: 0 8px; align-self: center; overflow: hidden; }
-  .od-edge-bar { height: 100%; }
+  .od-load-map svg { display: block; margin: 6px auto 0; }
+  .od-load-key { color: var(--muted); font-size: 12px; margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+  .od-load-key b { font-weight: 700; }
   .card-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
   /* Popup panel titles pair a (sometimes multi-line) heading with a close
      button; pin the button itself to the top of the title row regardless
@@ -389,7 +390,7 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=redrawclick-20261225b"></script>
+<script src="maps/index.js?v=merge-20261225pr2"></script>
 <script src="maps/progress.js?v=happy1-freemerge-20261215b"></script>
 <script src="maps/goals.js?v=panels-20261214a"></script>
 <script src="maps/happiness-yardsticks.js?v=med10-20261223a"></script>
@@ -3793,6 +3794,28 @@ function minimumLayover(route) { return route.baseCycleTime * LAYOVER_RATIO; }
 function physicalMinRoundTrip(route) { return route.baseCycleTime + minimumLayover(route); }
 // The wait between a route's buses, for the route controls: "20 min", or
 // "7.5 min" at 8 an hour (the one frequency that does not divide the hour).
+// A route's badge: its number in a disc of its colour, one SVG (the dock's
+// route chips, the detailed timetable). The numeral's fill and font come from
+// the page's CSS where it is shown.
+function routeRoundel(n, colour) {
+  const NS = "http://www.w3.org/2000/svg";
+  const badge = document.createElementNS(NS, "svg");
+  badge.setAttribute("viewBox", "0 0 100 100");
+  badge.setAttribute("aria-hidden", "true");
+  const disc = document.createElementNS(NS, "circle");
+  disc.setAttribute("cx", "50"); disc.setAttribute("cy", "50"); disc.setAttribute("r", "50");
+  disc.setAttribute("fill", colour);
+  badge.appendChild(disc);
+  const numeral = document.createElementNS(NS, "text");
+  const inkAt = roundelNumeralOrigin(String(n));
+  numeral.setAttribute("x", inkAt.x.toFixed(2));
+  numeral.setAttribute("y", inkAt.y.toFixed(2));
+  numeral.setAttribute("font-size", "60");
+  numeral.setAttribute("text-anchor", inkAt.anchor);
+  numeral.textContent = String(n);
+  badge.appendChild(numeral);
+  return badge;
+}
 function routeHeadwayText(frequency) {
   const h = 60 / frequency;
   return (Number.isInteger(h) ? String(h) : h.toFixed(1)) + " min";
@@ -7299,7 +7322,8 @@ function announceDraftStart() {
   if (!routes.length) return;
   // The first-run tutorial's card already says this (maps/tutorial.js).
   if (typeof window !== "undefined" && window.GoodServiceTutorial && window.GoodServiceTutorial.active()) return;
-  const name = compactStopId(STOP_TILE_TO_NAME[drawing.tileSeq[0][0] + "," + drawing.tileSeq[0][1]] || "");
+  const startStop = STOP_TILE_TO_NAME[drawing.tileSeq[0][0] + "," + drawing.tileSeq[0][1]];
+  const name = startStop ? stopPlaceLabel(startStop) : "here";
   // The number the route will get: its colour's, as routeNumberOf gives once
   // it exists (the first free number, not the route count).
   showBlockedActionHint("Drawing route " + routeNumberOf({ color: draftRouteColor() }) + " from " + name +
@@ -10254,6 +10278,24 @@ function compactPlaceId(placeId) { return compactDisplayIds().places[placeId] ||
 function placeName(placeId) { return compactDisplayIds().names[placeId] || null; }
 // How a sentence refers to a place: "Main", or "place C" where places have no names.
 function placeLabel(p) { return placeName(p) || "place " + compactPlaceId(p); }
+// Stops are not named on their own (owner, 2026-12-25): the map shows no
+// stop codes, and a sentence names a stop by its place. Where another stop of
+// the same place is named alongside it (`among`, the other stops in that
+// sentence or list), the way its buses go tells them apart: "Main eastbound".
+// North is up the map.
+function stopBound(nodeId) {
+  const t = GRID_NODES && GRID_NODES[nodeId] ? stopTravelDirection(nodeId) : null;
+  if (!t || (!t[0] && !t[1])) return "";
+  return Math.abs(t[0]) >= Math.abs(t[1]) ? (t[0] > 0 ? "eastbound" : "westbound") : (t[1] > 0 ? "southbound" : "northbound");
+}
+function stopPlaceLabel(nodeId, among) {
+  const place = STOP_TO_PLACE && STOP_TO_PLACE[nodeId];
+  if (place === undefined) return compactStopId(nodeId);
+  const name = placeLabel(place);
+  const twin = (among || []).some(function(s) { return s !== nodeId && STOP_TO_PLACE[s] === place; });
+  const bound = twin ? stopBound(nodeId) : "";
+  return bound ? name + " " + bound : name;
+}
 
 // Which edges of a route fall within one ride (boarding at `fromStop`,
 // alighting at `toStop`) -- the exact same test evaluateSolution's
@@ -10391,7 +10433,7 @@ function infeasibleMessage(detail) {
     return routeLabel(detail.route.id) + " can't complete even one scheduled trip per hour with its current buses -- move a bus to it from another route or shorten it.";
   }
   if (detail.reason === "platform_conflict") {
-    return "Two scheduled buses need stop " + compactStopId(detail.stop) + " at overlapping times -- change a route, bus allocation, or synchronization so the platform clears between buses.";
+    return "Two scheduled buses need the " + stopPlaceLabel(detail.stop) + " stop at overlapping times -- change a route, bus allocation, or synchronization so the platform clears between buses.";
   }
   if (detail.reason === "capacity") {
     // detail.overloads is never actually populated anywhere in this
@@ -10420,7 +10462,7 @@ function infeasibleMessage(detail) {
   }
   if (detail.reason === "unreachable") {
     const from = detail.fromPlace ? placeLabel(detail.fromPlace)
-      : (detail.fromStop ? ("stop " + compactStopId(detail.fromStop)) : "one served place");
+      : (detail.fromStop ? stopPlaceLabel(detail.fromStop) : "one served place");
     const to = detail.toPlace ? placeLabel(detail.toPlace) : "another served place";
     return "No route gets from " + from + " to " + to + " -- the active routes cover both places but do not connect them in that direction.";
   }
@@ -10969,12 +11011,62 @@ const ROUTE_ARROW_EDGE_COLOR = "#42413E";
 // Centre and heading of every direction arrow along one route's separated
 // geometry, at the fixed sparse spacing above. Shared by drawRouteArrows
 // and the draft line's arrow gaps so the two always agree.
+// The corners the drawn line rounds (roundRenderedRouteTurns in
+// maps/index.js, the same rules): between two segments that meet at about a
+// right angle, an arc of radius up to half a tile, from that far before the
+// corner to that far after it. By the index of the segment that ends there;
+// a closed route's last segment turns into its first.
+function routeRoundedCorners(segments) {
+  const corners = {};
+  const n = segments.length;
+  if (n < 2) return corners;
+  const unit = function(sg) {
+    const dx = sg.x2 - sg.x1, dy = sg.y2 - sg.y1, len = Math.hypot(dx, dy);
+    return len > 1e-9 ? { dx: dx, dy: dy, len: len, ux: dx / len, uy: dy / len } : null;
+  };
+  const closed = Math.hypot(segments[n-1].x2 - segments[0].x1, segments[n-1].y2 - segments[0].y1) < TILE;
+  for (let i = 0; i < (closed ? n : n - 1); i++) {
+    const A = segments[i], B = segments[(i + 1) % n], a = unit(A), b = unit(B);
+    if (!a || !b) continue;
+    const dot = a.ux * b.ux + a.uy * b.uy, cross = a.ux * b.uy - a.uy * b.ux;
+    if (Math.abs(dot) > 0.12 || Math.abs(cross) < 0.9) continue;
+    const den = a.dx * b.dy - a.dy * b.dx;
+    if (Math.abs(den) < 1e-9) continue;
+    const tt = ((B.x1 - A.x1) * b.dy - (B.y1 - A.y1) * b.dx) / den;
+    const corner = { x: A.x1 + a.dx * tt, y: A.y1 + a.dy * tt };
+    if (Math.hypot(corner.x - A.x2, corner.y - A.y2) > TILE || Math.hypot(corner.x - B.x1, corner.y - B.y1) > TILE) continue;
+    const radius = Math.min(TILE * 0.5, a.len * 0.5, b.len * 0.5);
+    if (radius < 0.75) continue;
+    corners[i] = { corner: corner, r: radius, inX: a.ux, inY: a.uy, outX: b.ux, outY: b.uy, next: (i + 1) % n };
+  }
+  return corners;
+}
+// A point s of the way round a rounded corner's arc (0 where it leaves the
+// incoming leg, 1 where it joins the outgoing one), and the heading there.
+function pointOnRoundedCorner(c, s) {
+  const bx = c.corner.x - c.inX * c.r, by = c.corner.y - c.inY * c.r;
+  const cx = bx + c.outX * c.r, cy = by + c.outY * c.r;
+  const a0 = Math.atan2(by - cy, bx - cx);
+  let da = Math.atan2(c.corner.y + c.outY * c.r - cy, c.corner.x + c.outX * c.r - cx) - a0;
+  while (da > Math.PI) da -= 2 * Math.PI;
+  while (da < -Math.PI) da += 2 * Math.PI;
+  const h0 = Math.atan2(c.inY, c.inX);
+  let dh = Math.atan2(c.outY, c.outX) - h0;
+  while (dh > Math.PI) dh -= 2 * Math.PI;
+  while (dh < -Math.PI) dh += 2 * Math.PI;
+  const ang = a0 + da * s;
+  return { x: cx + c.r * Math.cos(ang), y: cy + c.r * Math.sin(ang), ang: (h0 + dh * s) * 180 / Math.PI };
+}
 function routeArrowPlacements(segments) {
   const out = [];
   if (!segments.length) return out;
   const routeLength = segments.reduce(function(sum,s){ return sum+s.len; },0);
   const spacing = Math.min(routeLength, routeArrowSpacing());
   if (!(spacing > 0)) return out;
+  // An arrow that falls within a rounded corner goes on its arc, along it
+  // (owner, 2026-12-25: arrows on bends were not on the line).
+  const corners = routeRoundedCorners(segments), cornerBefore = {};
+  Object.keys(corners).forEach(function(i) { cornerBefore[corners[i].next] = corners[i]; });
   let target = spacing / 2, walked = 0, si = 0;
   while (target < routeLength + 1e-9) {
     while (si < segments.length-1 && target > walked + segments[si].len) {
@@ -10983,10 +11075,15 @@ function routeArrowPlacements(segments) {
     }
     const seg = segments[si];
     const t = Math.max(0,Math.min(1,(target-walked)/seg.len));
-    out.push({
-      x: seg.x1+(seg.x2-seg.x1)*t, y: seg.y1+(seg.y2-seg.y1)*t,
-      ang: Math.atan2(seg.y2-seg.y1,seg.x2-seg.x1)*180/Math.PI
-    });
+    const x = seg.x1+(seg.x2-seg.x1)*t, y = seg.y1+(seg.y2-seg.y1)*t;
+    const end = corners[si], start = cornerBefore[si];
+    // How far before the corner ahead, or after the one behind, measured
+    // along the leg from the corner itself.
+    const toEnd = end ? (end.corner.x - x) * end.inX + (end.corner.y - y) * end.inY : Infinity;
+    const fromStart = start ? (x - start.corner.x) * start.outX + (y - start.corner.y) * start.outY : Infinity;
+    if (end && toEnd >= 0 && toEnd < end.r) out.push(pointOnRoundedCorner(end, (end.r - toEnd) / (2 * end.r)));
+    else if (start && fromStart >= 0 && fromStart < start.r) out.push(pointOnRoundedCorner(start, 0.5 + fromStart / (2 * start.r)));
+    else out.push({ x: x, y: y, ang: Math.atan2(seg.y2-seg.y1,seg.x2-seg.x1)*180/Math.PI });
     target += spacing;
   }
   return out;
@@ -11224,11 +11321,9 @@ function drawStopNode(svg, nodeId, valid) {
   }
 
   const labelOffset = (orient === "v" ? markH : markW) / 2 + 8;
-  const label = svgNS("text");
-  label.setAttribute("class","node-label"); label.setAttribute("y", (-labelOffset).toFixed(0));
-  label.textContent = compactStopId(nodeId);
-  g.appendChild(label);
-
+  // No stop code beside the marker (owner, 2026-12-25): the place's name is
+  // drawn once for all its stops (maps/index.js, drawPlaceLabels), and a
+  // sentence names a stop by its place (stopPlaceLabel).
   const sub = svgNS("text");
   sub.setAttribute("class","node-sublabel"); sub.setAttribute("y", (labelOffset+7).toFixed(0));
   sub.textContent = placeLabel(place);
@@ -12114,22 +12209,7 @@ const freeBuses = renderFleetAvailability();
     // the circle, fits two digits; its ink is centred (roundelNumeralOrigin).
     const routeNumber = document.createElement("div");
     routeNumber.className = "chip-route-number";
-    const badge = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    badge.setAttribute("viewBox", "0 0 100 100");
-    badge.setAttribute("aria-hidden", "true");
-    const disc = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    disc.setAttribute("cx", "50"); disc.setAttribute("cy", "50"); disc.setAttribute("r", "50");
-    disc.setAttribute("fill", r.color);
-    badge.appendChild(disc);
-    const badgeNumeral = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    const inkAt = roundelNumeralOrigin(String(n));
-    badgeNumeral.setAttribute("x", inkAt.x.toFixed(2));
-    badgeNumeral.setAttribute("y", inkAt.y.toFixed(2));
-    badgeNumeral.setAttribute("font-size", "60");
-    badgeNumeral.setAttribute("text-anchor", inkAt.anchor);
-    badgeNumeral.textContent = String(n);
-    badge.appendChild(badgeNumeral);
-    routeNumber.appendChild(badge);
+    routeNumber.appendChild(routeRoundel(n, r.color));
     // The numeral is drawn, so the badge itself carries the route number for
     // screen readers (an aria-label on a plain div names nothing; review of
     // #393).
@@ -12504,6 +12584,13 @@ const freeBuses = renderFleetAvailability();
         const savedLv = sessionLevelPicks[currentLevelIndex];
         window.GoodServiceProgress.recordScore(currentLevelIndex, savedLv && savedLv.mapId, val, levelComplete && !!tier, LEVEL_POOLS.length, tier);
       }
+      // The network-shape achievements (maps/achievements.js): display only.
+      if (window.GoodServiceAchievements && (!cachedScoreIsCurrent || tierChanged)) {
+        try {
+          window.GoodServiceAchievements.scored({ mapId: currentMapId(), level: courseEntry(currentLevelIndex).level, tier: tier,
+            percentText: scorePercentText(par, val), routes: routes });
+        } catch (err) {}
+      }
       // The tier's sting, once per better tier on this visit (maps/game-audio.js).
       if (window.GoodServiceAudio && (!cachedScoreIsCurrent || tierChanged)) window.GoodServiceAudio.tier(tier);
       // The tier's light along the routes, once per better tier a visit (maps/gold-pulse.js).
@@ -12676,25 +12763,9 @@ function renderODPanel() {
   html += "</tbody></table></div>";
   if (!odList) { content.innerHTML = html; return; }
 
-  html += "<div class='od-section-title'>Per-edge load (this is what the occupancy gauge reads)</div>";
-  const active = routes.filter(function(r){ return r.buses > 0; });
-  active.forEach(function(r, idx){
-    const freq = fMax(r.route, r.buses);
-    const throughput = BUS_CAPACITY * freq;
-    // segmentLoad is keyed by edge index on the SCORED route, which
-    // optimizeOffsets may have swapped for a re-anchored (rotated) copy of
-    // r.route with the same id -- so walk that copy's edges, not r.route's,
-    // or every load lands on the wrong edge.
-    const scoredRoute = liveContextForRoute(r.route, r.buses).route;
-    scoredRoute.edges.forEach(function(e, eidx){
-      const load = lastFeasibleResult ? (lastFeasibleResult.segmentLoad[scoredRoute.id+":"+eidx] || 0) : 0;
-      const ratio = throughput > 0 ? Math.min(1, load/throughput) : 0;
-      const barColor = shade(r.color, 1.0);
-      html += "<div class='od-edge-row'><span>R" + routeNumberOf(r) + " " + e.u + "\u2192" + e.v + "</span>"
-        + "<span class='od-edge-bar-wrap'><span class='od-edge-bar' style='width:" + (ratio*100).toFixed(0) + "%;background:" + r.color + ";display:block;'></span></span>"
-        + "<span>" + load.toFixed(1) + "/" + throughput + "</span></div>";
-    });
-  });
+  // The load map (owner, 2026-12-25): maps/index.js draws it into this,
+  // from the network's own lines (drawODLoadMap).
+  html += "<div class='od-section-title'>Load on the network (what the occupancy gauge reads)</div><div id='odLoadMap' class='od-load-map'></div>";
   content.innerHTML = html;
 }
 document.getElementById("odBtn").onclick = function(){
@@ -15832,7 +15903,7 @@ requestAnimationFrame(nextAnimationFrame);
 </script>
 <script src="maps/playtest-log.js?v=lessons-20261208a"></script>
 <script src="maps/free-play-score.js?v=free-20261213c"></script>
-<script src="maps/free-play-rival.js?v=rival-20261213b"></script>
+<script src="maps/free-play-rival.js?v=rival-20261225pass"></script>
 <script src="maps/developer-mode.js?v=oneview-20261223a"></script>
 <script src="maps/network-replace.js?v=fixedstep-20261213a"></script>
 <script src="maps/search-worker.js?v=merge-20261224d"></script>
@@ -15840,6 +15911,7 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/timetable-overlay.js?v=boards-clock-20261223a"></script>
 <script src="maps/network-picture.js?v=poster-20261225a"></script>
 <script src="maps/gold-pulse.js?v=goldpulse-20261224a"></script>
+<script src="maps/achievements.js?v=ach-20261225b"></script>
 <script>
 // Keep the fixed-height game inside the actually visible mobile viewport.
 // visualViewport tracks browser/system UI appearing and disappearing; the
@@ -15864,7 +15936,7 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/layout-shell.js?v=picture-nostrip-20261223a"></script>
 <script src="maps/hud-notes.js?v=phonenotes-20261222a"></script>
 <script src="maps/callout-place.js?v=refusal-20261130a"></script>
-<script src="maps/tutorial.js?v=happy-20261223a"></script>
+<script src="maps/tutorial.js?v=stopnames-20261225a"></script>
 <script src="maps/action-feedback.js?v=hide-at-once-20261223a"></script>
 <script src="maps/lesson-card.js?v=lessons-20261208a"></script>
 <script src="maps/menu.js?v=livescore-20261223d"></script>

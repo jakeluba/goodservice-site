@@ -78,7 +78,7 @@
   // The stop's node id and its platform's centre, as drawStopNode draws
   // them; other tiles use their own centre.
   function stopNode(col, row) { return stopName(col, row) || null; }
-  function shortName(id) { return typeof window.compactStopId === "function" ? window.compactStopId(id) : id; }
+  function shortName(id) { return typeof window.stopPlaceLabel === "function" ? window.stopPlaceLabel(id) : id; }
   function centre(col, row) {
     const id = stopNode(col, row);
     const fp = id && typeof stopFootprintRect === "function" ? stopFootprintRect(id) : null;

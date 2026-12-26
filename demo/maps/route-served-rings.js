@@ -78,7 +78,9 @@
     return read(function() { return stopsOn(r.route); }, null) || Array.from(servedOn(r.route.tileSeq));
   }
   function number(r) { return typeof routeNumberOf === "function" ? routeNumberOf(r) : 0; }
-  function stopLabel(id) { return typeof compactStopId === "function" ? read(function() { return compactStopId(id); }, id) : id; }
+  // A stop is named by its place, with its direction when the route stops
+  // at (or drops) another stop of that place too (stopPlaceLabel).
+  function stopLabel(id, among) { return typeof stopPlaceLabel === "function" ? read(function() { return stopPlaceLabel(id, among); }, id) : id; }
 
   // The pad drawStopNode draws (same sizes), grown by GAP on every side.
   function ringRect(nodeId) {
@@ -156,7 +158,8 @@
     const texts = {};
     if (w) {
       const name = w.number ? "Route " + w.number : "This route";
-      w.dropped.forEach(function(s) { texts[s] = name + " would no longer stop at " + stopLabel(s); });
+      const among = Array.from(w.served).concat(Array.from(w.dropped));
+      w.dropped.forEach(function(s) { texts[s] = name + " would no longer stop at " + stopLabel(s, among); });
     }
     addTitles(texts);
     if (key === shownKey) return;
@@ -164,7 +167,8 @@
     while (g.firstChild) g.removeChild(g.firstChild);
     if (!w) return;
     const name = w.number ? "Route " + w.number : "This route";
-    w.served.forEach(function(s) { ring(g, s, w.colour, name + " stops at " + stopLabel(s)); });
+    const among = Array.from(w.served).concat(Array.from(w.dropped));
+    w.served.forEach(function(s) { ring(g, s, w.colour, name + " stops at " + stopLabel(s, among)); });
     w.dropped.forEach(function(s) { cross(g, s); });
   }
   window.syncRouteServedRings = sync;

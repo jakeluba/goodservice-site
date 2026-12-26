@@ -65,12 +65,17 @@
   // The climate arrangements on by default (owner, 2026-12-23: "Make
   // arranged the default"), and the instruments' own voices (the same day:
   // "Let's use the instrument voices"); a saved choice still wins.
-  const OPTION_DEFAULTS = { onScreen: true, pulse: true, voices: true, arrange: true };
+  // The longer output buffer on Android only (owner, 2026-12-25, a Moto E6
+  // Plus: "crackling in the phone's speakers"; "The output buffer", below).
+  const ANDROID = (function() { try { return /Android/i.test(navigator.userAgent || ""); } catch (e) { return false; } })();
+  const OPTION_DEFAULTS = { onScreen: true, pulse: true, voices: true, arrange: true, longBuffer: ANDROID, smallSpeaker: false };
   const OPTION_NAMES = {
     onScreen: ["Only what's on screen", "Engines, crowds and stops outside the visible map play no sound (the crowd there still darkens the music)."],
     pulse: ["Pulsing engines", "Engines pulse like pistons firing, faster with speed, instead of rising in pitch . On by default."],
     arrange: ["An arrangement for each climate", "Temperate cities play urban dub (one-drop drums, a deep, sparse bass, echoing offbeat chords), Mediterranean ones electronic bossa, boreal ones sparse and atmospheric (fewer drums, long bass notes, held chords, more glides and rests). A map's own theme groove (waltz, bossa, swing) still wins. Off: one band everywhere."],
-    voices: ["Instruments with their own voices", "The melodica breathes (a breath at each note, a reed, a held note), the organ has drawbars, a key click and a slow rotary shimmer, the bass a rounder, softer attack. Off: the plain synth voices."]
+    voices: ["Instruments with their own voices", "The melodica breathes (a breath at each note, a reed, a held note), the organ has drawbars, a key click and a slow rotary shimmer, the bass a rounder, softer attack. Off: the plain synth voices."],
+    longBuffer: ["A longer output buffer", "The sound is made further ahead (about 70 ms instead of 30), so a slow phone runs out of it, and crackles, far less often. On by default on Android only. Takes effect after a reload."],
+    smallSpeaker: ["Cut the deep bass", "A high-pass at 140 Hz on the way out, for a phone's small speaker, which cannot play what is lower. Off by default."]
   };
   // Each part of the sound, with its own developer switch (owner, 2026-12-09:
   // "a switch for each sound component"). All on by default.
@@ -114,6 +119,7 @@
   let chord = CHORDS[0], tension = 0, tensionAt = 0, moodTarget = 0, crowdOverdue = 0;
   let moodHold = null;  // the checks hold the mood (tools/check-audio.cjs); null: the crowd's
   let climate = CLIMATE.temperate, climateId = "temperate", firstSeen = new Map(), crowds = new Map();
+  let dj = null, djShift = 0, djFilter = null;  // free play's DJ set ("Free play: a DJ set", below)
   const played = [];
 
   // Sound plays while either volume is above 0 (the two sliders, below).
@@ -152,7 +158,8 @@
   function note(name) { played.push(name); playedTotal++; if (played.length > KEEP) played.splice(0, played.length - KEEP); }
   function ready() { return !!(ctx && ctx.state === "running" && enabled()); }
   function now() { return ctx ? ctx.currentTime : 0; }
-  function hz(midi) { return 440 * Math.pow(2, (midi + climate.key - 69) / 12); }
+  // The music's key: the climate's, and in free play the DJ's move (djShift).
+  function hz(midi) { return 440 * Math.pow(2, (midi + climate.key + djShift - 69) / 12); }
 
   // ---- Tension -------------------------------------------------------------
   // It follows the waiting crowd (moodTarget, from watch()) over MOOD_TAU_S.
@@ -167,7 +174,9 @@
     if (ctx || !enabled()) { resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
-    try { ctx = new AC(); } catch (e) { ctx = null; return; }
+    // The hint the context was made with: a browser that refuses "playback" gets the default (review of #560).
+    outputHint = "interactive";
+    try { if (option("longBuffer")) { ctx = new AC({ latencyHint: "playback" }); outputHint = "playback"; } else ctx = new AC(); } catch (e) { try { ctx = new AC(); outputHint = "interactive"; } catch (e2) { ctx = null; return; } }
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -18; comp.ratio.value = 4;
     // LIFT after the compressor raises everything (owner, 2026-12-14: "the
@@ -181,11 +190,19 @@
     // One meter per channel: an analyser mixes its input down to mono, where
     // one loud side halves and opposite sides cancel (review of #466).
     meter = meterOf(lift);
-    lift.connect(ceiling); ceiling.connect(ctx.destination);
+    wireSpeaker();  // lift to the ceiling, through the high-pass if it is on
+    ceiling.connect(ctx.destination);
     // Two volumes into it: the music (band, pad, score phrases) and the
     // effects (engines, crowds, doors, edit cues).
     musicBus = ctx.createGain(); fxBus = ctx.createGain();
-    musicBus.connect(master); fxBus.connect(master);
+    // In free play the DJ's filter (djSweep, below) comes after the music,
+    // before the master; elsewhere there is none. A low-pass, its Q at
+    // -3 dB: no peak at the corner, so it never raises a level.
+    if (freePlay()) {
+      djFilter = ctx.createBiquadFilter(); djFilter.type = "lowpass"; djFilter.Q.value = -3; djFilter.frequency.value = djOpen();
+      musicBus.connect(djFilter); djFilter.connect(master);
+    } else musicBus.connect(master);
+    fxBus.connect(master);
     partMeters = { music: meterOf(musicBus), effects: meterOf(fxBus) };
     applyVolume();
     loadSynth();
@@ -198,6 +215,53 @@
     tensionAt = now();
     startBand();
     resume();
+  }
+  // ---- The output buffer ---------------------------------------------------------
+  // Owner, 2026-12-25, the Android test APK on a Moto E6 Plus: "the sound
+  // that's good on a PC is crackling in the phone's speakers". Measured
+  // (DECISIONS.md 2026-12-25): the graph takes 7-9 % of one desktop core's
+  // time on a busy map, the band most of it. With that thread slowed 6-7x
+  // (a CPU quota on it alone, about a phone core), the default buffer
+  // ("interactive": base latency 10 ms, output 32 ms) ran out 5567 times in
+  // 240 s, 55.7 s lost in gaps (crackling); "playback" (23 ms, 72 ms) 656
+  // times, 15.2 s. The output never neared the ceiling (0.6 at most), so it
+  // is not clipping. So on Android the context asks for "playback" (a
+  // developer switch, read when the sound starts). Elsewhere it stays as it
+  // was: the PC sound is the same, and a tap's sound comes as soon as before.
+  // The rest needs a lighter band on the phone, the owner's call; the
+  // Output line in developer mode shows how often the phone runs out.
+  // The high-pass for a small speaker is an experiment for the same phone
+  // (off by default): about 70 % of the output's energy lies under 150 Hz.
+  const SPEAKER_CUT_HZ = 140;
+  let outputHint = null, speakerCut = null, speakerWired = null;
+  function wireSpeaker() {
+    if (!lift || !ceiling) return;
+    const on = option("smallSpeaker");
+    if (on === speakerWired) return;
+    if (on && !speakerCut) {
+      speakerCut = ctx.createBiquadFilter(); speakerCut.type = "highpass"; speakerCut.frequency.value = SPEAKER_CUT_HZ; speakerCut.Q.value = Math.SQRT1_2;
+      speakerCut.connect(ceiling);
+    }
+    if (speakerWired !== null) try { lift.disconnect(on ? ceiling : speakerCut); } catch (e) {}
+    lift.connect(on ? speakerCut : ceiling);
+    speakerWired = on;
+  }
+  // What the output does: the buffer asked for, its latencies and, where the
+  // browser counts them (AudioContext.playbackStats), the times it ran out.
+  function outputInfo() {
+    if (!ctx) return null;
+    let ps = null;
+    try { const p = ctx.playbackStats; if (p) ps = { underruns: p.underrunEvents, underrunS: p.underrunDuration, totalS: p.totalDuration, latency: p.averageLatency }; } catch (e) {}
+    return { hint: outputHint, android: ANDROID, base: ctx.baseLatency, output: ctx.outputLatency, sampleRate: ctx.sampleRate, highPass: !!speakerWired, stats: ps };
+  }
+  function outputText() {
+    const o = outputInfo();
+    if (!o) return null;
+    const ms = function(x) { return typeof x === "number" && isFinite(x) ? Math.round(x * 1000) + " ms" : "?"; };
+    let t = "buffer " + o.hint + " (base " + ms(o.base) + ", output " + ms(o.output) + "), " + o.sampleRate + " Hz";
+    t += o.stats ? "; ran out " + o.stats.underruns + " times (" + (+o.stats.underrunS).toFixed(2) + " s) in " + Math.round(o.stats.totalS) + " s" : "; this browser does not count running out";
+    if (o.highPass) t += "; deep bass cut under " + SPEAKER_CUT_HZ + " Hz";
+    return t;
   }
   function tapeEcho(dest) {
     const e = ctx.createDelay(1); e.delayTime.value = 0.21;
@@ -379,7 +443,9 @@
   // once in five seconds and the two voices cancelled for seconds at a time.
   const DETUNE_CENTS = 6;
   function engineDetune(oct) { return DETUNE_CENTS * Math.pow(2, -oct); }
-  function engineFreq(st) { return hz(engineRoot() + (st.size || 0) + engineNote(st)); }
+  // The climate's key only: an engine's note is set, not glided, so the DJ's
+  // key changes (djShift) would make every engine jump.
+  function engineFreq(st) { return hz(engineRoot() + (st.size || 0) + engineNote(st)) / Math.pow(2, djShift / 12); }
   // ---- The engine synthesiser ----
   // One AudioWorklet renders every engine (owner, 2026-12-11: "when a lot
   // of car sounds overlapping I hear tiny random ticks ... like rain"). As
@@ -1172,6 +1238,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     watchTicks++;
     if (!ctx) { if (api.watchCrowds) watch(); return; }  // the figures need the crowds with Sound off too
     healGains();
+    wireSpeaker();
     guard();
     devShow();
     schedule();
@@ -1348,7 +1415,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   function barS() { return stepS * barLen; }
   function nextEighth(t) { if (!seqOrigin) return t; const e = stepS * 2; return seqOrigin + Math.ceil((t - seqOrigin) / e) * e; }
   function retime() {
-    const s2 = 60 / climate.bpm / 4;
+    const s2 = 60 / (dj && dj.bpm || climate.bpm) / 4;
     if (ctx && seqOrigin) { seqOrigin = seqOrigin + nextStep * stepS - nextStep * s2; }
     stepS = s2;
   }
@@ -1397,6 +1464,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // 0: opening notes, 1: half phrases, 2: whole.
   function themeStage() {
     if (revealed || themePick() > 0) return 2;
+    // Free play: by the track's bar (the DJ set, below).
+    if (dj) return dj.bar < 24 ? 0 : dj.bar < 48 ? 1 : 2;
     return calmS < revealS() / 2 ? 0 : 1;
   }
   function courseRank(id) {
@@ -1455,7 +1524,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     const first = harmony.find(Boolean) || CHORDS[0];
     for (let b = 0; b < 8; b++) if (!harmony[b]) harmony[b] = b ? harmony[b - 1] : first;
     const top = Math.max.apply(null, r.melody.map(function(n) { return n[1]; }));
-    return { rag: r, harmony: harmony, cells: cells, comp: comp, octave: top > 86 ? -12 : 0, waltz: waltz, scale: scale };
+    return { rag: r, harmony: harmony, cells: cells, comp: comp, octave: top + djShift > 86 ? -12 : 0, waltz: waltz, scale: scale };
   }
   // A tune's name, composer and year (a traditional tune has none).
   function tuneName(r) { return r.title + " (" + (r.composer || "Scott Joplin") + (r.year ? ", " + r.year : "") + ")"; }
@@ -1476,6 +1545,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     const list = rags(); let id = null;
     try { id = currentMapId(); } catch (e) {}
     const rank = courseRank(id), pickNo = themePick();
+    // Free play: the DJ set's track (developer mode's pick still wins).
+    if (dj && dj.tune && !pickNo) return dj.tune;
     // A course map's tune is the one docs/THEME_MATCHING.md gives it (maps/theme-tunes.js;
     // owner, 2026-12-14); any other map, its catalogue rank's.
     const named = window.GOOD_SERVICE_THEME_TUNES && GOOD_SERVICE_THEME_TUNES[id];
@@ -1487,6 +1558,273 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     theme = r ? buildTheme(r) : null;
     themeBar = 0;
   }
+  // ---- Free play: a DJ set ------------------------------------------------------
+  // Owner, 2026-12-25: "We need tune, but not one. As the play may last long,
+  // it need to be like a DJ set, which never gets boring and tunes aren't
+  // randomly played, but there's some continuity. Maybe we could give the DJ
+  // some extra powers to alter the music further."
+  // On a free-play map the band plays the whole catalogue as a set, a tune a
+  // track of DJ_TRACK_BARS bars (about four and a half minutes; owner, the
+  // same day: "we could stick to one track longer than around 3 mins. I
+  // don't want it to be too busy"):
+  // - a track: the tune's opening notes (24 bars), half of each phrase (24),
+  //   then the whole strain; from DJ_BREAK_AT a breakdown (a glide, the
+  //   strain's first bar looped as the filter opens), the drop (the tune in
+  //   full, the rag section), and the last DJ_OUTRO_BARS an outro without the
+  //   melody, its first note thrown into the echo, the filter closing; the
+  //   next track comes in on the beat, the filter open again;
+  // - the order (owner, the same day: "some treated like a main theme and
+  //   some very rarely chosen, so there's always some surprise. The main
+  //   theme could last around a real time hour"; then, "time to 45 min and a
+  //   little lighter"): a main theme, 45 minutes of playing time (DJ_ERA_S;
+  //   the bars the band played, so a hidden tab or a closed game does not
+  //   count; kept for the map; an "hour" below), back every third track on
+  //   average but not regularly (owner: "every 3 tracks on average, but not
+  //   regularly": gaps of 2, 3 and 4 tracks, each three in a seeded order)
+  //   and different each time (another key, a tempo up or down, every other
+  //   return cut to its last half); between, a medium rotation of
+  //   DJ_MEDIUM tunes of the map's climate close to the main theme (the hour
+  //   before's main theme among them), each about twice an hour, chosen by
+  //   the set's energy (DJ_WAVE: warm up, build, peak, cool down; a tune's
+  //   energy is its notes a bar, as a rank), a groove close to the last one's
+  //   (a waltz in a trough) and how long since it played; about one track in
+  //   eight a rare one, any other tune, the longest unheard first, so each
+  //   comes round once in many hours. In the last DJ_GUEST_S of the hour the
+  //   next main theme sits in once as a guest, then takes over. The first
+  //   main theme is the map's own (maps/theme-tunes.js, the most complex of
+  //   its climate's tunes no course map plays: free maps are the biggest),
+  //   the later ones its climate's others in a seeded order. The choices are
+  //   seeded by the map, the hour and the track: a planned set, not a draw;
+  //   the place in it is kept (localStorage goodService.freeSet.<map>), so
+  //   the next visit or a reload carries on with the next track;
+  // - the DJ's powers: the key (each tune moved, at most a fourth or fifth,
+  //   into the key the last played in or a fifth from it: a harmonic mix;
+  //   the engines keep the city's key), the tempo (the climate's, 5 % down
+  //   to 5 % up with the track's energy, eased a bpm a bar), the filter (a
+  //   low-pass on the music: opened through the breakdown, closed through
+  //   the outro), the loop and the drop, and the echo throw.
+  // A set does not stop: a rest (hush) is a glide here.
+  // Trouble still wins: from 0.3 the drift, the track's tune unfinished; the
+  // DJ's moves wait for a calm section's end. A pass (ahead of the planner,
+  // maps/free-play-rival.js) is a pass's: the sting, then the drop.
+  const DJ_TRACK_BARS = 96, DJ_BREAK_AT = 60, DJ_OUTRO_BARS = 8;
+  const DJ_WAVE = [0.2, 0.4, 0.6, 0.8, 0.95, 0.65, 0.35];
+  function freePlay() { try { return typeof isFreePlay === "function" && !!isFreePlay(); } catch (e) { return false; } }
+  function djOpen() { return ctx ? Math.min(18000, ctx.sampleRate / 2 - 200) : 18000; }
+  const PITCH = { C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10, B: 11 };
+  // A tune's key as its major (a minor key's relative major), 0-11.
+  function tuneKey(r) {
+    const m = /^([A-G][b#]?)(m?)$/.exec((r && r.key) || "C"), pc = m && m[1] in PITCH ? PITCH[m[1]] : 0;
+    return m && m[2] ? (pc + 3) % 12 : pc;
+  }
+  // Steps apart on the circle of fifths.
+  function fifthsApart(a, b) { const d = (((a - b) * 7) % 12 + 12) % 12; return Math.min(d, 12 - d); }
+  // The DJ's move for a tune after one played in key prev: the smallest, into
+  // prev or a fifth from it (the same key a little dearer than a fifth: a
+  // set that changes key). The first track plays as written.
+  function djShiftFor(r, prev) {
+    if (prev == null) return 0;
+    const k = tuneKey(r); let best = 0, cost = Infinity;
+    for (let s = -5; s <= 6; s++) {
+      const gap = fifthsApart((k + s + 12) % 12, prev);
+      if (gap > 1) continue;
+      const c = Math.abs(s) + (gap === 0 ? 0.6 : 0);
+      if (c < cost) { cost = c; best = s; }
+    }
+    return best;
+  }
+  function grooveOf(r) { return r.waltz ? "waltz" : r.groove || "straight"; }
+  function grooveGap(a, b, trough) {
+    if (a === b) return 0;
+    if (a === "waltz" || b === "waltz") return trough ? 0.8 : 2.5;
+    const pair = [a, b].sort().join("+");
+    return { "straight+swing": 0.6, "bossa+straight": 0.8, "bossa+swing": 1 }[pair] || 1;
+  }
+  function composerOf(r) { return String(r.composer || "").split(" and ")[0]; }
+  // A tune's energy: its rank by notes a bar (a swing or bossa groove counts
+  // as a note more), 0 the sparest, 1 the busiest.
+  function energies() {
+    const list = rags(), raw = function(r) { return r.melody.length / Math.max(1, r.steps / (r.bar || 8)) + (r.groove === "swing" || r.groove === "bossa" ? 1 : 0); };
+    const by = list.slice().sort(function(a, b) { return raw(a) - raw(b) || (a.id < b.id ? -1 : 1); });
+    const out = {}; by.forEach(function(r, i) { out[r.id] = by.length > 1 ? i / (by.length - 1) : 0.5; });
+    return out;
+  }
+  function seeded(seed) {
+    let a = seed >>> 0;
+    return function() { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  }
+  const DJ_ERA_S = 2700, DJ_GUEST_S = 900, DJ_MAIN_EVERY = 3, DJ_MEDIUM = 6, DJ_RARE = 1 / 8, DJ_TRACK_S = 270;
+  function djFamily(clim) {
+    const F = window.GOOD_SERVICE_TUNE_FAMILIES || {}, ids = rags().map(function(r) { return r.id; });
+    const own = (F[clim] || []).filter(function(id) { return ids.indexOf(id) >= 0; });
+    return own.length >= DJ_MEDIUM + 2 ? own : ids;
+  }
+  function djHash(mapId, a, b) { return ((Number(mapId) || 1) * 2654435761 + (a || 0) * 40503 + (b || 0) * 97) >>> 0; }
+  // The main theme of each hour: the map's own first, then its climate's
+  // other tunes in a seeded order, round again.
+  function djMains(mapId, clim) {
+    const fam = djFamily(clim), named = window.GOOD_SERVICE_FREE_THEMES && GOOD_SERVICE_FREE_THEMES[mapId];
+    const first = fam.indexOf(named) >= 0 ? named : fam[0], rest = fam.filter(function(id) { return id !== first; }), rnd = seeded(djHash(mapId, 7));
+    for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)), x = rest[i]; rest[i] = rest[j]; rest[j] = x; }
+    return [first].concat(rest);
+  }
+  function djMain(mapId, clim, era) { const m = djMains(mapId, clim); return m[era % m.length]; }
+  // An hour's medium rotation: the hour before's main theme, then its
+  // climate's tunes closest to the main theme in groove and energy.
+  function djMediumFor(mapId, clim, era) {
+    const list = rags(), byId = function(id) { return list.find(function(r) { return r.id === id; }); }, E = energies();
+    const main = byId(djMain(mapId, clim, era)), next = djMain(mapId, clim, era + 1), out = [];
+    if (era > 0) { const old = djMain(mapId, clim, era - 1); if (old !== main.id && old !== next) out.push(old); }
+    djFamily(clim).filter(function(id) { return id !== main.id && id !== next && out.indexOf(id) < 0; })
+      .map(function(id) { const r = byId(id); return { id: id, c: grooveGap(grooveOf(main), grooveOf(r), false) + Math.abs(E[id] - E[main.id]) * 2 + (composerOf(r) === composerOf(main) ? 0.3 : 0) }; })
+      .sort(function(a, b) { return a.c - b.c || (a.id < b.id ? -1 : 1); })
+      .forEach(function(x) { if (out.length < DJ_MEDIUM) out.push(x.id); });
+    return out;
+  }
+  // Whether the set's track t is a main theme's: the first, then gaps of 2,
+  // 3 and 4 tracks, each three shuffled by the map (counted through the
+  // whole set, not from each hour: a new hour would start with its main
+  // theme and come back sooner).
+  function djMainAt(mapId, era, t) {
+    let at = 0, k = 0;
+    while (at < t) {
+      const bag = [2, 3, 4], rnd = seeded(djHash(mapId, era + 11, Math.floor(k / 3)));
+      for (let i = 2; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)), x = bag[i]; bag[i] = bag[j]; bag[j] = x; }
+      at += bag[k % 3]; k++;
+    }
+    return at === t;
+  }
+  // The set's state: era (the hour), eraS (its seconds played), t (its
+  // tracks), n (all tracks), seen (each tune's last track n), guests, mainN.
+  function djFresh() { return { era: 0, eraS: 0, t: 0, n: 0, seen: {}, guests: 0, lastGuest: -9, mainN: 0, prev: null }; }
+  // The next track: { id, kind: "main" | "medium" | "rare" | "guest" }, the state moved on.
+  function djNext(st, mapId, clim) {
+    if (st.eraS >= DJ_ERA_S) { st.era++; st.eraS = 0; st.t = 0; st.guests = 0; st.lastGuest = -9; st.mainN = 0; }
+    const list = rags(), byId = function(id) { return list.find(function(r) { return r.id === id; }); }, E = energies();
+    const rnd = seeded(djHash(mapId, st.era + 1, st.t + 1)), main = djMain(mapId, clim, st.era), next = djMain(mapId, clim, st.era + 1);
+    const prev = st.prev && byId(st.prev), ago = function(id) { return id in st.seen ? st.n - st.seen[id] : 1e6; };
+    let id, kind;
+    if (djMainAt(mapId, 0, st.n) && st.prev !== main) { id = main; kind = "main"; }
+    else if (next !== main && st.eraS >= DJ_ERA_S - DJ_GUEST_S && st.guests < 1 && st.prev !== next) { id = next; kind = "guest"; }
+    else if (rnd() < DJ_RARE * DJ_MAIN_EVERY / (DJ_MAIN_EVERY - 1)) {
+      const med = djMediumFor(mapId, clim, st.era);
+      const rare = list.map(function(r) { return r.id; }).filter(function(x) { return x !== main && x !== next && med.indexOf(x) < 0 && x !== st.prev; })
+        .sort(function(a, b) { return ago(b) - ago(a) || (a < b ? -1 : 1); });
+      id = rare[Math.floor(rnd() * Math.min(4, rare.length))]; kind = "rare";
+    } else {
+      const med = djMediumFor(mapId, clim, st.era).filter(function(x) { return x !== st.prev; });
+      const es = med.map(function(x) { return E[x]; }).sort(function(a, b) { return a - b; });
+      const target = DJ_WAVE[st.n % DJ_WAVE.length], aim = es[Math.min(es.length - 1, Math.round(target * (es.length - 1)))];
+      let cost = Infinity;
+      med.forEach(function(x) {
+        const r = byId(x), a = ago(x);
+        const c = Math.abs(E[x] - aim) * 2 + (prev ? grooveGap(grooveOf(prev), grooveOf(r), target < 0.45) + (composerOf(prev) === composerOf(r) ? 0.5 : 0) : 0) +
+          (a <= 3 ? 3 : a <= 6 ? 1 : 0) + rnd() * 0.35;
+        if (c < cost) { cost = c; id = x; }
+      });
+      kind = "medium";
+    }
+    if (kind === "guest") { st.guests++; st.lastGuest = st.t; }
+    const out = { id: id, kind: kind, era: st.era, ret: kind === "main" ? st.mainN : -1 };
+    if (kind === "main") st.mainN++;
+    st.seen[id] = st.n; st.n++; st.t++; st.prev = id;
+    return out;
+  }
+  // For the checks: the first tracks of a fresh set, three minutes each.
+  function djPlan(mapId, tracks, clim) {
+    const st = djFresh(), out = [];
+    for (let i = 0; i < tracks; i++) { out.push(djNext(st, String(mapId), clim || climateId)); st.eraS += DJ_TRACK_S; }
+    return out;
+  }
+  const DJ_SAVED = "goodService.freeSet.";
+  // A free-play map opened: its set, from the track after the one last started.
+  function djStart() {
+    dj = null; djShift = 0;
+    if (!freePlay() || !rags().length) return;
+    let id = null; try { id = String(currentMapId()); } catch (e) {}
+    let saved = null; try { saved = JSON.parse(localStorage.getItem(DJ_SAVED + id) || "null"); } catch (e) {}
+    const st = djFresh(), v = saved && typeof saved === "object" && saved.st && typeof saved.st === "object" ? saved.st : null;
+    // A saved place is kept only if it reads right (a review of #553): whole
+    // counts, the hour's seconds, a tune id for each last play; else a fresh set.
+    const whole = function(x, lo) { return Number.isInteger(x) && x >= lo; }, ids = rags().map(function(r) { return r.id; });
+    if (v && whole(v.era, 0) && whole(v.t, 0) && whole(v.n, 0) && whole(v.guests, 0) && whole(v.lastGuest, -9) && whole(v.mainN, 0) &&
+        Number.isFinite(v.eraS) && v.eraS >= 0 && v.seen && typeof v.seen === "object" && !Array.isArray(v.seen) &&
+        Object.keys(v.seen).every(function(k) { return ids.indexOf(k) >= 0 && whole(v.seen[k], 0) && v.seen[k] < v.n; })) {
+      ["era", "eraS", "t", "n", "guests", "lastGuest", "mainN"].forEach(function(k) { st[k] = v[k]; });
+      Object.keys(v.seen).forEach(function(k) { st.seen[k] = v.seen[k]; });
+      st.prev = ids.indexOf(v.prev) >= 0 ? v.prev : null;
+    }
+    dj = { map: id, st: st, key: saved && saved.key >= 0 && saved.key < 12 ? saved.key : null, played: 0, bpm: null };
+    djTrack();
+  }
+  function djSave() {
+    try { localStorage.setItem(DJ_SAVED + dj.map, JSON.stringify({ st: dj.st, tune: dj.tune.id, kind: dj.kind, key: dj.key })); } catch (e) {}
+  }
+  // The next track of the set.
+  function djTrack() {
+    const pick = djNext(dj.st, dj.map, climateId), list = rags(), r = list.find(function(x) { return x.id === pick.id; }) || list[0];
+    djShift = djShiftFor(r, dj.key);
+    dj.key = (tuneKey(r) + djShift + 12) % 12;
+    dj.tune = r; dj.kind = pick.kind; dj.ret = pick.ret; dj.dropped = false; dj.loop = false; dj.outro = false; dj.played++;
+    // A main theme's return is not the last one again: a tempo up or down,
+    // and every other return its last half only (a short edit).
+    dj.bar = pick.ret > 0 && pick.ret % 2 === 1 ? DJ_TRACK_BARS / 2 - 8 : 0;
+    dj.bpmTarget = Math.round(climate.bpm * (0.95 + 0.1 * (energies()[r.id] || 0.5)) * (pick.ret > 0 ? [1, 1.04, 0.96][pick.ret % 3] : 1));
+    if (!dj.bpm) { dj.bpm = dj.bpmTarget; retime(); }
+    revealed = false; revealing = false;
+    djSave();
+  }
+  // Each band bar: the track's clock, the tempo eased towards the track's.
+  function djBar() {
+    dj.bar++; dj.st.eraS += barS();
+    if (dj.bar % 8 === 0) djSave();
+    if (dj.bpm !== dj.bpmTarget) { dj.bpm += dj.bpm < dj.bpmTarget ? 1 : -1; retime(); }
+  }
+  // At a calm section's end: the DJ's next move, the section it asks for, or null.
+  function djCue(at) {
+    if (dj.outro && dj.bar >= DJ_TRACK_BARS) {
+      djTrack(); readTheme(); djSweep("open", at);
+      note("dj-track-" + dj.tune.id);
+      return "walk";
+    }
+    if (!dj.outro && dj.bar >= DJ_TRACK_BARS - DJ_OUTRO_BARS) {
+      dj.outro = true; dj.loop = false; djSweep("close", at); djThrow(at);
+      return "walk";
+    }
+    if (dj.loop) { djSweep("open", at); return part("rag") ? "rag" : "ride"; }
+    if (!dj.dropped && dj.bar >= DJ_BREAK_AT && dj.bar <= DJ_TRACK_BARS - DJ_OUTRO_BARS - 4 && themeOn()) {
+      dj.loop = true; djSweep("rise", at);
+      return "glide";
+    }
+    return null;
+  }
+  // The filter: "rise" from 350 Hz to open over four bars (the breakdown),
+  // "close" from four bars on to 700 Hz by the eighth (the outro), "open" at once.
+  function djSweep(how, at) {
+    if (!djFilter || !ctx) return;
+    const f = djFilter.frequency, t = Math.max(now(), at || 0), b = barS(), open = djOpen();
+    f.cancelScheduledValues(0); f.setValueAtTime(f.value, now());
+    if (how === "rise") { f.setValueAtTime(350, t); f.exponentialRampToValueAtTime(open, t + 4 * b); }
+    else if (how === "close") { f.setValueAtTime(open, t + 4 * b); f.exponentialRampToValueAtTime(700, t + 8 * b); }
+    else f.setValueAtTime(open, t);
+  }
+  // The echo throw: the tune's first note, held a bar, into the long echo.
+  function djThrow(at) {
+    if (!theme || !part("melody") || !(musicVolume() > 0)) return;
+    const cell = theme.cells.find(function(c) { return c.length; });
+    if (!cell) return;
+    tone("square", hz(cell[0][1] + theme.octave), Math.max(0, at - now()), barS(), 0.022 * BAND,
+      { voice: "melodica", bright: 1900, attack: 0.045, wobble: 11, detune: 5, echo: 0.95, pan: 0.3 });
+  }
+  function djText() {
+    if (!dj || !dj.tune) return "";
+    const NAMES = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+    const what = dj.outro ? "outro" : dj.loop ? "breakdown (a bar looped, the filter opening)" : dj.dropped ? "after the drop" : themeStage() === 0 ? "intro, the opening notes" : themeStage() === 1 ? "half of each phrase" : "the whole strain";
+    const main = rags().find(function(r) { return r.id === djMain(dj.map, climateId, dj.st.era); });
+    const KIND = { main: dj.ret > 0 ? "the main theme again (return " + dj.ret + (dj.ret % 2 ? ", its last half" : "") + ")" : "the main theme", medium: "in rotation", rare: "a rare one", guest: "a guest: the next hour's main theme" };
+    return "DJ set, main theme " + (dj.st.era + 1) + " (" + Math.floor(dj.st.eraS / 60) + " of " + DJ_ERA_S / 60 + " min: " + (main ? main.title : "?") + "), track " + dj.st.t + ", " + KIND[dj.kind] + ": " + tuneName(dj.tune) +
+      " in " + NAMES[dj.key] + " (" + (djShift > 0 ? "+" : "") + djShift + "), " + dj.bpm + (dj.bpm !== dj.bpmTarget ? " to " + dj.bpmTarget : "") + " bpm, bar " + Math.min(dj.bar, DJ_TRACK_BARS) + " of " + DJ_TRACK_BARS + ", " + what;
+  }
   // The credit under the Music volume (owner, 2026-12-21, after a review:
   // "credit the composers proudly ... make its age part of the
   // aesthetic"): the map's tune, its composer and its year.
@@ -1494,7 +1832,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     const r = themeTune();
     if (!r || !part("theme")) return "";
     const by = !r.composer || r.composer === "Traditional" ? ", a traditional tune" : " by " + r.composer + (r.year ? ", " + r.year : "");
-    return "This map's tune: " + r.title + by + ".";
+    return (dj ? "Now playing: " : "This map's tune: ") + r.title + by + ".";
   }
   // A chord held for two bars from now (a score, the trouble healed).
   function holdChord(c, glide) { setChord(c, glide); chordHeldUntil = now() + barS() * 2; }
@@ -1517,8 +1855,9 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       section.len = ragNow.steps / 16;
       // Keep the tune in the melodica's range.
       const top = Math.max.apply(null, ragNow.melody.map(function(n) { return n[1]; }));
-      section.octave = top > 86 ? -12 : 0;
+      section.octave = top + djShift > 86 ? -12 : 0;
       lastRagAt = now();
+      if (dj) { dj.dropped = true; dj.loop = false; }
       note("rag-" + ragNow.id);
       return;
     }
@@ -1678,21 +2017,28 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   }
   function bar(at) {
     const tense = level();
+    if (dj) djBar();
     if (tense >= 0.3) lastTenseAt = now();
-    if (calmBar && tense < 0.3 && !revealed) { calmS += calmBar; if (calmS >= revealS()) revealing = true; }
+    if (calmBar && tense < 0.3 && !revealed && !dj) { calmS += calmBar; if (calmS >= revealS()) revealing = true; }
     calmBar = 0;
     // The long arrangement gives way at its next block to trouble, a
     // homecoming or a reveal (they would otherwise wait up to 32 bars).
     if (section.name === "arc" && sectionBar > 0 && sectionBar < section.len && sectionBar % 4 === 0 &&
-        (tense > 0.3 || homeDue || revealing || settled || (wasTense && themeOn() && tense < 0.3))) sectionBar = section.len;
+        (tense > 0.3 || homeDue || revealing || settled || (wasTense && themeOn() && tense < 0.3) ||
+         (dj && tense < 0.3 && ((!dj.dropped && dj.bar >= DJ_BREAK_AT) || dj.bar >= DJ_TRACK_BARS - DJ_OUTRO_BARS)))) sectionBar = section.len;
     if (sectionBar >= section.len) {
-      const ragDue = part("rag") && rags().length && tense < 0.3 && (revealed || !themeOn()) && ["arc", "walk", "ride", "glide"].indexOf(section.name) >= 0 &&
+      const ragDue = !dj && part("rag") && rags().length && tense < 0.3 && (revealed || !themeOn()) && ["arc", "walk", "ride", "glide"].indexOf(section.name) >= 0 &&
         now() - lastRagAt >= RAG_GAP_S && now() - lastTenseAt >= RAG_CALM_S && Math.random() < RAG_CHANCE;
       // Healed on this very boundary counts too (wasTense: the last bar's trouble).
       // A due reveal waits for a calm boundary (revealing stays until it plays).
       const home = (homeDue || revealing || (wasTense && themeOn())) && !nextSection && tense < 0.3;
       const ar = arrangement(), next = settled ? SETTLED_NEXT : ar && ar.next && ar.next[section.name] || section.next;
-      startSection(nextSection || (tense > 0.3 ? "drift" : home ? "glide" : ragDue ? "rag" : pick(next)), home);
+      // Free play: the DJ's move, at a calm end (a homecoming first).
+      if (dj && tense < 0.3 && !nextSection && !home) nextSection = djCue(at);
+      // A set does not stop: in free play a rest is a glide.
+      const name = nextSection || (tense > 0.3 ? "drift" : home ? "glide" : ragDue ? "rag" : pick(next));
+      startSection(dj && name === "hush" ? "glide" : name, home);
+      if (dj && dj.loop && section.name === "glide") { section.loop = true; section.change = "the breakdown"; }
       if (home) {
         // Coming home: the whole strain, from its first bar, every bar of it
         // (once revealed; before, the band comes home to what it has heard).
@@ -1716,6 +2062,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     const fragment = themeFragment();
     // Unfinished: the cadence bar is skipped, back to the strain's first.
     if (fragment && themeBar % 8 === 7) themeBar++;
+    // The breakdown loops the strain's first bar.
+    if (section.loop) themeBar = 0;
     plan.theme = themeNow() || fragment ? themeBar % 8 : null;
     plan.fragment = fragment;
     themeBar++;
@@ -1792,7 +2140,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       // Call (bars 0-1), space, answer (bars 4-5), space.
       const phraseBar = section.barIndex % 8, line = phraseBar < 2 ? motif.call : motif.answer, pos = (phraseBar % 2) * barLen + s;
       // Coming home, the theme plays every bar of its strain (once revealed).
-      const whole = section.home && plan.theme !== null && themeStage() === 2;
+      const whole = (section.home || section.loop) && plan.theme !== null && themeStage() === 2;
       if (!whole && (phraseBar % 4 >= 2 || (section.melody < 1 && phraseBar >= 4 && section.name !== "arc"))) return;
       // The theme: the tune of the rag's bar now sounding, at half speed.
       if (plan.theme !== null && themeVariant !== "motif") {
@@ -2319,7 +2667,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // moment." Two lines, kept up to date in update(): what the band plays,
   // and the mood with what sets it.
   function devMode() { try { return typeof showDebugTimes !== "undefined" && !!showDebugTimes; } catch (e) { return false; } }
-  function stopName(nid) { try { return typeof compactStopId === "function" ? compactStopId(nid) : nid; } catch (e) { return nid; } }
+  function stopName(nid) { try { return typeof stopPlaceLabel === "function" ? stopPlaceLabel(nid) : nid; } catch (e) { return nid; } }
   let musicNews = null;  // the last score phrase: { text, until }
   const CHORD_MOOD = ["major", "minor", "dark"];
   function moodWord(t) { return t < 0.3 ? "calm" : t < 0.6 ? "uneasy" : "tense"; }
@@ -2328,6 +2676,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     if (!section) return "not started";
     const bar = Math.min(section.len, (section.barIndex || 0) + 1) + " of " + section.len;
     if (musicNews && now() < musicNews.until) return musicNews.text;
+    if (dj && !(musicNews && now() < musicNews.until)) return djText() + "; " + (section.name === "rag" && ragNow ? "the drop: the tune in full, bar " + bar : section.name + " section, bar " + bar) + (settled && section.name !== "drift" ? " (passed)" : "");
     if (section.name === "rag" && ragNow) return tuneName(ragNow) + ", at its own tempo, bar " + bar;
     if (section.name === "hush") return "a rest, bar " + bar + " (silence)";
     let text = (section.name === "arc" ? "the long arrangement" : section.name + " section") + (barLen === 12 ? " in 3/4" : "") + ", bar " + bar + (settled && section.name !== "drift" ? " (passed: the band stays)" : "");
@@ -2364,6 +2713,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     el.hidden = false;
     el.textContent = "";
     const rows = [["Music", musicText()], ["Mood", moodText()]];
+    const out = outputText();
+    if (out) rows.push(["Output", out]);
     // This visit's runaway, or the last one saved (to see whether it fired).
     const inc = incident || savedIncident();
     if (inc) {
@@ -2425,6 +2776,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       if (better) lastTier = tier;  // the highest this visit: silver, a pass, silver again is one sting (review of #456)
       if (!better) return;
       revealed = true; revealing = false;  // the medal plays the map's tune in full
+      if (dj) { djSweep("open"); dj.loop = false; dj.outro = false; }  // free play: the sting clear of the filter, the drop next
       holdChord(CHORDS[0], 0.15);
       // The map's rag is the reward, right after the sting.
       if (themeOn() && part("rag")) { nextSection = "rag"; if (section) sectionBar = section.len; lastRagAt = now(); }
@@ -2444,6 +2796,17 @@ registerProcessor("good-service-engines", GoodServiceEngines);
         }
       }, "score");
     },
+    // Free play's pass taken back (the planner ahead again,
+    // maps/free-play-rival.js): the band is no longer settled, and the next
+    // pass is a pass again.
+    untier: function() { lastTier = null; settled = false; },
+    // Free play's DJ set (for developer mode and the checks): its state, its
+    // plan for a map (the first tracks of a fresh set, three minutes each),
+    // a jump to a bar of the track, and to a time in the hour.
+    dj: function() { return dj ? { map: dj.map, era: dj.st.era, eraS: dj.st.eraS, t: dj.st.t, n: dj.st.n, kind: dj.kind, ret: dj.ret, main: djMain(dj.map, climateId, dj.st.era), medium: djMediumFor(dj.map, climateId, dj.st.era), tune: dj.tune && dj.tune.id, key: dj.key, shift: djShift, bpm: dj.bpm, bpmTarget: dj.bpmTarget, bar: dj.bar,
+      dropped: dj.dropped, loop: dj.loop, outro: dj.outro, played: dj.played, filter: djFilter ? djFilter.frequency.value : null, section: section && section.name, text: djText() } : null; },
+    djPlan: function(mapId, tracks, clim) { return djPlan(mapId, tracks || 60, clim); },
+    djJump: function(barNo, eraS) { if (dj) { dj.bar = Math.max(0, barNo | 0); if (Number.isFinite(eraS)) dj.st.eraS = eraS; } },
     // The next section is a rag (for listening and the browser check).
     rag: function() { if (rags().length) { nextSection = "rag"; sectionBar = section ? section.len : 0; } },
     rev: function(pan, metres) { if (ready()) rev(pan || 0, metres); },
@@ -2544,6 +2907,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     update: update,
     enabled: enabled,
     state: function() { return ctx ? ctx.state : "none"; },
+    // The output buffer and its running out (DECISIONS.md 2026-12-25).
+    output: function() { const o = outputInfo(); if (o) o.line = outputText(); return o; },
     volume: function() { return { music: musicVolume(), effects: effectsVolume(), musicGain: musicBus ? musicBus.gain.value : null, effectsGain: fxBus ? fxBus.gain.value : null, lift: lift ? lift.gain.value : null }; },
     setVolume: function(which, v) { setVolume(which, v, true); },
     SETTING: SETTING
@@ -2577,7 +2942,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   }
   function watch() {
     const key = mapKeyNow();
-    if (key !== mapKey) { mapKey = key; firstSeen = new Map(); resetReveal(); readClimate(); readTheme(); if (tierKey !== key) settled = false; }
+    if (key !== mapKey) { mapKey = key; firstSeen = new Map(); resetReveal(); readClimate(); djStart(); readTheme(); if (tierKey !== key) settled = false; }
     let nowMin, live;
     try { nowMin = gameMinutes(); live = routes.filter(function(r) { return r.buses > 0 && !r.retiring; }); } catch (e) { return; }
     const headway = {};

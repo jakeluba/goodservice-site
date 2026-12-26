@@ -99,8 +99,8 @@ function tierModeRequested() {
   if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return false;
   try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
 }
-document.write('<script src="maps/bus-visual-experiments.js?v=redrawclick-20261225b"><\/script>');
-document.write('<script src="maps/bus-follow.js?v=stop-taps-20261223a"><\/script>');
+document.write('<script src="maps/bus-visual-experiments.js?v=merge-20261225pr"><\/script>');
+document.write('<script src="maps/bus-follow.js?v=merge-20261225pr"><\/script>');
 document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/route-undo.js?v=pct-20261223c"><\/script>');
 document.write('<script src="maps/lesson-traps.js?v=trap5002-20261223a"><\/script>');
@@ -110,9 +110,9 @@ document.write('<script src="maps/rule-checks-lib.js?v=rules-20261207a"><\/scrip
 document.write('<script src="maps/rule-checks.js?v=rules-20261207a"><\/script>');
 document.write('<script src="maps/route-notes.js?v=lessons-20261208a"><\/script>');
 document.write('<script src="maps/rag-phrases.js?v=rags-20261223a"><\/script>');
-document.write('<script src="maps/theme-tunes.js?v=themes-20261223a"><\/script>');
+document.write('<script src="maps/theme-tunes.js?v=themes-20261225free"><\/script>');
 document.write('<script src="maps/crowd-recordings.js?v=crowd-20261214b"><\/script>');
-document.write('<script src="maps/game-audio.js?v=audio-20261224guard"><\/script>');
+document.write('<script src="maps/game-audio.js?v=merge-20261225pr2"><\/script>');
 document.write('<script src="maps/citaro-bus-data.js?v=arms-20261022a"><\/script>');
 // Where planted trees stand at the kerb, for the cars (tools/kerb-trees.cjs).
 document.write('<script src="maps/kerb-trees.js?v=kerbtrees-20261223a"><\/script>');
@@ -163,14 +163,21 @@ window.addEventListener("load", function() {
     ".solution-history-score{font-family:var(--mono);font-size:8px;color:var(--text);text-align:center;margin-top:1px;}" +
     "#timetableContent{font-family:var(--mono);font-size:10px;}" +
     ".tt-route{margin:0 0 14px;}" +
-    ".tt-route-head{font-weight:700;margin-bottom:5px;}" +
+    ".tt-route-head{font-weight:700;margin:12px 0 6px;display:flex;align-items:center;gap:8px;}" +
+    ".tt-roundel{flex:0 0 22px;width:22px;height:22px;}" +
+    ".tt-roundel svg{display:block;width:100%;height:100%;}" +
+    ".tt-roundel text{fill:var(--bg);font-family:var(--display);font-weight:700;letter-spacing:0;font-variant-numeric:tabular-nums;}" +
+    ".tt-buses{color:var(--muted);font-weight:400;}" +
     ".tt-scroll{overflow-x:auto;}" +
     ".tt-table{border-collapse:collapse;white-space:nowrap;width:max-content;min-width:100%;}" +
     ".tt-table th,.tt-table td{padding:3px 6px;border-bottom:1px solid var(--border);text-align:center;}" +
     ".tt-table th:first-child,.tt-table td:first-child{text-align:left;position:sticky;left:0;background:var(--panel);}" +
-    ".tt-table td:nth-child(2){color:var(--muted);text-align:left;padding-left:0;}" +
     ".tt-arrival-row td{color:var(--muted);border-bottom:0;}" +
-    ".tt-note{color:var(--muted);font-size:9px;margin:3px 0 0;}";
+    // The second part: a little air and a hairline, not a new table.
+    // (!important: maps/ui-skin.css sets the cells' padding and rule colour.)
+    ".tt-table .tt-part+.tt-part tr:first-child td{padding-top:16px!important;border-top:1px solid var(--border)!important;}" +
+    ".tt-note{color:var(--muted);font-size:9px;margin:3px 0 0;}" +
+    ".tt-improving{color:var(--accent,var(--text));}";
   document.head.appendChild(routeStyle);
 
   // The networks the player has tried on each level, best first. Nothing
@@ -288,45 +295,105 @@ window.addEventListener("load", function() {
     });
   }
 
-  function compactODEdgeRows() {
-    const rows = Array.from(document.querySelectorAll("#odContent .od-edge-row"));
-    if (!rows.length) return;
-    const ids = compactDisplayIds();
-    // renderODPanel emits one row per route edge, and route edges are now
-    // one per tile step (positionsFromTiles), so each endpoint arrives as a
-    // "col,row" tile coordinate rather than a graph node id. Resolve stop
-    // tiles back to their stop names so rows break at, and are labelled
-    // by, real stops instead of running through them as raw coordinates.
-    function stopAt(node) {
-      if (STOP_TILE_TO_NAME && STOP_TILE_TO_NAME[node]) return STOP_TILE_TO_NAME[node];
-      return GRAPH.nodeTypes && GRAPH.nodeTypes[node] === "stop" ? node : null;
-    }
-    function displayNode(node) { const stop = stopAt(node); return stop ? (ids.stops[stop] || stop) : node; }
-    let group = null;
-    rows.forEach(function(row) {
-      const children = row.children;
-      if (children.length < 3) { group = null; return; }
-      const match = children[0].textContent.trim().match(/^(R\d+)\s+(.+)→(.+)$/);
-      if (!match) { group = null; return; }
-      const route = match[1], from = match[2], to = match[3];
-      const value = children[children.length - 1].textContent.trim();
-      const sharedIsStop = !!stopAt(from);
-      if (group && group.route === route && group.to === from && group.value === value && !sharedIsStop) {
-        group.to = to;
-        group.row.children[0].textContent = route + " " + displayNode(group.from) + "→" + displayNode(to);
-        row.remove();
-      } else {
-        children[0].textContent = route + " " + displayNode(from) + "→" + displayNode(to);
-        group = { route: route, from: from, to: to, value: value, row: row };
-      }
+  // The OD panel's load map (owner, 2026-12-25; bucket list 15): the network
+  // drawn small, each stretch between two stops as wide as the square of its
+  // load against the most seats any route has (the differences stand out at a
+  // glance), each route's seats as a faint casing behind it. Routes on one
+  // road get lanes a full line apart, from offsetAllRoutePoints as in the
+  // Solution space miniatures, so lines never overlap (casings may); a stop
+  // is a small gap across its line. Loads are the hourly ones the occupancy
+  // gauge reads, keyed by edge index on the SCORED route (a re-anchored copy
+  // of r.route under the same id), so its edges are walked, not r.route's.
+  const OD_LOAD_WIDEST = 9, OD_LOAD_THINNEST = 1.2, OD_LOAD_TALLEST = 360;
+  function odLoadWidth(load, mostSeats) {
+    // An overloaded stretch (more passengers an hour than the most seats)
+    // is drawn at the widest, never wider: the key says by how much
+    // (review of #563).
+    const share = mostSeats > 0 ? Math.min(1, Math.max(0, load) / mostSeats) : 0;
+    return Math.max(OD_LOAD_THINNEST, share * share * OD_LOAD_WIDEST);
+  }
+  function odLoadMapRoutes() {
+    if (!lastFeasibleResult) return [];
+    const loads = lastFeasibleResult.segmentLoad || {};
+    return routes.filter(function(r) { return r.buses > 0; }).map(function(r) {
+      const scored = liveContextForRoute(r.route, r.buses).route, edges = scored.edges || [];
+      if (!edges.length || !edges.every(function(e) { return Array.isArray(e.u); })) return null;
+      const points = edges.map(function(e) { return [Number(e.u[0]), Number(e.u[1])]; });
+      points.push(points[0].slice());
+      const edgeLoad = edges.map(function(e, i) { return Number(loads[scored.id + ":" + i]) || 0; });
+      const at = [];
+      edges.forEach(function(e, i) { const stop = STOP_TILE_TO_NAME[e.u[0] + "," + e.u[1]]; if (stop) at.push({ edge: i, stop: stop }); });
+      if (!at.length) return null;
+      // A stretch runs from one stop's tile to the next's; the edges before
+      // the first stop close the loop onto the last stretch.
+      const stretches = at.map(function(s, k) {
+        const next = at[(k + 1) % at.length], end = next.edge > s.edge ? next.edge : next.edge + edges.length;
+        const list = [];
+        for (let i = s.edge; i < end; i++) list.push(i % edges.length);
+        return { from: s.stop, to: next.stop, edges: list,
+                 load: Math.max.apply(null, list.map(function(i) { return edgeLoad[i]; })) };
+      });
+      return { num: routeNumberOf(r), color: r.color, seats: BUS_CAPACITY * fMax(r.route, r.buses),
+               points: points, stops: at, stretches: stretches };
+    }).filter(Boolean);
+  }
+  function odLoadMapHtml(widthPx) {
+    const list = odLoadMapRoutes();
+    if (!list.length) return "";
+    const all = [];
+    list.forEach(function(r) { Array.prototype.push.apply(all, r.points); });
+    const xs = all.map(function(p) { return p[0]; }), ys = all.map(function(p) { return p[1]; });
+    const x0 = Math.min.apply(null, xs) - 1, y0 = Math.min.apply(null, ys) - 1;
+    const cols = Math.max.apply(null, xs) - x0 + 1, rows = Math.max.apply(null, ys) - y0 + 1;
+    const k = Math.min(widthPx / cols, OD_LOAD_TALLEST / rows);
+    const W = Math.round(cols * k), H = Math.round(rows * k);
+    const mostSeats = Math.max.apply(null, list.map(function(r) { return r.seats; }));
+    const widest = Math.max.apply(null, list.map(function(r) {
+      return Math.max.apply(null, r.stretches.map(function(s) { return odLoadWidth(s.load, mostSeats); }));
+    }));
+    const lanes = offsetAllRoutePoints(list.map(function(r) { return r.points; }), (widest + 1.5) / k);
+    const xy = function(p) { return [(p[0] - x0 + 0.5) * k, (p[1] - y0 + 0.5) * k]; };
+    const pts = function(q) { return q.map(function(p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" "); };
+    let casings = "", lines = "", gaps = "";
+    list.forEach(function(r, ri) {
+      const q = lanes[ri].map(xy);
+      casings += "<polyline points='" + pts(q) + "' fill='none' stroke='" + r.color + "' stroke-opacity='0.16' stroke-width='" +
+        odLoadWidth(r.seats, mostSeats).toFixed(1) + "' stroke-linejoin='round'/>";
+      r.stretches.forEach(function(s) {
+        const run = [q[s.edges[0]]].concat(s.edges.map(function(i) { return q[i + 1]; }));
+        lines += "<polyline class='od-load-stretch' data-route='" + r.num + "' data-from='" + s.from + "' data-to='" + s.to +
+          "' data-load='" + s.load.toFixed(2) + "' points='" + pts(run) + "' fill='none' stroke='" + r.color +
+          "' stroke-width='" + odLoadWidth(s.load, mostSeats).toFixed(2) + "' stroke-linejoin='round'><title>R" + r.num + " " +
+          stopPlaceLabel(s.from, [s.to]) + " \u2192 " + stopPlaceLabel(s.to, [s.from]) + ": " + Math.round(s.load) + " of " + r.seats +
+          " an hour</title></polyline>";
+        // The stop: a gap across its line, halfway along its first tile.
+        const a = q[s.edges[0]], b = q[s.edges[0] + 1], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len, cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
+        const half = odLoadWidth(s.load, mostSeats) / 2 + 0.6;
+        gaps += "<line x1='" + (cx - uy * half).toFixed(1) + "' y1='" + (cy + ux * half).toFixed(1) + "' x2='" + (cx + uy * half).toFixed(1) +
+          "' y2='" + (cy - ux * half).toFixed(1) + "' stroke='var(--panel)' stroke-width='2'/>";
+      });
     });
+    const key = list.map(function(r) {
+      const most = Math.max.apply(null, r.stretches.map(function(s) { return s.load; }));
+      return "<b style='color:" + r.color + ";'>R" + r.num + "</b> up to " + Math.round(most) + " of " + r.seats;
+    }).join(" \u00b7 ");
+    return "<svg width='" + W + "' height='" + H + "' viewBox='0 0 " + W + " " + H + "' role='img' aria-label='Load on the network'>" +
+      casings + lines + gaps + "</svg><p class='od-load-key'>" + key + " passengers an hour. Width: passengers; faint: seats.</p>";
+  }
+  function drawODLoadMap() {
+    const host = document.getElementById("odLoadMap");
+    if (!host) return;
+    const content = document.getElementById("odContent");
+    const width = (content && content.clientWidth) || 320;
+    host.innerHTML = odLoadMapHtml(Math.max(160, Math.min(width, 420)));
   }
 
   if (typeof legPathString === "function") {
     legPathString = function(leg) {
-      const ids = compactDisplayIds();
-      const from = ids.stops[leg.board] || leg.board;
-      const to = ids.stops[leg.alight] || leg.alight;
+      const among = [leg.board, leg.alight];
+      const from = stopPlaceLabel(leg.board, among);
+      const to = stopPlaceLabel(leg.alight, among);
       return from === to ? from : from + " \u2192 " + to;
     };
   }
@@ -336,52 +403,98 @@ window.addEventListener("load", function() {
     return String(Math.round(mod(value, 60.0)) % 60).padStart(2, "0");
   }
 
+  // The panel follows the timetable the buses run, and is drawn again while
+  // it is open whenever that changes: the provisional one, the search's first
+  // scored one, its final one (owner, 2026-12-25). Only a changed table is
+  // written, keeping where the reader had scrolled.
+  function setTimetableHtml(content, html) {
+    if (content.__ttHtml === html) return;
+    content.__ttHtml = html;
+    const scrolled = [timetablePanel, content].map(function(el) { return el.scrollTop; });
+    const across = Array.from(content.querySelectorAll(".tt-scroll")).map(function(el) { return el.scrollLeft; });
+    content.innerHTML = html;
+    [timetablePanel, content].forEach(function(el, i) { el.scrollTop = scrolled[i]; });
+    content.querySelectorAll(".tt-scroll").forEach(function(el, i) { if (across[i]) el.scrollLeft = across[i]; });
+  }
+  function timetableStillImproving() {
+    try { return provisionalTimetableIsCurrent() && !networkScoringIsCurrent(); } catch (_) { return false; }
+  }
   function renderTimetablePanel() {
     const content = document.getElementById("timetableContent");
     if (!content) return;
     const contexts = lastFeasibleResult && lastFeasibleResult.contexts;
     if (!contexts || !contexts.length) {
-      content.innerHTML = "<p class='hint' style='margin:0;'>Complete a scoreable network to see its optimized timetable.</p>";
+      setTimetableHtml(content, "<p class='hint' style='margin:0;'>Complete a scoreable network to see its optimized timetable.</p>");
       return;
     }
     const active = routes.filter(function(r) { return r.buses > 0; });
-    const ids = compactDisplayIds();
-    let html = "<p class='tt-note'>Departures, in minutes past the hour; the hour repeats. Buses wait at the timing stops, which also show arrivals (grey).</p>";
+    let html = "<p class='tt-note'>Times show departures in minutes past the hour. Arrivals at timing stops are shown in grey." +
+      (timetableStillImproving() ? " <span class='tt-improving'>The search is still improving this timetable.</span>" : "") + "</p>";
     contexts.forEach(function(rc, i) {
       const live = active[i];
       const color = live ? live.color : "#EAF2F5";
       const stops = stopsOn(rc.route);
-      const anchors = [rc.route.anchor1, rc.route.anchor2].filter(Boolean);
-      const trips = dispatchTimes(rc.frequency, rc.offset);
-      html += "<div class='tt-route'><div class='tt-route-head' style='color:" + color + ";'>R" + (live && typeof routeNumberOf === "function" ? routeNumberOf(live) : i + 1) + " &middot; " + rc.frequency + "/h &middot; " + rc.buses + " bus" + (rc.buses === 1 ? "" : "es") + "</div>";
-      html += "<div class='tt-scroll'><table class='tt-table'><thead><tr><th>Stop</th><th></th>";
-      trips.forEach(function(_, trip) { html += "<th>T" + (trip + 1) + "</th>"; });
-      html += "</tr></thead><tbody>";
-      stops.forEach(function(stop) {
-        const name = ids.stops[stop] || stop;
-        if (anchors.includes(stop)) {
-          const arrivals = arrivalTimesAtStop(rc, stop);
-          html += "<tr class='tt-arrival-row'><td>" + name + "</td><td>arr</td>";
-          for (let trip = 0; trip < trips.length; trip++) {
-            // At the first stop, the bus departing on THIS trip is the same
-            // physical vehicle that arrived rc.buses trip-slots earlier (each
-            // of the rc.buses vehicles handles every rc.buses-th slot -- see
-            // eventDwellTime's identical previousTrip=mod(trip-rc.buses,...)).
-            // A fixed "-1" paired the departure with an unrelated vehicle's
-            // arrival from a different point in the cycle.
-            const arrivalTrip = stop === stops[0] ? mod(trip - rc.buses, trips.length) : trip;
-            html += "<td>" + formatTimetableMinute(arrivals[arrivalTrip]) + "</td>";
-          }
+      const n = dispatchTimes(rc.frequency, rc.offset).length;
+      const a1 = rc.route.anchor1, a2 = rc.route.anchor2 && rc.route.anchor2 !== a1 ? rc.route.anchor2 : null;
+      // Two parts, split at the other timing stop (owner, 2026-12-25); the
+      // first starts at the timing stop with the longer layover.
+      const lay = layoverMinutes(rc);
+      const first = a2 && lay[1] > lay[0] ? a2 : a1, second = a2 ? (first === a1 ? a2 : a1) : null;
+      const rt = roundTripTime(rc);
+      // One part: departures at `from` and every stop after it in route order,
+      // then the arrival at `to`, each a fixed time after the departure (no
+      // layover in between). `slot(k)` is the dispatch slot whose departure
+      // from `from` the column shows.
+      function part(from, to, slot) {
+        const start = stops.indexOf(from), order = stops.slice(start).concat(stops.slice(0, start));
+        const end = to ? order.indexOf(to) : order.length;
+        const dep0 = scheduledDepartureTime(rc, from), deps = dispatchTimesAtStop(rc, from);
+        const rows = order.slice(0, end).map(function(stop) {
+          const off = stop === from ? 0 : mod(scheduledDepartureTime(rc, stop) - dep0, rt);
+          return { name: stopPlaceLabel(stop), times: cols.map(function(k) { return deps[slot(k)] + off; }) };
+        });
+        const last = to || from, arrOff = mod(scheduledArrivalTime(rc, last) - dep0, rt);
+        rows.push({ name: stopPlaceLabel(last), arrival: true, times: cols.map(function(k) { return deps[slot(k)] + arrOff; }) });
+        return rows;
+      }
+      // Columns in the order the first part leaves; each column is one bus,
+      // on into the second part. Leaving anchor 1 is the slot rc.buses on
+      // (the vehicle's next turn there, as eventDwellTime pairs them).
+      const firstDeps = dispatchTimesAtStop(rc, first);
+      const cols = Array.from({ length: n }, function(_, k) { return k; })
+        .sort(function(x, y) { return mod(firstDeps[x], 60) - mod(firstDeps[y], 60) || x - y; });
+      const parts = [part(first, second, function(k) { return k; })];
+      if (second) parts.push(part(second, first, function(k) { return second === a1 ? mod(k + rc.buses, n) : k; }));
+      // The route's badge, as in the dock, and how often it runs in the
+      // dock's words: "every 15 min" (owner, 2026-12-25).
+      const number = live && typeof routeNumberOf === "function" ? routeNumberOf(live) : i + 1;
+      html += "<div class='tt-route'><div class='tt-route-head'><span class='tt-roundel' role='img' aria-label='Route " + number + "'>" + routeRoundel(number, color).outerHTML + "</span>" +
+        "<span>every " + routeHeadwayText(rc.frequency) + "</span><span class='tt-buses'>" + rc.buses + " bus" + (rc.buses === 1 ? "" : "es") + "</span></div>";
+      html += "<div class='tt-scroll'><table class='tt-table'><thead><tr><th>Stop</th>";
+      cols.forEach(function(_, c) { html += "<th>T" + (c + 1) + "</th>"; });
+      html += "</tr></thead>";
+      parts.forEach(function(rows) {
+        html += "<tbody class='tt-part'>";
+        rows.forEach(function(row) {
+          html += "<tr" + (row.arrival ? " class='tt-arrival-row'" : "") + "><td>" + row.name + "</td>";
+          row.times.forEach(function(t) { html += "<td>" + formatTimetableMinute(t) + "</td>"; });
           html += "</tr>";
-        }
-        const departures = dispatchTimesAtStop(rc, stop);
-        html += "<tr><td>" + (anchors.includes(stop) ? "" : name) + "</td><td>dep</td>";
-        for (let trip = 0; trip < trips.length; trip++) html += "<td>" + formatTimetableMinute(departures[trip]) + "</td>";
-        html += "</tr>";
+        });
+        html += "</tbody>";
       });
-      html += "</tbody></table></div></div>";
+      html += "</table></div></div>";
     });
-    content.innerHTML = html;
+    setTimetableHtml(content, html);
+  }
+  // While open: a look each frame at whether the timetable or its state
+  // changed (two comparisons), and a redraw only then.
+  let timetableWatch = 0, timetableSeen = null;
+  function watchTimetable() {
+    timetableWatch = 0;
+    if (timetablePanel.classList.contains("hidden")) { timetableSeen = null; return; }
+    const seen = [lastFeasibleResult, timetableStillImproving(), routes.length];
+    if (!timetableSeen || seen.some(function(v, i) { return v !== timetableSeen[i]; })) { timetableSeen = seen; renderTimetablePanel(); }
+    timetableWatch = requestAnimationFrame(watchTimetable);
   }
 
   timetableBtn.onclick = function() {
@@ -390,7 +503,11 @@ window.addEventListener("load", function() {
       const el = document.getElementById(id);
       if (el) el.classList.add("hidden");
     });
-    if (!timetablePanel.classList.contains("hidden")) renderTimetablePanel();
+    if (!timetablePanel.classList.contains("hidden")) {
+      renderTimetablePanel();
+      timetableSeen = null;
+      if (!timetableWatch) timetableWatch = requestAnimationFrame(watchTimetable);
+    }
   };
   document.getElementById("closeTimetableBtn").onclick = function(e) {
     e.stopPropagation();
@@ -404,7 +521,6 @@ window.addEventListener("load", function() {
     platformConflictMessage = function(result) {
       const conflicts = (result && result.platformConflicts) || [];
       if (!conflicts.length) return "";
-      const ids = compactDisplayIds();
       const byStop = {};
       conflicts.forEach(function(c) {
         if (!byStop[c.stop]) byStop[c.stop] = { count: 0, total: 0 };
@@ -413,7 +529,7 @@ window.addEventListener("load", function() {
       });
       const parts = Object.keys(byStop).map(function(stop) {
         const item = byStop[stop];
-        return item.count + " times/h at " + (ids.stops[stop] || stop) + ", avg " + (item.total / item.count).toFixed(1) + " min";
+        return item.count + " times/h at " + stopPlaceLabel(stop, Object.keys(byStop)) + ", avg " + (item.total / item.count).toFixed(1) + " min";
       });
       return "Platform occupancy overlaps: " + parts.join("; ");
     };
@@ -961,7 +1077,7 @@ window.addEventListener("load", function() {
     const originalRenderODPanel = renderODPanel;
     renderODPanel = function() {
       originalRenderODPanel();
-      compactODEdgeRows();
+      drawODLoadMap();
     };
   }
 

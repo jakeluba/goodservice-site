@@ -6,20 +6,20 @@ document.write('<script src="maps/private-car-data.js?v=cars-20261025a"><\/scrip
 if(location.protocol==='file:')document.write('<script src="assets/cars/offline-atlases.js?v=cars-20261025a"><\/script>');
 document.write('<script src="maps/private-car-sheets.js?v=sheets-20261105a"><\/script>');
 document.write('<script src="maps/private-car-sprites.js?v=tier-20261211a"><\/script>');
-document.write('<script src="maps/private-car-art.js?v=oneview-20261223a"><\/script>');
+document.write('<script src="maps/private-car-art.js?v=clock-layer-20261224a"><\/script>');
 
 document.write('<script src="maps/private-car-traffic.js?v=merge-20261224a"><\/script>');
 
 document.write('<script src="maps/passenger-arrival-process.js?v=merge-20261215a"><\/script>');
 document.write('<script src="maps/passenger-stop-layout.js?v=oneview-figures-20261223a"><\/script>');
-document.write('<script src="maps/passenger-patience.js?v=cuecall-dotjump-20261224c"><\/script>');
+document.write('<script src="maps/passenger-patience.js?v=labels-20261225a"><\/script>');
 document.write('<script src="maps/passenger-figures.js?v=cuecall-20261224c"><\/script>');  // the realistic view's little people; ?figures=0 for the dots
 document.write('<script src="maps/view-mode-policy.js?v=oneview-20261223a"><\/script>');
-document.write('<script src="maps/map-view-controls.js?v=redrawclick-20261225b"><\/script>');
+document.write('<script src="maps/map-view-controls.js?v=merge-20261225pr"><\/script>');
 document.write('<script src="maps/map-labels.js?v=oneview-20261223a"><\/script>');
-document.write('<script src="maps/schematic-label-layout.js?v=oneview-20261223a"><\/script>');
-document.write('<script src="maps/route-draw-feedback.js?v=stop-taps-20261223a"><\/script>');
-document.write('<script src="maps/route-served-rings.js?v=cross-20261130c"><\/script>');
+document.write('<script src="maps/schematic-label-layout.js?v=labels-20261225a"><\/script>');
+document.write('<script src="maps/route-draw-feedback.js?v=stopnames-20261225a"><\/script>');
+document.write('<script src="maps/route-served-rings.js?v=stopnames-20261225a"><\/script>');
 document.write('<script src="maps/unserved-place-marks.js?v=empty-20261224a"><\/script>');
 document.write('<script src="maps/chart-dot-error.js?v=streaks-20261213-5003"><\/script>');
 document.write('<script src="maps/chart-streaks.js?v=streaks-20261212b"><\/script>');
