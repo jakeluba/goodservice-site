@@ -99,7 +99,7 @@ function tierModeRequested() {
   if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return false;
   try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
 }
-document.write('<script src="maps/bus-visual-experiments.js?v=merge-20261225pr"><\/script>');
+document.write('<script src="maps/bus-visual-experiments.js?v=noblink-20261225b"><\/script>');
 document.write('<script src="maps/bus-follow.js?v=merge-20261225pr"><\/script>');
 document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/route-undo.js?v=pct-20261223c"><\/script>');
@@ -168,7 +168,17 @@ window.addEventListener("load", function() {
     ".tt-roundel svg{display:block;width:100%;height:100%;}" +
     ".tt-roundel text{fill:var(--bg);font-family:var(--display);font-weight:700;letter-spacing:0;font-variant-numeric:tabular-nums;}" +
     ".tt-buses{color:var(--muted);font-weight:400;}" +
-    ".tt-scroll{overflow-x:auto;}" +
+    ".tt-scroll{overflow-x:auto;position:relative;}" +
+    // The buses on the timetable (owner, 2026-12-25): a dot where each bus is,
+    // a ring where the timetable puts it, behind the minutes, in a layer of
+    // their own so no column widens.
+    ".tt-table{position:relative;z-index:1;}" +
+    ".tt-marks{position:absolute;left:0;top:0;width:0;height:0;z-index:0;pointer-events:none;}" +
+    ".tt-mark{position:absolute;left:0;top:0;box-sizing:border-box;border-radius:50%;}" +
+    ".tt-mark-ring{width:26px;height:26px;margin:-13px 0 0 -13px;border:2px solid;}" +
+    ".tt-mark-dot{width:20px;height:20px;margin:-10px 0 0 -10px;opacity:.5;}" +
+    ".tt-key-dot,.tt-key-ring{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 3px 0 6px;vertical-align:0;}" +
+    ".tt-key-dot{background:var(--muted);}.tt-key-ring{border:1.5px solid var(--muted);box-sizing:border-box;}" +
     ".tt-table{border-collapse:collapse;white-space:nowrap;width:max-content;min-width:100%;}" +
     ".tt-table th,.tt-table td{padding:3px 6px;border-bottom:1px solid var(--border);text-align:center;}" +
     ".tt-table th:first-child,.tt-table td:first-child{text-align:left;position:sticky;left:0;background:var(--panel);}" +
@@ -428,10 +438,14 @@ window.addEventListener("load", function() {
       return;
     }
     const active = routes.filter(function(r) { return r.buses > 0; });
+    ttMarkRoutes = [];
     let html = "<p class='tt-note'>Times show departures in minutes past the hour. Arrivals at timing stops are shown in grey." +
+      "<span class='tt-key-dot'></span>where a bus is<span class='tt-key-ring'></span>where the timetable puts it." +
       (timetableStillImproving() ? " <span class='tt-improving'>The search is still improving this timetable.</span>" : "") + "</p>";
     contexts.forEach(function(rc, i) {
-      const live = active[i];
+      // Its live route by id, not by place: an incomplete network's
+      // timetable leaves out the routes it cannot schedule (review of #566).
+      const live = active.find(function(r) { return r.route && r.route.id === rc.route.id; }) || null;
       const color = live ? live.color : "#EAF2F5";
       const stops = stopsOn(rc.route);
       const n = dispatchTimes(rc.frequency, rc.offset).length;
@@ -451,10 +465,10 @@ window.addEventListener("load", function() {
         const dep0 = scheduledDepartureTime(rc, from), deps = dispatchTimesAtStop(rc, from);
         const rows = order.slice(0, end).map(function(stop) {
           const off = stop === from ? 0 : mod(scheduledDepartureTime(rc, stop) - dep0, rt);
-          return { name: stopPlaceLabel(stop), times: cols.map(function(k) { return deps[slot(k)] + off; }) };
+          return { stop: stop, name: stopPlaceLabel(stop), times: cols.map(function(k) { return deps[slot(k)] + off; }) };
         });
         const last = to || from, arrOff = mod(scheduledArrivalTime(rc, last) - dep0, rt);
-        rows.push({ name: stopPlaceLabel(last), arrival: true, times: cols.map(function(k) { return deps[slot(k)] + arrOff; }) });
+        rows.push({ stop: last, name: stopPlaceLabel(last), arrival: true, times: cols.map(function(k) { return deps[slot(k)] + arrOff; }) });
         return rows;
       }
       // Columns in the order the first part leaves; each column is one bus,
@@ -465,12 +479,30 @@ window.addEventListener("load", function() {
         .sort(function(x, y) { return mod(firstDeps[x], 60) - mod(firstDeps[y], 60) || x - y; });
       const parts = [part(first, second, function(k) { return k; })];
       if (second) parts.push(part(second, first, function(k) { return second === a1 ? mod(k + rc.buses, n) : k; }));
+      // Each column's rows for the buses' marks, its minutes counted on from
+      // its first departure (a trip can run past the hour).
+      const allRows = parts[0].concat(parts[1] || []);
+      if (live) {
+        const markCols = cols.map(function(_, c) {
+          let at = null;
+          return allRows.map(function(row) {
+            at = at === null ? row.times[c] : at + mod(row.times[c] - at, 60);
+            return { stop: row.stop, arrival: !!row.arrival, t: at };
+          });
+        });
+        // A trip's layover before it leaves, as the table shows it: from the
+        // nearest arrival there before its first departure.
+        const before = markCols.map(function(rows) {
+          return Math.min.apply(null, markCols.map(function(o) { return mod(rows[0].t - o[o.length - 1].t, 60); }));
+        });
+        ttMarkRoutes.push({ live: live, before: before, cols: markCols });
+      } else ttMarkRoutes.push(null);
       // The route's badge, as in the dock, and how often it runs in the
       // dock's words: "every 15 min" (owner, 2026-12-25).
       const number = live && typeof routeNumberOf === "function" ? routeNumberOf(live) : i + 1;
       html += "<div class='tt-route'><div class='tt-route-head'><span class='tt-roundel' role='img' aria-label='Route " + number + "'>" + routeRoundel(number, color).outerHTML + "</span>" +
         "<span>every " + routeHeadwayText(rc.frequency) + "</span><span class='tt-buses'>" + rc.buses + " bus" + (rc.buses === 1 ? "" : "es") + "</span></div>";
-      html += "<div class='tt-scroll'><table class='tt-table'><thead><tr><th>Stop</th>";
+      html += "<div class='tt-scroll'><div class='tt-marks' aria-hidden='true'></div><table class='tt-table'><thead><tr><th>Stop</th>";
       cols.forEach(function(_, c) { html += "<th>T" + (c + 1) + "</th>"; });
       html += "</tr></thead>";
       parts.forEach(function(rows) {
@@ -485,7 +517,102 @@ window.addEventListener("load", function() {
       html += "</table></div></div>";
     });
     setTimetableHtml(content, html);
+    drawTimetableMarks();
   }
+  // ---- The buses on the timetable (owner, 2026-12-25: "The dot and ring
+  // please, but ... so they appear on the numbers and not widen up the
+  // column"). A ring where the timetable puts a trip now; a dot where its bus
+  // is: the bus's column (its next stop's scheduled departure) at the
+  // timetable minute it is up to, now less its delay (busDelay, what the
+  // boards and the follow notice say). Between rows a mark is part way, by
+  // time, from one minute to the next.
+  let ttMarkRoutes = [], ttMarksAt = 0;
+  // Where minute x of a column falls: [row, fraction to the next row].
+  function ttMarkPlace(rows, x, before) {
+    const last = rows.length - 1;
+    if (x < rows[0].t) return x >= rows[0].t - before ? [0, 0] : null;
+    if (x > rows[last].t) return null;
+    for (let k = 0; k < last; k++) {
+      if (x <= rows[k + 1].t) return [k, rows[k + 1].t > rows[k].t ? (x - rows[k].t) / (rows[k + 1].t - rows[k].t) : 0];
+    }
+    return [last, 0];
+  }
+  function drawTimetableMarks() {
+    const content = document.getElementById("timetableContent");
+    if (!content || timetablePanel.classList.contains("hidden")) return;
+    let now;
+    try { now = simClockAbsoluteMinutes(); } catch (_) { return; }
+    const tt = window.GoodServiceTimetableOverlay;
+    const tables = content.querySelectorAll(".tt-route");
+    ttMarkRoutes.forEach(function(m, i) {
+      const box = tables[i] && tables[i].querySelector(".tt-marks");
+      if (!box) return;
+      const marks = [];
+      if (m) {
+        const cells = Array.from(tables[i].querySelectorAll("tbody.tt-part tr")).map(function(tr) { return tr.cells; });
+        // A minute's place, the centre of its number.
+        const centre = function(c, place) {
+          const a = cells[place[0]] && cells[place[0]][c + 1];
+          if (!a) return null;
+          const mid = function(td) { const st = getComputedStyle(td), top = parseFloat(st.paddingTop) || 0, bot = parseFloat(st.paddingBottom) || 0;
+            return td.offsetTop + top + (td.offsetHeight - top - bot) / 2; };
+          const b = place[1] > 0 && cells[place[0] + 1] ? cells[place[0] + 1][c + 1] : null;
+          const y = b ? mid(a) + (mid(b) - mid(a)) * place[1] : mid(a);
+          return { x: a.offsetLeft + a.offsetWidth / 2, y: y };
+        };
+        const color = m.live.color;
+        m.cols.forEach(function(rows, c) {
+          // The timetable's now, in every turn of this column still running.
+          for (let x = rows[0].t + mod(now - rows[0].t, 60) - 60; x <= rows[rows.length - 1].t; x += 60) {
+            const place = ttMarkPlace(rows, x, m.before[c]), at = place && centre(c, place);
+            if (at) marks.push({ kind: "ring", at: at, color: color, col: c });
+          }
+        });
+        (m.live.busStates || []).forEach(function(bs) {
+          if (!tt || bs.transition) return;
+          const next = tt.busNext(m.live, bs, 1), d = tt.busDelay(m.live, bs, now);
+          // Its column: on the road, the trip it last left a stop on (as
+          // busDelay measures it); at a stop, the departure it is due there,
+          // and the dot on that row, as the bus is there. Not the next stop's
+          // departure on the road: at a timing stop regulation can move that
+          // a headway on while the bus still drives its old trip (review of
+          // #566).
+          const s = next && next.stops[0];
+          // Before its first trip: the departure it is due at its first timing
+          // stop, where it waits at the first row if early.
+          const onTrip = !bs.dwelling && Number.isFinite(bs.lastScheduledDepartureAbs) && bs.lastDepartureStopNid;
+          const from = onTrip ? { stop: bs.lastDepartureStopNid, sched: bs.lastScheduledDepartureAbs } : !bs.dwelling || (s && s.stop === bs.dwellStopNid) ? s : null;
+          if (!from || !Number.isFinite(from.sched) || !Number.isFinite(d)) return;
+          m.cols.some(function(rows, c) {
+            return rows.some(function(row) {
+              if (row.arrival || row.stop !== from.stop || Math.abs(mod(row.t - from.sched + 30, 60) - 30) > 0.05) return false;
+              // A bus still short of its trip's last stop past its time stays
+              // at that stop's row.
+              const k = rows.indexOf(row);
+              let x = Math.min(row.t + (now - d - from.sched), rows[rows.length - 1].t);
+              if (k === 0) x = Math.max(x, rows[0].t - m.before[c]);
+              const place = bs.dwelling ? [k, 0] : ttMarkPlace(rows, x, m.before[c]);
+              const at = place && centre(c, place);
+              if (at) marks.push({ kind: "dot", at: at, color: color, col: c, delay: d, bus: m.live.busStates.indexOf(bs) });
+              return !!at;
+            });
+          });
+        });
+      }
+      while (box.children.length > marks.length) box.lastChild.remove();
+      while (box.children.length < marks.length) box.appendChild(document.createElement("div"));
+      marks.forEach(function(mk, j) {
+        const el = box.children[j];
+        el.className = "tt-mark tt-mark-" + mk.kind;
+        el.dataset.col = mk.col;
+        if (mk.kind === "dot") { el.dataset.delay = mk.delay.toFixed(2); el.dataset.bus = mk.bus; } else { delete el.dataset.delay; delete el.dataset.bus; }
+        el.style.transform = "translate(" + mk.at.x.toFixed(1) + "px," + mk.at.y.toFixed(1) + "px)";
+        if (mk.kind === "ring") { el.style.borderColor = mk.color; el.style.background = ""; } else { el.style.background = mk.color; el.style.borderColor = ""; }
+      });
+    });
+  }
+  // For the browser check, which reads them at the moment it draws them.
+  window.GoodServiceTimetableMarks = { draw: drawTimetableMarks };
   // While open: a look each frame at whether the timetable or its state
   // changed (two comparisons), and a redraw only then.
   let timetableWatch = 0, timetableSeen = null;
@@ -493,7 +620,8 @@ window.addEventListener("load", function() {
     timetableWatch = 0;
     if (timetablePanel.classList.contains("hidden")) { timetableSeen = null; return; }
     const seen = [lastFeasibleResult, timetableStillImproving(), routes.length];
-    if (!timetableSeen || seen.some(function(v, i) { return v !== timetableSeen[i]; })) { timetableSeen = seen; renderTimetablePanel(); }
+    if (!timetableSeen || seen.some(function(v, i) { return v !== timetableSeen[i]; })) { timetableSeen = seen; renderTimetablePanel(); ttMarksAt = performance.now(); }
+    else if (performance.now() - ttMarksAt > 200) { ttMarksAt = performance.now(); drawTimetableMarks(); }
     timetableWatch = requestAnimationFrame(watchTimetable);
   }
 

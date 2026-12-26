@@ -390,7 +390,7 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=merge-20261225pr2"></script>
+<script src="maps/index.js?v=noblink-20261225b"></script>
 <script src="maps/progress.js?v=happy1-freemerge-20261215b"></script>
 <script src="maps/goals.js?v=panels-20261214a"></script>
 <script src="maps/happiness-yardsticks.js?v=med10-20261223a"></script>
@@ -12381,6 +12381,12 @@ const freeBuses = renderFleetAvailability();
     renderScoreCacheResult !== null &&
     renderScoreCacheLevel === levelIndexAtCallStart &&
     renderScoreCacheSignature === networkSigAtCallStart;
+  // This Is Fine (maps/achievements.js) times from the edit itself, before its score: display only.
+  // (regression_active_network_score_cache.js runs this block without a window.)
+  if (typeof window !== "undefined" && window.GoodServiceAchievements && !isFreePlay()) {
+    try { window.GoodServiceAchievements.networkScored({ mapId: currentMapId(), course: true, now: gameClockMs() / 1000 / PAD_SECONDS_PER_MIN,
+      sig: networkSigAtCallStart, pending: true }); } catch (err) {}
+  }
 
   let result;
   if (cachedScoreIsCurrent) {
@@ -12471,6 +12477,17 @@ const freeBuses = renderFleetAvailability();
   // The final result replaces any preview estimate in the score slot (the
   // score counter instead rolls on to it).
   const unfinished = result.status === "fleet_incomplete" || result.status === "incomplete";
+  // This Is Fine (maps/achievements.js) watches each network's final score: display only.
+  if (window.GoodServiceAchievements && !isFreePlay()) {
+    try {
+      const shown = result.status === "ok" ? result.avgTravelTime :
+        unfinished && Number.isFinite(result.avgTravelTime) ? result.avgTravelTime * result.timeFactor : NaN;
+      const servedStops = new Set(routes.filter(function(r){ return r.buses > 0; }).flatMap(function(r){ return stopsOn(r.route); }));
+      window.GoodServiceAchievements.networkScored({ mapId: currentMapId(), course: true, now: gameClockMs() / 1000 / PAD_SECONDS_PER_MIN,
+        sig: networkSigNow, percent: PAR > 0 && shown > 0 ? 100 * PAR / shown : null,
+        covers: Object.keys(GRAPH.places).every(function(p){ return GRAPH.places[p].some(function(s){ return servedStops.has(s); }); }) });
+    } catch (err) {}
+  }
   if (!(searchLadderOn() && (result.status === "ok" || (unfinished && Number.isFinite(result.avgTravelTime))))) setScorePercent(null, null);
   if (unfinished) {
     // "unfinished": a score to show, not one to keep (rememberCurrentSolution).
@@ -15135,6 +15152,8 @@ function animate() {
   simViewAlpha = 1;
   }
   drawTrafficLightPhases();
+  // The live achievements read the simulation each frame (maps/achievements.js): display only.
+  if (window.GoodServiceAchievements) { try { window.GoodServiceAchievements.live(); } catch (err) {} }
 
   if (now - lastClockRender > 150) {
     lastClockRender = now;
@@ -15911,7 +15930,7 @@ requestAnimationFrame(nextAnimationFrame);
 <script src="maps/timetable-overlay.js?v=boards-clock-20261223a"></script>
 <script src="maps/network-picture.js?v=poster-20261225a"></script>
 <script src="maps/gold-pulse.js?v=goldpulse-20261224a"></script>
-<script src="maps/achievements.js?v=ach-20261225b"></script>
+<script src="maps/achievements.js?v=ach-20261225c"></script>
 <script>
 // Keep the fixed-height game inside the actually visible mobile viewport.
 // visualViewport tracks browser/system UI appearing and disappearing; the

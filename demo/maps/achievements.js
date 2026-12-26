@@ -17,8 +17,9 @@
    The progress achievements are read from saved progress (maps/progress.js),
    at start and after each recorded score, so wins saved before this module
    existed count as well. The network-shape ones are read from each scored
-   course network (`scored()`, called by the score panel). The others are
-   unlocked by their own checks through `unlock(id)`. The web demo and the tools' tier mode earn nothing. */
+   course network (`scored()`, called by the score panel), and the live ones
+   from the running simulation (`live()`, called each frame, and
+   `networkScored()`, called with each network's final score). The web demo and the tools' tier mode earn nothing. */
 (function() {
   "use strict";
   const KEY = "goodService.achievements.v1";
@@ -241,8 +242,202 @@
     if (typeof setTimeout === "function") setTimeout(function() { checkCommittee(info.mapId); }, 2500);
   }
 
+  // ---- The live ones (part 3): read from the running simulation --------
+  // live(env) is called once a frame by the game (animate()) and only reads.
+  // env, the page's own state unless a test passes one: {mapId, course (a
+  // course map, not free play), now (simulated minutes), routes
+  // (simulatedRoutes()), waiting (WAITING_TRAVELERS), walking
+  // (WALKING_TRAVELERS), population (the waiting-passenger table, which
+  // loadLevel() replaces: a reload of the same map is a new visit), timetable
+  // (TIMETABLE_CHANGES.count), stopsOn, fMax, happy (100 - the happiness
+  // module's late share, or null), ownerOf(bs) (the route whose bus it is),
+  // boardsAt(bs, stop) (busBoardsAt: whether a bus joining a route boards there)}.
+  // The rules and the planner's figures are in DECISIONS.md (2026-12-25,
+  // "Achievements, third part") and docs/measurements/achievement-thresholds/.
+  const QUICK_MIN = 3, DOOR_MIN = 0.5, RUN = 100, CROWD = 80, CLOCK_MIN = 5, CLOCK_BUSES = 4;
+  const SETTLE_MIN = 5, JOB_WARMUP_MIN = 5, FINE_WAIT_MIN = 10, FINE_STOOD_MIN = 5;
+  const SILVER = 98, HAPPY_LINE = 95, FINE_SCORE_DROP = 1, FINE_HAPPY_DROP = 5;
+  let visit = null;
+  function newVisit(mapId, population, now) {
+    return { mapId: mapId, population: population, startedAt: now, seats: new Map(), lastRoute: new Map(), pendingTransfer: new Map(),
+      arrived: new Map(), walkSeen: new Map(),
+      departures: new Map(), dwell: new WeakMap(), quick: {}, run: 0, clockSince: null, laps: new WeakMap(), timetable: null,
+      net: null, base: null, fineChecked: false, happy: null };
+  }
+  function pageEnv() {
+    let happy = null;
+    try {
+      const H = window.GoodServiceHappiness;
+      if (H && H.available()) { const st = H.state(); if (st && st.share !== null) happy = 100 - st.share; }
+    } catch (err) {}
+    return { mapId: currentMapId(), course: !(typeof isFreePlay === "function" && isFreePlay()),
+      now: gameClockMs() / 1000 / PAD_SECONDS_PER_MIN, routes: simulatedRoutes(), waiting: WAITING_TRAVELERS,
+      walking: WALKING_TRAVELERS, population: WAITING_TRAVELERS, timetable: TIMETABLE_CHANGES.count, stopsOn: stopsOn, fMax: fMax, happy: happy,
+      boardsAt: busBoardsAt,
+      ownerOf: function(bs) { const r = routes.find(function(x) { return (x.busStates || []).indexOf(bs) >= 0; }); return r ? r.id : null; } };
+  }
+  function remember(map, key, value, cap) {
+    map.delete(key); map.set(key, value);
+    if (map.size > cap) map.delete(map.keys().next().value);
+  }
+  function transfer(v, t) {
+    unlock("CHANGE_HERE");
+    if (t.wait < DOOR_MIN) unlock("HOLD_THE_DOOR");
+    if (t.wait < QUICK_MIN) {
+      v.quick[t.from + ">" + t.to] = true;
+      if (v.quick[t.to + ">" + t.from]) unlock("TWO_WAY_STREET");
+    }
+    v.run = t.missed ? 0 : v.run + 1;
+    if (v.run >= RUN) unlock("NOBODY_LEFT_BEHIND");
+  }
+  function live(env) {
+    if (OFF) return;
+    const e = env || pageEnv();
+    if (!e || e.mapId == null) return;
+    if (!visit || visit.mapId !== e.mapId || visit.population !== e.population) visit = newVisit(e.mapId, e.population, e.now);
+    const v = visit, m = e.now;
+    if (v.timetable !== e.timetable) { v.timetable = e.timetable; v.laps = new WeakMap(); v.clockSince = null; }
+    v.happy = e.happy;
+    // Passengers changing buses: seen waiting or walking with transferSince
+    // (the seat they take holds a copy without it, so it is kept by id).
+    // Their wait is timed from reaching the connecting stop: first seen
+    // waiting there, or else last seen walking to it.
+    for (const stop in e.waiting) for (const t of e.waiting[stop] || []) {
+      if (!t || !Number.isFinite(t.transferSince)) continue;
+      if (!v.pendingTransfer.has(t.id)) remember(v.pendingTransfer, t.id, t.transferSince, 5000);
+      if (!v.arrived.has(t.id)) remember(v.arrived, t.id, m, 5000);
+    }
+    for (const w of e.walking || []) { const t = w && w.traveler;
+      if (!t || !Number.isFinite(t.transferSince)) continue;
+      if (!v.pendingTransfer.has(t.id)) remember(v.pendingTransfer, t.id, t.transferSince, 5000);
+      v.arrived.delete(t.id); remember(v.walkSeen, t.id, m, 5000); }
+    const seats = new Map();
+    let onBoard = 0, buses = 0, onTime = 0;
+    for (const r of e.routes || []) {
+      // A bus retiring or moving between routes is listed under a temporary
+      // id (simulatedRoutes()). It serves its home route, or the route it is
+      // joining (which it boards for); a retiring one boards nobody.
+      const stops = e.stopsOn(r.route);
+      let f = null; try { f = e.fMax(r.route, r.buses); } catch (err) {}
+      const lapMin = f > 0 && r.buses > 0 ? 60 * r.buses / f : null;
+      (r.busStates || []).forEach(function(bs) {
+        let service = r.id;
+        if (r.retiring) service = r.homeRouteId != null ? r.homeRouteId : r.id;
+        else if (r.transition) { const o = e.ownerOf && e.ownerOf(bs); if (o != null) service = o; }
+        let riders = 0;
+        for (const t of bs.seatTraveler || []) {
+          if (!t) continue;
+          riders++; seats.set(t.id, bs);
+          // Boarded since the last frame: not seated then, or seated in
+          // another bus (a change at one stop can take a single frame). The
+          // same bus, retiring or moving between routes, is listed under a
+          // temporary route id (simulatedRoutes()): its riders have not
+          // changed buses (review of #567). Nobody boards such a bus.
+          const before = v.seats.get(t.id);
+          if (before === undefined || before !== bs) {
+            const at = v.arrived.has(t.id) ? v.arrived.get(t.id) : v.walkSeen.get(t.id);
+            v.pendingTransfer.delete(t.id); v.arrived.delete(t.id); v.walkSeen.delete(t.id);
+            const from = v.lastRoute.get(t.id);
+            // A rider boarding another route than the one it last rode has
+            // changed buses. Its wait runs from reaching the stop; one never
+            // seen there or walking boarded the frame it arrived.
+            if (from !== undefined && from !== service) {
+              const sinceMin = Number.isFinite(at) ? at : m, stop = bs.dwellStopNid || null;
+              const missed = (v.departures.get(service + "|" + stop) || []).filter(function(x) { return x > sinceMin + 1e-6 && x < m - 1e-6; }).length;
+              transfer(v, { from: from, to: service, wait: m - sinceMin, missed: missed });
+            }
+            remember(v.lastRoute, t.id, service, 5000);
+          }
+        }
+        onBoard += riders;
+        if (!r.retiring) {
+          buses++;
+          const d = bs.lastRegisteredDelay;
+          if (Number.isFinite(d) && Math.round(d) === 0) onTime++;
+        }
+        // Departures: a bus that was dwelling and now is not.
+        const dwelt = v.dwell.get(bs), was = dwelt ? dwelt.stop : null;
+        if (was && !bs.dwelling) {
+          // Only a departure that could have taken the passenger is one they
+          // missed: not a retiring bus's, nor a joining bus's where it only
+          // lets riders off (busBoardsAt, read while it dwelt; review of #567).
+          if (dwelt.boards) {
+            const k = service + "|" + was, list = v.departures.get(k) || [];
+            list.push(m); while (list.length > 20) list.shift();
+            v.departures.set(k, list);
+          }
+          // You Had One Job: an empty lap, from one departure to the next from
+          // the same stop, begun with someone waiting on the route, a few
+          // minutes into the map.
+          // A stop passed twice a lap does not end it: a lap lasts its timetable cycle.
+          const lap = v.laps.get(bs);
+          const done = lap && lap.stop === was && lapMin && m - lap.at >= lapMin - 1e-6;
+          if (done && riders === 0) unlock("YOU_HAD_ONE_JOB");
+          if (!lap || done) {
+            const someone = !r.retiring && riders === 0 && m - v.startedAt >= JOB_WARMUP_MIN &&
+              stops.some(function(s) { return (e.waiting[s] || []).length > 0; });
+            if (someone) v.laps.set(bs, { stop: was, at: m }); else v.laps.delete(bs);
+          }
+        }
+        if (riders > 0) v.laps.delete(bs);
+        v.dwell.set(bs, bs.dwelling && bs.dwellStopNid ? { stop: bs.dwellStopNid,
+          boards: !r.retiring && (!r.transition || !e.boardsAt || !!e.boardsAt(bs, bs.dwellStopNid)) } : null);
+      });
+    }
+    v.seats = seats;
+    if (onBoard >= CROWD) unlock("STANDING_ROOM_ONLY");
+    // Like Clockwork: every bus left its last stop on time (to the minute),
+    // for five minutes running, with four or more buses.
+    if (buses >= CLOCK_BUSES && onTime === buses) {
+      if (v.clockSince === null) v.clockSince = m;
+      else if (m - v.clockSince >= CLOCK_MIN) unlock("LIKE_CLOCKWORK");
+    } else v.clockSince = null;
+    fineCheck(v, m);
+  }
+  // This Is Fine (DECISIONS.md 2026-12-25, "The This Is Fine achievement's
+  // rule"): the score panel reports each network's final result
+  // (networkScored); live() reads the happiness and the clock.
+  // info: {mapId, course, now (simulated minutes), sig (the network), percent
+  // (the score as shown, or null), covers (it reaches every place), pending
+  // (true: the panel's report at the edit itself, before its score)}.
+  function networkScored(info) {
+    if (OFF || !info || !info.course || !visit || visit.mapId !== info.mapId) return;
+    const v = visit, m = info.now;
+    if (v.net && v.net.sig === info.sig) {   // the same network again: a redraw, or its final score
+      if (!info.pending && !v.net.final) {
+        v.net.pct = Number.isFinite(info.percent) ? info.percent : null;
+        v.net.covers = !!info.covers;
+        v.net.final = true;
+      }
+      return;
+    }
+    // An edit. The network it replaces is the baseline if it stood long
+    // enough; a quick run of edits keeps the baseline from before them.
+    if (v.net && m - v.net.since >= FINE_STOOD_MIN) {
+      v.base = v.net.pct !== null && v.net.pct < SILVER && v.net.covers && Number.isFinite(v.happy) && v.happy < HAPPY_LINE
+        ? { pct: v.net.pct, happy: v.happy } : null;
+    }
+    v.net = { sig: info.sig, since: m, pct: !info.pending && Number.isFinite(info.percent) ? info.percent : null, covers: !info.pending && !!info.covers,
+      final: !info.pending, happyAt: undefined };
+    v.fineChecked = false;
+  }
+  function fineCheck(v, m) {
+    if (!v.net || v.fineChecked || !v.base || m - v.net.since < FINE_WAIT_MIN) return;
+    const n = v.net, b = v.base;
+    // Happiness is read at the 10 minutes; a score still being worked out
+    // then gives its verdict when it arrives (review of #567).
+    if (n.happyAt === undefined) n.happyAt = v.happy;
+    if (!n.final) return;
+    v.fineChecked = true;
+    const h = n.happyAt;
+    if (n.covers && n.pct !== null && Number.isFinite(h) &&
+        n.pct <= b.pct - FINE_SCORE_DROP && h <= b.happy - FINE_HAPPY_DROP && h < HAPPY_LINE) unlock("THIS_IS_FINE");
+  }
+
   const api = {
     LIST: LIST,
+    live: live,
+    networkScored: networkScored,
     scored: scored,
     shape: shape,
     unlock: unlock,
