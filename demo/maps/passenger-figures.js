@@ -239,14 +239,16 @@
           const c = person("id:" + d.travelerId), g = svg("g"), two = twoPaths(g);
           f = { c: c, g: g, line: two[0], fill: two[1], cache: new Map(), q: null, tf: "", x: 0, y: 0, hd: Math.round(Math.atan2(b.x - a.x, -(b.y - a.y)) * 180 / Math.PI / 15) * 15, length: Math.hypot(b.x - a.x, b.y - a.y) };
           two[1].setAttribute("fill", PLACE_COLORS[d.destPlace] || "#9FB4C4");
-          g.setAttribute("class", "figure-walker"); walkers.set(d, f); group.appendChild(g);
+          g.setAttribute("class", "figure-walker"); g.setAttribute("data-who", "id:" + d.travelerId); walkers.set(d, f); group.appendChild(g);
           // Straight off a bus: the walk starts where they got off, and joins its line within LEAD_MS.
           const m = movers.get("id:" + d.travelerId);
           if (m && m.leaving) {
             stats.alights.toWalk++; m.to = f;
             if (m.next.length) {   // still on the way to the door: the walk shows them from there
               m.next = []; f.hidden = true; g.style.visibility = "hidden";
-              m.done = function() { f.hidden = false; g.style.visibility = ""; f.lead = [m.x - f.x, m.y - f.y, performance.now()]; };
+              m.done = function() {   // drawn at the door at once: its own place came a frame later, and they flashed ahead on their way (owner's phone, 2026-12-25)
+                f.hidden = false; g.style.visibility = ""; f.lead = [m.x - f.x, m.y - f.y, performance.now()];
+                g.setAttribute("transform", "translate(" + m.x.toFixed(2) + " " + m.y.toFixed(2) + ") " + (f.rest || "")); };
             } else { f.lead = [m.x - a.x, m.y - a.y, performance.now()]; endMover(m); }
           }
         }
@@ -256,7 +258,8 @@
         if (f.lead) { const u = 1 - (performance.now() - f.lead[2]) / LEAD_MS; if (u > 0) { f.x += f.lead[0] * u; f.y += f.lead[1] * u; } else f.lead = null; }
         const q = kept(f, "w|" + k, function() { return S.solid(f.c, F.walk(f.c, k / 4), { heading: f.hd, scale: 1 }); }, !f.q) || f.q;
         if (q && q !== f.q) { f.q = q; f.fill.setAttribute("d", q.fill); f.line.setAttribute("d", q.line); }
-        f.g.setAttribute("transform", "translate(" + f.x.toFixed(2) + " " + f.y.toFixed(2) + ") " + M.transform(M.stride(phase), f.hd, 1));
+        f.rest = M.transform(M.stride(phase), f.hd, 1);
+        f.g.setAttribute("transform", "translate(" + f.x.toFixed(2) + " " + f.y.toFixed(2) + ") " + f.rest);
         shadowFor(f);
       });
       walkers.forEach(function(f, d) { if (!seen.has(d)) { f.g.remove(); if (f.shadow) f.shadow.remove(); walkers.delete(d); } });
@@ -334,7 +337,7 @@
       if (old) { if (old.done) old.done(); endMover(old); }
       const g = svg("g"), two = twoPaths(g);
       const m = { who: who, c: person(who), g: g, line: two[0], fill: two[1], cache: new Map(), q: null, x: from.x, y: from.y, hd: 180, done: done || null, leaving: false, fade: 0, fadeLast: 0, next: [], bs: null, walked: 0 };
-      two[1].setAttribute("fill", colour); g.setAttribute("class", "figure-mover");
+      two[1].setAttribute("fill", colour); g.setAttribute("class", "figure-mover"); g.setAttribute("data-who", who);
       aim(m, to); movers.set(who, m);
       return m;
     }
