@@ -1,6 +1,6 @@
 document.write('<script src="maps/schematic-mode.js?v=labels-20261225a"><\/script>');
 document.write('<script src="maps/route-drag-pathfinder-gate.js?v=pan-20261020a"><\/script>');
-document.write('<script src="maps/route-drag-edit.js?v=redrawclick-20261225a"><\/script>');
+document.write('<script src="maps/route-drag-edit.js?v=fpmerge-20261225a"><\/script>');
 /* Two-level map camera: whole-map fit plus fixed-tile detail view.
    View-only: no route, timetable, simulation, passenger, or solver state changes. */
 (function() {
@@ -288,7 +288,10 @@ document.write('<script src="maps/route-drag-edit.js?v=redrawclick-20261225a"><\
     zoomOutBtn.hidden = true;
     mapWrap.appendChild(zoomOutBtn);
     [zoomStepsBtn, zoomOutBtn].forEach(function(control, i) {
-        control.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14' + (i === 0 ? 'M12 5v14' : '') + '"/></svg>';
+        // A magnifying glass with the sign in it: a bare + and - read as the
+        // route column's add and remove a bus, one column away (GUI review,
+        // 2026-12-25).
+        control.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.3 15.3 20 20M7.6 10.5h5.8' + (i === 0 ? 'M10.5 7.6v5.8' : '') + '"/></svg>';
     });
 
     function finiteBox(box) {

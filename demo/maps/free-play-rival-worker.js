@@ -12,7 +12,7 @@
               -> {type: "scored", id, estimate, status, avgTravelTime, seconds}
    estimate is the static estimate (milliseconds); with full, the network is
    also scored as the player's is (maps/free-play-score.js).
-            {type: "start", reference: [{tiles, buses}], saved}   the search
+            {type: "start", reference: [{tiles, buses}], saved, playerBest}   the search
             {type: "tick", seconds}     effort for that much visible play
             {type: "player", network, avgTravelTime}   a network the player scored
             {type: "status"}            -> {type: "status", best, elite, ...}
@@ -150,8 +150,10 @@ async function init(msg) {
   const base = new URL(msg.gameUrl, self.location.href);
   const html = await (await fetch(base.href)).text();
   const inline = Array.from(html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi), m => m[1]).join("\n");
-  importScripts(new URL("free/map-" + freeMapId + ".js", self.location.href).href,
-                new URL("free/map-" + freeMapId + "-routes.js", self.location.href).href);
+  // The page's map version, so a regenerated map is not read from the cache.
+  const v = msg.assetVersion ? "?v=" + encodeURIComponent(msg.assetVersion) : "";
+  importScripts(new URL("free/map-" + freeMapId + ".js" + v, self.location.href).href,
+                new URL("free/map-" + freeMapId + "-routes.js" + v, self.location.href).href);
   // The scorer reads the game's top-level constants, which an evaluated
   // script keeps to itself: it runs in the same script as the game.
   const scorer = await (await fetch(new URL("free-play-score.js", self.location.href).href)).text();
@@ -170,13 +172,14 @@ async function init(msg) {
 const RATE_UNITS_PER_MIN = 240;      // effort per minute of visible play
 const FULL_SCORE_UNITS = 20;         // a full score costs this many estimates
 const SLOW_FACTOR = 0.25;            // the rate when stuck
+const AHEAD_MARGIN = 0.005;          // minutes: the player is ahead by more (maps/free-play-rival.js)
 const STUCK_STEPS = 600;             // estimates without a better best -> restart
 const RESTARTS_BEFORE_SLOW = 3;
 const FULL_MARGIN = 0.03;
 const CPU_CEILING = 0.25;            // share of one core
 let T0 = 3, COOL = 0.9995;           // annealing, minutes of estimate
 const S = { tiles: [], keyOfTiles: new Map(), elite: [], current: null, currentEst: Infinity, best: null, bestEst: Infinity,
-  fullDone: new Map(), evaluated: 0, sinceBetter: 0, restarts: 0, slow: false, playerBest: Infinity, allowance: 0,
+  fullDone: new Map(), evaluated: 0, sinceBetter: 0, restarts: 0, slow: false, playerBest: Infinity, playerBestEst: Infinity, allowance: 0,
   placesOf: [], allPlaces: 0n, rng: 1, running: false, busy: [], buses: 0, maxRoutes: 4, fullScores: 0, minEstimate: Infinity, invalid: 0, drawn: 0, drawMs: 0, timings: [] };
 function rand() { let t = (S.rng = (S.rng + 0x6D2B79F5) >>> 0); t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
 function pick(n) { return Math.floor(rand() * n); }
@@ -283,12 +286,19 @@ async function step() {
   const T = T0 * Math.pow(COOL, S.evaluated);
   if (Number.isFinite(est) && (est < S.currentEst || rand() < Math.exp(-(est - S.currentEst) / Math.max(T, 1e-9)))) { S.current = cand; S.currentEst = est; }
   const key = netKey(cand);
-  if (Number.isFinite(est) && est < S.bestEst * (1 + FULL_MARGIN) && !S.fullDone.has(key)) {
+  // While the player is ahead, the planner's number moves only when it beats
+  // the player's best (owner, 2026-12-25): searching from the player's
+  // networks, it would otherwise creep up to them and show the player's
+  // own work as its score. A full score is then worth it only near the
+  // player's network.
+  const playerAhead = S.best && S.playerBest < S.best.avg - AHEAD_MARGIN;
+  const bar = playerAhead ? Math.min(S.bestEst, S.playerBestEst) : S.bestEst;
+  if (Number.isFinite(est) && est < bar * (1 + FULL_MARGIN) && !S.fullDone.has(key)) {
     if (S.trace) console.log("rival full " + key);
     const r = await self.__rival.score(asTiles(cand), true);
     S.allowance -= FULL_SCORE_UNITS; S.fullScores++; S.timings.push(["full", Math.round(r.seconds * 1000), r.status, +est.toFixed(2)]);
     S.fullDone.set(key, r.avgTravelTime);
-    if (r.status === "ok" && (!S.best || r.avgTravelTime < S.best.avg - 1e-9)) {
+    if (r.status === "ok" && (!S.best || r.avgTravelTime < S.best.avg - 1e-9) && !(playerAhead && r.avgTravelTime >= S.playerBest - AHEAD_MARGIN)) {
       S.best = { avg: r.avgTravelTime, net: cand }; S.bestEst = est;
       S.sinceBetter = 0; S.restarts = 0; S.slow = false;
       report("best");
@@ -353,6 +363,9 @@ async function start(msg) {
   (self.FREE_ROUTES[freeMapId] || []).forEach(sig => { const t = self.__rival.tilesOf(sig); if (t) routeIndex(t); });
   S.poolSize = S.tiles.length;
   const saved = msg.saved || null;
+  // The player's best on this map from the saved progress, so the rule above
+  // holds after a reload too.
+  if (Number.isFinite(msg.playerBest)) S.playerBest = Math.min(S.playerBest, msg.playerBest);
   S.rng = saved && saved.rng || (Number(freeMapId) * 2654435761) >>> 0;
   const toNet = n => n.map(x => ({ r: routeIndex(x.tiles), b: x.buses }));
   // The rival starts from a weak network (owner, 2026-12-12), so its number
@@ -379,8 +392,8 @@ async function playerNetwork(msg) {
   const net = msg.network.map(x => ({ r: routeIndex(x.tiles), b: x.buses }));
   if (!S.elite.some(e => netKey(e) === netKey(net))) S.elite.push(net);
   if (S.elite.length > 20) S.elite.splice(1, 1);
-  if (Number.isFinite(msg.avgTravelTime)) S.playerBest = Math.min(S.playerBest, msg.avgTravelTime);
-  S.current = net; S.currentEst = await estimate(net); S.sinceBetter = 0; S.restarts = 0; S.slow = false;
+  S.current = net; S.currentEst = await estimate(net);
+  if (Number.isFinite(msg.avgTravelTime) && msg.avgTravelTime <= S.playerBest) { S.playerBest = msg.avgTravelTime; S.playerBestEst = S.currentEst; } S.sinceBetter = 0; S.restarts = 0; S.slow = false;
 }
 
 // Messages are handled one after another (init must finish before start);

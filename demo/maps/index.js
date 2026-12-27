@@ -59,7 +59,7 @@ function freePlayMapRequested() {
 }
 
 // Bump when publishing map payloads, including starting-traffic snapshots.
-const MAP_ASSET_VERSION = 'traffic7-20261216a';
+const MAP_ASSET_VERSION = 'junction-20261226a';
 // The game plays the course (owner, 2026-11-23: levels are ordered map lists,
 // played in turn): every map is loaded, in catalogue order, and
 // maps/course.js then puts them in course order. Level 1 starts on map 1004,
@@ -99,26 +99,27 @@ function tierModeRequested() {
   if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return false;
   try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
 }
-document.write('<script src="maps/bus-visual-experiments.js?v=noblink-20261225b"><\/script>');
+document.write('<script src="maps/bus-visual-experiments.js?v=shadow-edge-20261227a"><\/script>');
 document.write('<script src="maps/bus-follow.js?v=merge-20261225pr"><\/script>');
 document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
-document.write('<script src="maps/route-undo.js?v=pct-20261223c"><\/script>');
+document.write('<script src="maps/route-undo.js?v=fpmerge-20261226b"><\/script>');
 document.write('<script src="maps/lesson-traps.js?v=trap5002-20261223a"><\/script>');
 document.write('<script src="maps/lesson-debrief.js?v=lessons-20261208a"><\/script>');
 document.write('<script src="maps/hint-ladder.js?v=livescore-20261224a"><\/script>');
 document.write('<script src="maps/rule-checks-lib.js?v=rules-20261207a"><\/script>');
 document.write('<script src="maps/rule-checks.js?v=rules-20261207a"><\/script>');
 document.write('<script src="maps/route-notes.js?v=lessons-20261208a"><\/script>');
-document.write('<script src="maps/rag-phrases.js?v=rags-20261223a"><\/script>');
-document.write('<script src="maps/theme-tunes.js?v=themes-20261225free"><\/script>');
+document.write('<script src="maps/rag-phrases.js?v=rags-20261226tico"><\/script>');
+document.write('<script src="maps/theme-tunes.js?v=themes-20261226tico"><\/script>');
 document.write('<script src="maps/crowd-recordings.js?v=crowd-20261214b"><\/script>');
-document.write('<script src="maps/game-audio.js?v=merge-20261225pr2"><\/script>');
+document.write('<script src="maps/game-audio.js?v=audio-20261226major"><\/script>');
 document.write('<script src="maps/citaro-bus-data.js?v=arms-20261022a"><\/script>');
+document.write('<script src="maps/vehicle-outlines.js?v=20261227a"><\/script>');
 // Where planted trees stand at the kerb, for the cars (tools/kerb-trees.cjs).
 document.write('<script src="maps/kerb-trees.js?v=kerbtrees-20261223a"><\/script>');
 document.write('<script src="maps/map-bake-data.js?v=bake-20261223a"><\/script>');
 document.write('<script src="maps/map-bake.js?v=oneview-20261223a"><\/script>');
-document.write('<script src="maps/vehicle-shadows.js?v=soft-20261215b"><\/script>');
+document.write('<script src="maps/vehicle-shadows.js?v=edge-20261227a"><\/script>');
 document.write('<script src="maps/citaro-bus-tints.js?v=tints-20261108a"><\/script>');
 document.write('<script src="maps/citaro-bus.js?v=oneview-20261223a"><\/script>');
 document.write('<script src="maps/city-native-assets.js?v=bends-20261223a"><\/script>');
@@ -159,8 +160,6 @@ window.addEventListener("load", function() {
     ".clock-badge{z-index:30!important;}" +
     ".solution-history-card{position:relative;background:#0E1A24;border:1px solid var(--border);border-radius:6px;padding:2px;}" +
     ".solution-history-card svg{display:block;width:62px;height:35px;}" +
-    ".solution-history-freqs{display:flex;justify-content:center;gap:3px;flex-wrap:wrap;font-family:var(--mono);font-size:7px;line-height:1.05;margin-top:1px;}" +
-    ".solution-history-score{font-family:var(--mono);font-size:8px;color:var(--text);text-align:center;margin-top:1px;}" +
     "#timetableContent{font-family:var(--mono);font-size:10px;}" +
     ".tt-route{margin:0 0 14px;}" +
     ".tt-route-head{font-weight:700;margin:12px 0 6px;display:flex;align-items:center;gap:8px;}" +
@@ -171,12 +170,14 @@ window.addEventListener("load", function() {
     ".tt-scroll{overflow-x:auto;position:relative;}" +
     // The buses on the timetable (owner, 2026-12-25): a dot where each bus is,
     // a ring where the timetable puts it, behind the minutes, in a layer of
-    // their own so no column widens.
-    ".tt-table{position:relative;z-index:1;}" +
+    // their own so no column widens. Over the row lines (owner, 2026-12-26):
+    // the table makes no layer of its own, so its lines are drawn under the
+    // marks, and only the minutes (.tt-min) are lifted above them.
     ".tt-marks{position:absolute;left:0;top:0;width:0;height:0;z-index:0;pointer-events:none;}" +
+    ".tt-min{position:relative;z-index:1;}" +
     ".tt-mark{position:absolute;left:0;top:0;box-sizing:border-box;border-radius:50%;}" +
     ".tt-mark-ring{width:26px;height:26px;margin:-13px 0 0 -13px;border:2px solid;}" +
-    ".tt-mark-dot{width:20px;height:20px;margin:-10px 0 0 -10px;opacity:.5;}" +
+    ".tt-mark-dot{width:20px;height:20px;margin:-10px 0 0 -10px;}" +
     ".tt-key-dot,.tt-key-ring{display:inline-block;width:8px;height:8px;border-radius:50%;margin:0 3px 0 6px;vertical-align:0;}" +
     ".tt-key-dot{background:var(--muted);}.tt-key-ring{border:1.5px solid var(--muted);box-sizing:border-box;}" +
     ".tt-table{border-collapse:collapse;white-space:nowrap;width:max-content;min-width:100%;}" +
@@ -190,10 +191,9 @@ window.addEventListener("load", function() {
     ".tt-improving{color:var(--accent,var(--text));}";
   document.head.appendChild(routeStyle);
 
-  // The networks the player has tried on each level, best first. Nothing
-  // lists them on the page: the Solution space chart
-  // (maps/bus-visual-experiments.js) plots them and shows one's miniature on
-  // hover or tap, through window.GoodServiceTriedNetworks below.
+  // The networks the player has tried on each level, best first. The "Your
+  // networks" panel (maps/your-networks.js) lists them, each with its
+  // miniature and Restore, through window.GoodServiceTriedNetworks below.
   const solutionHistoryByLevel = {};
   // Tried networks are kept best-first (see rememberCurrentSolution's sorted
   // insert), but their "#N" numbering (the solution axis caption -- see
@@ -251,7 +251,6 @@ window.addEventListener("load", function() {
         : cy;
       const label = document.createElementNS("http://www.w3.org/2000/svg", "text");
       label.setAttribute("class", "node-sublabel place-centre-label");
-      label.setAttribute("data-place", place);  // found by maps/unserved-place-marks.js
       label.setAttribute("x", cx.toFixed(1));
       label.setAttribute("y", labelY.toFixed(1));
       label.setAttribute("dominant-baseline", "central");
@@ -438,7 +437,7 @@ window.addEventListener("load", function() {
       return;
     }
     const active = routes.filter(function(r) { return r.buses > 0; });
-    ttMarkRoutes = [];
+    ttMarkRoutes = []; ttHits = [];
     let html = "<p class='tt-note'>Times show departures in minutes past the hour. Arrivals at timing stops are shown in grey." +
       "<span class='tt-key-dot'></span>where a bus is<span class='tt-key-ring'></span>where the timetable puts it." +
       (timetableStillImproving() ? " <span class='tt-improving'>The search is still improving this timetable.</span>" : "") + "</p>";
@@ -509,7 +508,7 @@ window.addEventListener("load", function() {
         html += "<tbody class='tt-part'>";
         rows.forEach(function(row) {
           html += "<tr" + (row.arrival ? " class='tt-arrival-row'" : "") + "><td>" + row.name + "</td>";
-          row.times.forEach(function(t) { html += "<td>" + formatTimetableMinute(t) + "</td>"; });
+          row.times.forEach(function(t) { html += "<td><span class='tt-min'>" + formatTimetableMinute(t) + "</span></td>"; });
           html += "</tr>";
         });
         html += "</tbody>";
@@ -517,6 +516,7 @@ window.addEventListener("load", function() {
       html += "</table></div></div>";
     });
     setTimetableHtml(content, html);
+    ttGeom = null; ttHits = [];
     drawTimetableMarks();
   }
   // ---- The buses on the timetable (owner, 2026-12-25: "The dot and ring
@@ -537,30 +537,73 @@ window.addEventListener("load", function() {
     }
     return [last, 0];
   }
+  // A dot is half its route colour over the panel, as it was at half
+  // opacity, but solid: the row line under it does not show through.
+  const ttDotColours = {};
+  function ttRgb(css) {
+    const probe = document.createElement("i");
+    probe.style.color = css;
+    timetablePanel.appendChild(probe);
+    const m = (getComputedStyle(probe).color.match(/[\d.]+/g) || []).map(Number);
+    probe.remove();
+    return m.length >= 3 ? m : null;
+  }
+  function ttDotColour(color) {
+    const under = getComputedStyle(timetablePanel).backgroundColor, key = color + "|" + under;
+    if (!(key in ttDotColours)) {
+      const a = ttRgb(color), b = ttRgb(under);
+      ttDotColours[key] = a && b ? "rgb(" + [0, 1, 2].map(function(i) { return Math.round((a[i] + b[i]) / 2); }).join(",") + ")" : color;
+    }
+    return ttDotColours[key];
+  }
+  // Where the tables' minutes are, measured once (owner, 2026-12-26: "Are
+  // the dot and circle cheap? We don't need them to be very accurate"):
+  // reading the cells at each redraw made the page lay itself out while the
+  // map moved, 9 ms a redraw on a phone-sized page with the CPU slowed four
+  // times. Measured again when the panel is drawn, on a resize, and every
+  // 10 s (a setting can change the panel's zoom without a resize).
+  let ttGeom = null;
+  // What a tap on the timetable can take, per table, as last drawn: each
+  // bus's dot, and a ring that stands for exactly one bus's trip (owner,
+  // 2026-12-26: a click on a bus's circle starts following it). {x, y} in
+  // the table's mark box, kind, bs.
+  let ttHits = [];
+  const TT_HIT_PX = 22;   // a tap this near a mark takes it: a 44 px target
+  function timetableGeometry(content) {
+    const at = performance.now();
+    if (ttGeom && ttGeom.w === window.innerWidth && ttGeom.h === window.innerHeight && at - ttGeom.at < 10000) return ttGeom;
+    const mid = function(td) { const st = getComputedStyle(td), top = parseFloat(st.paddingTop) || 0, bot = parseFloat(st.paddingBottom) || 0;
+      return td.offsetTop + top + (td.offsetHeight - top - bot) / 2; };
+    ttGeom = { at: at, w: window.innerWidth, h: window.innerHeight, dots: {}, tables: Array.from(content.querySelectorAll(".tt-route")).map(function(t) {
+      const rows = Array.from(t.querySelectorAll("tbody.tt-part tr"));
+      const first = rows[0] ? Array.from(rows[0].cells).slice(1) : [];
+      return { box: t.querySelector(".tt-marks"),
+               x: first.map(function(td) { return td.offsetLeft + td.offsetWidth / 2; }),
+               y: rows.map(function(tr) { return tr.cells[1] ? mid(tr.cells[1]) : NaN; }) };
+    }) };
+    return ttGeom;
+  }
   function drawTimetableMarks() {
     const content = document.getElementById("timetableContent");
     if (!content || timetablePanel.classList.contains("hidden")) return;
     let now;
     try { now = simClockAbsoluteMinutes(); } catch (_) { return; }
     const tt = window.GoodServiceTimetableOverlay;
-    const tables = content.querySelectorAll(".tt-route");
+    const geom = timetableGeometry(content);
     ttMarkRoutes.forEach(function(m, i) {
-      const box = tables[i] && tables[i].querySelector(".tt-marks");
+      const g = geom.tables[i], box = g && g.box;
       if (!box) return;
       const marks = [];
       if (m) {
-        const cells = Array.from(tables[i].querySelectorAll("tbody.tt-part tr")).map(function(tr) { return tr.cells; });
         // A minute's place, the centre of its number.
         const centre = function(c, place) {
-          const a = cells[place[0]] && cells[place[0]][c + 1];
-          if (!a) return null;
-          const mid = function(td) { const st = getComputedStyle(td), top = parseFloat(st.paddingTop) || 0, bot = parseFloat(st.paddingBottom) || 0;
-            return td.offsetTop + top + (td.offsetHeight - top - bot) / 2; };
-          const b = place[1] > 0 && cells[place[0] + 1] ? cells[place[0] + 1][c + 1] : null;
-          const y = b ? mid(a) + (mid(b) - mid(a)) * place[1] : mid(a);
-          return { x: a.offsetLeft + a.offsetWidth / 2, y: y };
+          const x = g.x[c], y0 = g.y[place[0]], y1 = g.y[place[0] + 1];
+          if (!Number.isFinite(x) || !Number.isFinite(y0)) return null;
+          return { x: x, y: place[1] > 0 && Number.isFinite(y1) ? y0 + (y1 - y0) * place[1] : y0 };
         };
         const color = m.live.color;
+        if (!(color in geom.dots)) geom.dots[color] = ttDotColour(color);
+        const dotColor = geom.dots[color];
         m.cols.forEach(function(rows, c) {
           // The timetable's now, in every turn of this column still running.
           for (let x = rows[0].t + mod(now - rows[0].t, 60) - 60; x <= rows[rows.length - 1].t; x += 60) {
@@ -570,18 +613,20 @@ window.addEventListener("load", function() {
         });
         (m.live.busStates || []).forEach(function(bs) {
           if (!tt || bs.transition) return;
-          const next = tt.busNext(m.live, bs, 1), d = tt.busDelay(m.live, bs, now);
+          const s = tt.busNextStop(m.live, bs), d = tt.busDelay(m.live, bs, now);
           // Its column: on the road, the trip it last left a stop on (as
           // busDelay measures it); at a stop, the departure it is due there,
           // and the dot on that row, as the bus is there. Not the next stop's
           // departure on the road: at a timing stop regulation can move that
           // a headway on while the bus still drives its old trip (review of
           // #566).
-          const s = next && next.stops[0];
-          // Before its first trip: the departure it is due at its first timing
-          // stop, where it waits at the first row if early.
-          const onTrip = !bs.dwelling && Number.isFinite(bs.lastScheduledDepartureAbs) && bs.lastDepartureStopNid;
-          const from = onTrip ? { stop: bs.lastDepartureStopNid, sched: bs.lastScheduledDepartureAbs } : !bs.dwelling || (s && s.stop === bs.dwellStopNid) ? s : null;
+          // A bus with no trip yet (before its first timing stop: at the
+          // start, after an edit) is on the trip it is about to run, as soon
+          // as that is known (busTrip, owner 2026-12-26). Approaching a timing
+          // stop at a column's first row, the departure due there, where it
+          // waits at the first row if early.
+          const trip = !bs.dwelling ? tt.busTrip(m.live, bs) : null;
+          const from = trip || (!bs.dwelling || (s && s.stop === bs.dwellStopNid) ? s : null);
           if (!from || !Number.isFinite(from.sched) || !Number.isFinite(d)) return;
           m.cols.some(function(rows, c) {
             return rows.some(function(row) {
@@ -593,36 +638,116 @@ window.addEventListener("load", function() {
               if (k === 0) x = Math.max(x, rows[0].t - m.before[c]);
               const place = bs.dwelling ? [k, 0] : ttMarkPlace(rows, x, m.before[c]);
               const at = place && centre(c, place);
-              if (at) marks.push({ kind: "dot", at: at, color: color, col: c, delay: d, bus: m.live.busStates.indexOf(bs) });
+              // Where its own trip's ring is (for the check): the trip's
+              // place in the timetable now, if its column has it now.
+              const own = ttMarkPlace(rows, row.t + (now - from.sched), m.before[c]), ownAt = own && centre(c, own);
+              if (at) marks.push({ kind: "dot", at: at, color: dotColor, col: c, delay: d, bus: m.live.busStates.indexOf(bs), ring: ownAt ? ownAt.y : null, bs: bs });
               return !!at;
             });
           });
         });
       }
+      const dots = marks.filter(function(mk) { return mk.kind === "dot"; });
+      ttHits[i] = dots.map(function(mk) { return { x: mk.at.x, y: mk.at.y, kind: "dot", bs: mk.bs }; }).concat(marks.filter(function(mk) {
+        return mk.kind === "ring";
+      }).map(function(mk) {
+        const owners = dots.filter(function(d) { return d.col === mk.col && d.ring !== null && Math.abs(d.ring - mk.at.y) < 1; });
+        return owners.length === 1 ? { x: mk.at.x, y: mk.at.y, kind: "ring", bs: owners[0].bs } : null;
+      }).filter(Boolean));
       while (box.children.length > marks.length) box.lastChild.remove();
       while (box.children.length < marks.length) box.appendChild(document.createElement("div"));
       marks.forEach(function(mk, j) {
         const el = box.children[j];
         el.className = "tt-mark tt-mark-" + mk.kind;
         el.dataset.col = mk.col;
-        if (mk.kind === "dot") { el.dataset.delay = mk.delay.toFixed(2); el.dataset.bus = mk.bus; } else { delete el.dataset.delay; delete el.dataset.bus; }
+        if (mk.kind === "dot") { el.dataset.delay = mk.delay.toFixed(2); el.dataset.bus = mk.bus; el.dataset.ring = mk.ring === null ? "" : mk.ring.toFixed(1); }
+        else { delete el.dataset.delay; delete el.dataset.bus; delete el.dataset.ring; }
         el.style.transform = "translate(" + mk.at.x.toFixed(1) + "px," + mk.at.y.toFixed(1) + "px)";
         if (mk.kind === "ring") { el.style.borderColor = mk.color; el.style.background = ""; } else { el.style.background = mk.color; el.style.borderColor = ""; }
       });
     });
   }
+  // The mark a tap at a screen point takes: the nearest within TT_HIT_PX,
+  // through the minute numbers over it (the marks take no pointer events
+  // themselves, and no element is added: no column grows, no mark becomes a
+  // layer). A dot before a ring at the same distance.
+  function timetableHitAt(clientX, clientY) {
+    const geom = ttGeom;
+    if (!geom || timetablePanel.classList.contains("hidden")) return null;
+    let best = null, bestD = TT_HIT_PX;
+    // The panel scrolls up and down: what it shows is its own box.
+    const pv = timetablePanel.getBoundingClientRect();
+    geom.tables.forEach(function(g, i) {
+      const hits = ttHits[i];
+      if (!g || !g.box || !hits || !hits.length) return;
+      // Only within the table's visible part, and only its marks there (a
+      // tap just outside a table, or a mark scrolled out of its box or out
+      // of the panel, takes nothing; reviews of #595).
+      const t = (g.box.parentElement || g.box).getBoundingClientRect();
+      const v = { left: Math.max(t.left, pv.left), right: Math.min(t.right, pv.right), top: Math.max(t.top, pv.top), bottom: Math.min(t.bottom, pv.bottom) };
+      const inside = function(x, y) { return x >= v.left && x <= v.right && y >= v.top && y <= v.bottom; };
+      if (!inside(clientX, clientY)) return;
+      const r = g.box.getBoundingClientRect();
+      hits.forEach(function(h) {
+        if (!inside(r.left + h.x, r.top + h.y)) return;
+        const d = Math.hypot(r.left + h.x - clientX, r.top + h.y - clientY) - (h.kind === "dot" ? 0.5 : 0);
+        if (d < bestD) { bestD = d; best = h; }
+      });
+    });
+    return best;
+  }
+  // A tap on a bus's dot, or on a ring that is one bus's trip, follows that
+  // bus (maps/bus-follow.js). Where the panel hides most of the map (a phone)
+  // it closes, so the followed bus is seen; elsewhere it stays open beside it
+  // (the camera keeps the bus clear of an open panel).
+  function timetablePanelHidesMap() {
+    const wrap = document.getElementById("mapWrap");
+    if (!wrap) return true;
+    const p = timetablePanel.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+    const ox = Math.max(0, Math.min(p.right, w.right) - Math.max(p.left, w.left)), oy = Math.max(0, Math.min(p.bottom, w.bottom) - Math.max(p.top, w.top));
+    return !(w.width * w.height > 0) || ox * oy > 0.5 * w.width * w.height;
+  }
+  (function bindTimetableTaps() {
+    const content = document.getElementById("timetableContent");
+    if (!content) return;
+    content.addEventListener("click", function(e) {
+      const hit = timetableHitAt(e.clientX, e.clientY);
+      if (!hit || !window.GoodServiceBusFollow) return;
+      e.preventDefault();
+      if (!window.GoodServiceBusFollow.start(hit.bs)) return;
+      if (timetablePanelHidesMap()) timetablePanel.classList.add("hidden");
+    });
+    // A mouse sees which marks take a click.
+    content.addEventListener("mousemove", function(e) {
+      const want = timetableHitAt(e.clientX, e.clientY) ? "pointer" : "";
+      if (content.style.cursor !== want) content.style.cursor = want;
+    });
+  })();
   // For the browser check, which reads them at the moment it draws them.
-  window.GoodServiceTimetableMarks = { draw: drawTimetableMarks };
+  window.GoodServiceTimetableMarks = { draw: drawTimetableMarks, hitAt: timetableHitAt, hidesMap: timetablePanelHidesMap };
   // While open: a look each frame at whether the timetable or its state
   // changed (two comparisons), and a redraw only then.
   let timetableWatch = 0, timetableSeen = null;
   function watchTimetable() {
     timetableWatch = 0;
-    if (timetablePanel.classList.contains("hidden")) { timetableSeen = null; return; }
+    if (timetablePanel.classList.contains("hidden")) { stopTimetableWatch(); return; }
     const seen = [lastFeasibleResult, timetableStillImproving(), routes.length];
     if (!timetableSeen || seen.some(function(v, i) { return v !== timetableSeen[i]; })) { timetableSeen = seen; renderTimetablePanel(); ttMarksAt = performance.now(); }
-    else if (performance.now() - ttMarksAt > 200) { ttMarksAt = performance.now(); drawTimetableMarks(); }
+    // Once a second: a dot moves a pixel or two in that time.
+    else if (performance.now() - ttMarksAt > 1000) { ttMarksAt = performance.now(); drawTimetableMarks(); }
     timetableWatch = requestAnimationFrame(watchTimetable);
+  }
+  // However the panel is closed (its button, another panel, a level load, the
+  // network search), the watch stops then, not a frame later.
+  function stopTimetableWatch() {
+    if (timetableWatch) cancelAnimationFrame(timetableWatch);
+    timetableWatch = 0;
+    timetableSeen = null;
+  }
+  if (typeof MutationObserver === "function") {
+    new MutationObserver(function() {
+      if (timetablePanel.classList.contains("hidden")) stopTimetableWatch();
+    }).observe(timetablePanel, { attributes: true, attributeFilter: ["class"] });
   }
 
   timetableBtn.onclick = function() {
@@ -649,17 +774,17 @@ window.addEventListener("load", function() {
     platformConflictMessage = function(result) {
       const conflicts = (result && result.platformConflicts) || [];
       if (!conflicts.length) return "";
-      const byStop = {};
+      // In the player's words: which stops, not how often or by how many
+      // minutes (GUI review, 2026-12-25). The delay is in the score. A stop
+      // is named by its place (stopPlaceLabel; no stop codes).
+      const among = conflicts.map(function(c) { return c.stop; });
+      const stops = [];
       conflicts.forEach(function(c) {
-        if (!byStop[c.stop]) byStop[c.stop] = { count: 0, total: 0 };
-        byStop[c.stop].count += 1;
-        byStop[c.stop].total += Number(c.shortfall || 0);
+        const name = stopPlaceLabel(c.stop, among);
+        if (stops.indexOf(name) < 0) stops.push(name);
       });
-      const parts = Object.keys(byStop).map(function(stop) {
-        const item = byStop[stop];
-        return item.count + " times/h at " + stopPlaceLabel(stop, Object.keys(byStop)) + ", avg " + (item.total / item.count).toFixed(1) + " min";
-      });
-      return "Platform occupancy overlaps: " + parts.join("; ");
+      return "Buses queue for the stop at " +
+        (stops.length > 1 ? stops.slice(0, -1).join(", ") + " and " : "") + stops[stops.length - 1] + ".";
     };
   }
 
@@ -993,7 +1118,11 @@ window.addEventListener("load", function() {
 
   function snapshotCurrentSolution(score) {
     const routeSnapshots = routes.filter(function(r) { return r.buses > 0; }).map(function(r) {
-      return { color: r.color, frequency: fMax(r.route, r.buses), points: routeMiniaturePoints(r.route) };
+      // shape: the route's part of the network's signature, without its
+      // buses. Networks of the same shapes are one set of routes with the
+      // buses shared out differently (the Your networks panel groups them).
+      return { color: r.color, frequency: fMax(r.route, r.buses), points: routeMiniaturePoints(r.route),
+               shape: r.route.edges.map(function(e) { return e.u + ">" + e.v; }).join(",") };
     }).filter(function(r) { return r.points.length > 1; });
     if (!routeSnapshots.length) return null;
     const allPoints = [];
@@ -1016,8 +1145,8 @@ window.addEventListener("load", function() {
     return { signature: currentNetworkSignature(), segments: currentNetworkSegments(), score: score, routes: routeSnapshots, network: network, viewBox: [minX, minY, maxX - minX, maxY - minY] };
   }
 
-  // Put a tried network back as one edit (the Solution space chart's Restore,
-  // maps/bus-visual-experiments.js). False if it cannot be restored now.
+  // Put a tried network back as one edit (the Your networks panel's Restore,
+  // maps/your-networks.js). False if it cannot be restored now.
   function triedNetworkEntry(ordinal) {
     const history = solutionHistoryByLevel[currentLevelIndex] || [];
     return history.find(function(e) { return String(e.ordinal) === String(ordinal); }) || null;
@@ -1049,11 +1178,12 @@ window.addEventListener("load", function() {
   }
   window.triedNetworkOnMap = triedNetworkOnMap;
 
-  // What the Solution space chart reads: the current level's tried networks,
-  // best first (each with its permanent "#N" ordinal, exact score, served
-  // segments for the chart's similarity ordering, and whether Restore can put
-  // it back), a miniature of one for its popover, and a notice on change.
+  // What the Your networks panel reads: the current level's tried networks,
+  // best first (each with its permanent "#N" ordinal, its score, whether that
+  // score is final, and whether Restore can put it back), a miniature of one,
+  // and a notice on change.
   const triedNetworkListeners = [];
+  let triedNetworkResets = 0;
   function notifyTriedNetworks() {
     triedNetworkListeners.slice().forEach(function(fn) {
       try { fn(); } catch (err) { console.error(err); }
@@ -1067,18 +1197,34 @@ window.addEventListener("load", function() {
           signature: entry.signature,
           score: entry.score,
           segments: entry.segments || {},
+          // Edited before its timetable search ended: the score is the best
+          // the search had shown, so the final one is that or better.
+          provisional: !!entry.provisional,
+          // Each route's colour, the minutes between its buses and its shape.
+          routes: (entry.routes || []).map(function(r) {
+            return { color: r.color, minutes: headwayMinutesText(r.frequency), shape: r.shape || "" };
+          }),
           // A network saved without route shapes cannot be restored.
           restorable: !!(entry.network && entry.network.length)
         };
       });
     },
     miniature: appendTriedNetworkMiniature,
+    // How many times a map load has emptied the list. Ordinals start at 1
+    // again after each, so whatever a reader keeps by ordinal is stale then.
+    resets: function() { return triedNetworkResets; },
     onChange: function(fn) { if (typeof fn === "function") triedNetworkListeners.push(fn); }
   };
 
-  // Appends a card with the network's miniature, frequencies and score to
-  // parent, which must be displayed (its size sets the lane gap). Returns
-  // the card, or null for an unknown ordinal.
+  // "20" for a bus every 20 minutes, as the route column says it ("every 20
+  // min", never "3/h"; owner, 2026-12-25).
+  function headwayMinutesText(frequency) {
+    return typeof routeHeadwayText === "function" ? routeHeadwayText(frequency).replace(/\s*min$/, "") : String(Math.round(600 / frequency) / 10);
+  }
+  // Appends a card with the network's miniature, its routes' lines and no
+  // words (the panel writes the minutes and the score beside it), to parent,
+  // which must be displayed (its size sets the lane gap). Returns the card,
+  // or null for an unknown ordinal.
   function appendTriedNetworkMiniature(ordinal, parent) {
     const entry = triedNetworkEntry(ordinal);
     if (!entry || !parent) return null;
@@ -1100,20 +1246,6 @@ window.addEventListener("load", function() {
       return line;
     });
     card.appendChild(mini);
-    const freqs = document.createElement("div");
-    freqs.className = "solution-history-freqs";
-    entry.routes.forEach(function(r) {
-      const f = document.createElement("span");
-      f.style.color = r.color;
-      f.textContent = r.frequency + "/h";
-      freqs.appendChild(f);
-    });
-    card.appendChild(freqs);
-    const score = document.createElement("div");
-    score.className = "solution-history-score";
-    // The score's percentage, no minutes (owner, 2026-12-22).
-    score.textContent = typeof scorePercentText === "function" && PAR > 0 ? scorePercentText(PAR, entry.score) : "";
-    card.appendChild(score);
     parent.appendChild(card);
     // Lane-separation gap from the SVG's TRUE on-screen size, not a guess,
     // so the gap between adjacent routes is a fixed number of screen pixels
@@ -1161,22 +1293,97 @@ window.addEventListener("load", function() {
     const replacing = typeof window !== "undefined" ? window.GoodServiceReplaceNetwork : null;
     if (replacing && replacing.pending()) return;
     const history = solutionHistoryByLevel[currentLevelIndex] || (solutionHistoryByLevel[currentLevelIndex] = []);
-    if (history.some(function(entry) { return entry.signature === signature; })) return;
+    // This network has its final score: it is no longer waiting for one.
+    if (pendingTry && pendingTry.signature === signature) pendingTry = null;
+    const known = history.find(function(entry) { return entry.signature === signature; });
+    if (known) {
+      // Kept with the search's score so far, and now scored to the end (put
+      // back, or drawn again): the same card, with its final score.
+      if (!known.provisional) return;
+      history.splice(history.indexOf(known), 1);
+      known.provisional = false;
+      known.score = score;
+      insertTriedNetwork(history, known);
+      return;
+    }
     const snapshot = snapshotCurrentSolution(score);
     if (!snapshot) return;
-    // Assigned once, here, from the monotonic per-level counter -- this is
-    // the network's permanent "#N" (see the counter's own comment above),
+    insertTriedNetwork(history, snapshot);
+  }
+
+  // Adds a try to its level's list and tells the listeners.
+  function insertTriedNetwork(history, snapshot) {
+    // Assigned once, from the monotonic per-level counter -- this is the
+    // network's permanent "#N" (see the counter's own comment above),
     // independent of where it ends up displayed.
-    snapshot.ordinal = (solutionOrdinalCounterByLevel[currentLevelIndex] =
+    if (!snapshot.ordinal) snapshot.ordinal = (solutionOrdinalCounterByLevel[currentLevelIndex] =
       (solutionOrdinalCounterByLevel[currentLevelIndex] || 0) + 1);
     // Best (lowest score) first; a tie goes after the networks already
-    // there. Anything tracking a particular card (the solution axis's
-    // selection/current marker) keys on its ordinal, never its position.
+    // there. Anything tracking a particular card keys on its ordinal, never
+    // its position.
     let insertAt = history.findIndex(function(entry) { return entry.score > snapshot.score; });
     if (insertAt < 0) insertAt = history.length;
     history.splice(insertAt, 0, snapshot);
     notifyTriedNetworks();
   }
+
+  // A finished network edited before its timetable search ended is a try too
+  // (owner, 2026-12-25: common on five-bus maps, where the search is long).
+  // The search's score so far is noted while the network is on the map
+  // (notePreview, from the score box's preview), and the network is kept
+  // with it once an edit replaces it (flushPendingTry) -- if it stood for
+  // TRY_STOOD_MS, so that the allocations passed through on the way to
+  // another network are not all kept. The shown score only ever improves
+  // (search G), so the kept one is a floor: "at least 84.2%".
+  const TRY_STOOD_MS = 1500;
+  let pendingTry = null;
+  function notePreview(preview) {
+    if (!(Number.isFinite(preview) && preview > 0)) return;
+    const progress = typeof PLAYER_TIMETABLE_SEARCH_PROGRESS !== "undefined" ? PLAYER_TIMETABLE_SEARCH_PROGRESS : null;
+    // An unfinished network's score is not a try (rememberCurrentSolution).
+    if (!progress || progress.unfinished) return;
+    const replacing = typeof window !== "undefined" ? window.GoodServiceReplaceNetwork : null;
+    if (replacing && replacing.pending()) return;
+    const signature = currentNetworkSignature();
+    if (!signature) return;
+    if (pendingTry && pendingTry.level === currentLevelIndex && pendingTry.signature === signature) {
+      if (preview < pendingTry.snapshot.score) pendingTry.snapshot.score = preview;
+      return;
+    }
+    const snapshot = snapshotCurrentSolution(preview);
+    if (snapshot) pendingTry = { level: currentLevelIndex, signature: signature, snapshot: snapshot, since: Date.now() };
+  }
+  function flushPendingTry() {
+    const waiting = pendingTry;
+    if (!waiting) return;
+    if (waiting.level !== currentLevelIndex) { pendingTry = null; return; }
+    if (waiting.signature === currentNetworkSignature()) return;   // still on the map
+    pendingTry = null;
+    if (Date.now() - waiting.since < TRY_STOOD_MS) return;
+    const history = solutionHistoryByLevel[currentLevelIndex] || (solutionHistoryByLevel[currentLevelIndex] = []);
+    const known = history.find(function(entry) { return entry.signature === waiting.signature; });
+    if (known) {
+      // Put back and searched further than the first time: the better floor.
+      if (!known.provisional || !(waiting.snapshot.score < known.score)) return;
+      history.splice(history.indexOf(known), 1);
+      known.score = waiting.snapshot.score;
+      insertTriedNetwork(history, known);
+      return;
+    }
+    waiting.snapshot.provisional = true;
+    insertTriedNetwork(history, waiting.snapshot);
+  }
+  ["setProvisionalScore", "setProvisionalMinutes"].forEach(function(name) {
+    // Both take the preview's minutes: (par, preview, ...) and (preview, ...).
+    const at = name === "setProvisionalScore" ? 1 : 0;
+    if (typeof window[name] !== "function") return;
+    const original = window[name];
+    window[name] = function() {
+      const result = original.apply(this, arguments);
+      try { notePreview(Number(arguments[at])); } catch (err) { console.error(err); }
+      return result;
+    };
+  });
 
   if (typeof drawStopNode === "function") {
     const originalDrawStopNode = drawStopNode;
@@ -1221,6 +1428,9 @@ window.addEventListener("load", function() {
     // live: drawing and scoring a certified network left the "Tried
     // networks" panel at 0 cards). Must await the real result first.
     renderControls = async function() {
+      // Every edit comes through here: keep the network it replaced, if that
+      // one was still being scored.
+      flushPendingTry();
       await originalRenderControls();
       rememberCurrentSolution();
       if (!timetablePanel.classList.contains("hidden")) renderTimetablePanel();
@@ -1238,8 +1448,10 @@ window.addEventListener("load", function() {
     // verified -- fragile for any future caller that awaits loadLevel()
     // expecting the level to be fully ready.
     loadLevel = async function(idx) {
+      pendingTry = null;
       solutionHistoryByLevel[idx] = [];
       solutionOrdinalCounterByLevel[idx] = 0;
+      triedNetworkResets += 1;
       timetablePanel.classList.add("hidden");
       const result = await originalLoadLevel(idx);
       notifyTriedNetworks();

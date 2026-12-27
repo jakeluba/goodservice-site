@@ -1,6 +1,6 @@
 /* Replace the whole network as one edit, the way a player would (shared by
-   Explore Networks' "draw" in maps/network-search.js and the Solution space
-   chart's Restore of a tried network in maps/index.js; DECISIONS.md
+   Explore Networks' "draw" in maps/network-search.js and the Your networks
+   panel's Restore of a tried network in maps/index.js; DECISIONS.md
    2026-11-30 "Restore a tried network").
 
    - Every route is built with buildRoute first, which re-checks legality; if

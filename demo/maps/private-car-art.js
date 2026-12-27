@@ -43,9 +43,11 @@
   if(nativeMode()&&s.ready&&!s.failed){
    const m=data.models[appearance(car).model],rearRef=pose.ref+m.axles[0]*TILE/6;
    const rear=pointAtDistance(car.path,rearRef),angle=headingAngleDeg(headingVectorAtDistance(car.path,rearRef));
-   group.removeAttribute('transform');s.vector.setAttribute('display','none');s.view.node.removeAttribute('display');const viewAngle=typeof vehicleLeanViewAngle==='function'?vehicleLeanViewAngle(car,angle,car.speed,gameClockMs()):angle;s.view.update({x:rear.x,y:rear.y,angle,viewAngle});group.setAttribute('data-car-textured','true');
+   group.removeAttribute('transform');s.vector.setAttribute('display','none');s.view.node.removeAttribute('display');const viewAngle=typeof vehicleLeanViewAngle==='function'?vehicleLeanViewAngle(car,angle,car.speed,gameClockMs()):angle;s.view.update({x:rear.x,y:rear.y,angle,viewAngle});
+   // What the shadow starts from (maps/vehicle-shadows.js).
+   s.shown={frame:sprites.frameIndex(viewAngle),model:appearance(car).model,x:rear.x,y:rear.y,angle,ahead:-m.axles[0]*TILE/6};group.setAttribute('data-car-textured','true');
   }else{
-   s.vector.removeAttribute('display');if(s.view)s.view.node.setAttribute('display','none');
+   s.shown=null;s.vector.removeAttribute('display');if(s.view)s.view.node.setAttribute('display','none');
    group.setAttribute('transform','translate('+pose.x+','+pose.y+') rotate('+pose.angle+')');group.removeAttribute('data-car-textured');
   }
   return true;
@@ -58,5 +60,7 @@
  const ready=(sprites.hasSheets?Promise.resolve():sprites.load('assets/cars/')).then(()=>{status.ready=true;}).catch(()=>{status.failed=true;});
  window.drawPrivateCarBody=attach;window.updatePrivateCarBody=update;window.destroyPrivateCarBody=destroy;
  window.privateCarDimensions=dimensions;
+ // The picture a car is drawn with now, or null: {frame, model, x, y, angle, ahead}.
+ window.privateCarShown=group=>group&&group.__privateCarArt&&group.__privateCarArt.shown||null;
  window.cityPrivateCarArt={status,ready,appearance,dimensions,activeBanks:()=>banks.size};
 })();

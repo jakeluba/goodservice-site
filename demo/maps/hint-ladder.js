@@ -18,8 +18,16 @@
      again, even after a reload, is no new try. A try that beats the best so
      far resets the count of flat tries. The score panel's cache is the
      source, so nothing is scored here.
-   - After GATE_TRIES tries, or GATE_FLAT flat ones: "Still stuck?" with two
-     ways on: one route of the planner's network the player does not have,
+   - After GATE_TRIES tries, or GATE_FLAT flat ones, and once the player has
+     paused for PAUSE_MS: "Still stuck?" with two ways on (owner, 2026-12-26:
+     "It should show after I pause, so it looks like I've run out"). A pause
+     is real time with no edit, no route being drawn (a draft left open
+     counts as drawing) or dragged, no bus
+     change and no button pressed (a panel opened, Undo, Settings) outside
+     this box; panning and zooming the map are no activity. Once shown on a
+     map visit it stays while the gate holds, editing or not: hiding it
+     again would flicker. Each visit, the same map reopened too, waits for
+     its own pause. The ways on: one route of the planner's network the player does not have,
      dashed on the map, once per map (the same route stays shown, and none
      follows once the player has it); and "Open the next map", which unlocks the next map
      without a pass. At most one map can be skipped and still unpassed at a
@@ -36,6 +44,12 @@
   "use strict";
   const STORE = "goodService.hints.v1", REFRESH_MS = 400, SETTLE_MS = 1500;
   const GATE_TRIES = 10, GATE_FLAT = 5, GATE_MIN = 6;
+  // 25 s: longer than a considered edit takes (the preview's score comes in
+  // a second or two, a look at it and the next idea a few more), shorter
+  // than a player waits before giving up on the map (DECISIONS.md
+  // 2026-12-26). A check may set window.__HINT_PAUSE_MS__.
+  const PAUSE_MS = 25000;
+  function pauseMs() { const v = typeof window !== "undefined" ? window.__HINT_PAUSE_MS__ : undefined; return Number.isFinite(v) ? v : PAUSE_MS; }
   function read(fn, fallback) { try { const v = fn(); return v === undefined ? fallback : v; } catch (e) { return fallback; } }
   function load() { try { return JSON.parse(localStorage.getItem(STORE) || "{}") || {}; } catch (e) { return {}; } }
   function save(all) { try { localStorage.setItem(STORE, JSON.stringify(all)); } catch (e) {} }
@@ -166,10 +180,41 @@
     return b;
   }
 
+  // ---- The player's pause -----------------------------------------------
+  // What the player is doing, as the game holds it: every route's shape and
+  // buses (none too), the route being drawn, a drag. A change is activity,
+  // and so is a draft or a drag held open, however long (review of #592).
+  function doing() {
+    return read(function() {
+      const net = routes.map(function(r) { return r.id + ":" + (r.route && r.route.tileSeq ? r.route.tileSeq.join(";") : "") + "x" + r.buses; }).join("|");
+      const d = drawing && drawing.tileSeq ? drawing.tileSeq.join(";") : "";
+      const drag = (typeof window.routeDragInProgress === "function" && window.routeDragInProgress()) || drawing ? "open" : "";
+      return net + "/" + d + "/" + drag;
+    }, "");
+  }
+  let lastDoing = null, activeAt = 0;
+  function active() { activeAt = Date.now(); }
+  function noteDoing() {
+    const d = doing();
+    if (d !== lastDoing || d.slice(-5) === "/open") { lastDoing = d; active(); }
+  }
+  // A button pressed outside this box (a panel opened, Undo, Settings), by
+  // mouse, touch or keyboard; not the zoom buttons, which only move the view.
+  function onClick(ev) {
+    const t = ev && ev.target && ev.target.closest ? ev.target.closest("button,input,select,textarea,a,[role=button]") : null;
+    if (!t || t.closest("#hintLadder") || t.closest(".realistic-zoom")) return;
+    active();
+  }
+
+  // A map opened, the same one again too: the box waits for a new pause
+  // (review of #592). The counts and the scores seen are kept as before.
+  function newVisit() { offered = false; shownKey = null; lastDoing = doing(); active(); }
+
   // Session state for the map on screen.
-  let mapKey = null, shownKey = null, settling = null;
+  let mapKey = null, shownKey = null, settling = null, offered = false;
   function resetForMap(key) {
-    mapKey = key; shownKey = null; settling = null; scores = {};
+    mapKey = key; shownKey = null; settling = null; scores = {}; offered = false;
+    newVisit();
     clearMark();
     if (box) { box.innerHTML = ""; box.style.display = "none"; }
   }
@@ -248,6 +293,7 @@
     const id = read(function() { return String(currentMapId()); }, null);
     const key = id + "|" + read(function() { return currentLevelIndex; }, -1);
     if (key !== mapKey) resetForMap(key);
+    noteDoing();
     const tips = read(function() { return courseTips(currentLevelIndex).stage < 2; }, true);
     const passed = read(function() { return !!levelPassed; }, false);
     if (!id || tips || read(function() { return tierModeRequested(); }, false)) return;
@@ -266,8 +312,11 @@
     // The final score of a try counted on its preview.
     if (s && !s.provisional && e.prov && settle(e, s, passed)) store(id, e);
     const gate = isGate(e);
-    const show = !passed && s && gate;
-    const stateKey = show ? [s.id, e.tries, e.flat, e.revealed || "", canSkip(), hintColor()].join("|") : "";
+    // First shown once the player has paused; then kept while the gate holds.
+    const paused = now - activeAt >= pauseMs();
+    const show = !passed && gate && (offered || (s && paused));
+    offered = !!show;
+    const stateKey = show ? [s ? s.id : "", e.tries, e.flat, e.revealed || "", canSkip(), hintColor()].join("|") : "";
     if (stateKey === shownKey) { keepMark(); return; }
     shownKey = stateKey;
     clearMark();
@@ -294,9 +343,14 @@
     document.head.appendChild(st);
   }
 
-  window.GoodServiceHints = { refresh: refresh, STORE: STORE, GATE_TRIES: GATE_TRIES, GATE_FLAT: GATE_FLAT };
+  window.GoodServiceHints = { refresh: refresh, STORE: STORE, GATE_TRIES: GATE_TRIES, GATE_FLAT: GATE_FLAT, PAUSE_MS: PAUSE_MS };
   if (typeof window.addEventListener === "function") window.addEventListener("load", function() {
     addStyle();
+    if (typeof document.addEventListener === "function") document.addEventListener("click", onClick, true);
+    if (typeof loadLevel === "function") {
+      const originalLoadLevel = loadLevel;
+      loadLevel = function() { newVisit(); return originalLoadLevel.apply(this, arguments); };
+    }
     setInterval(refresh, REFRESH_MS);
   });
 })();

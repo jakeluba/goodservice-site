@@ -1,6 +1,6 @@
 /* One map-first shell at every viewport size and browser zoom level. */
 #app > #topBar, #app > #statusLine, #app > #bottomBar,
-#app > #scoreDistChart, #app > #transitionStatus {display:none!important}
+#app > #transitionStatus {display:none!important}
 
 #app {
   position:relative!important;display:block!important;
@@ -8,8 +8,11 @@
 }
 #mapWrap {
   --shell-inset:12px;
-  /* Shared control size, equal columns; text can use their inner width. */
-  --shell-column-width:calc(var(--ui-control-size) + 16px);
+  /* Shared control size, equal columns; text can use their inner width.
+     The slot holds the widest usual value, "20 min" in the route's bold
+     text (44.3 px): at 42 px it ran into the route's colour stripe (GUI
+     review, 2026-12-25). */
+  --shell-column-width:calc(var(--ui-control-size) + 20px);
   --shell-rail-width:calc(2 * var(--shell-column-width));
   --shell-route-cell:var(--ui-control-size);
   --shell-route-slot:calc(var(--shell-column-width) - 10px);
@@ -36,33 +39,6 @@
   min-width:0;overflow:hidden;
   flex-direction:column;align-items:stretch;gap:0;
   background:rgba(17,19,16,.97);border:1px solid var(--border);
-}
-/* The chevron labels only the collapsible details section, not the score. */
-#layoutTopHud #layoutLeftToggle {
-  position:static!important;inset:auto!important;
-  display:flex!important;align-items:center;justify-content:flex-start;
-  flex:0 0 auto!important;width:100%!important;height:auto!important;
-  min-width:0!important;min-height:var(--ui-control-size)!important;
-  margin:0!important;padding:9px 14px!important;
-  border:0!important;border-top:1px solid var(--border-soft)!important;
-  border-radius:0!important;background:transparent!important;
-  color:var(--text)!important;
-  font:600 var(--ui-small-text-size)/1.25 var(--display)!important;
-  text-align:left!important;cursor:pointer;
-}
-/* A small graphic chevron immediately precedes the heading. */
-#layoutTopHud #layoutLeftToggle::before {
-  content:"";width:8px;height:8px;flex:0 0 8px;
-  margin-right:11px;
-  border-right:2px solid currentColor;border-bottom:2px solid currentColor;
-  transform:translateY(-2px) rotate(45deg);
-  color:var(--accent);
-}
-#layoutTopHud.is-open #layoutLeftToggle::before {
-  transform:translateY(2px) rotate(225deg);
-}
-#layoutTopHud #layoutLeftToggle:hover {
-  background:var(--surface-hi)!important;color:var(--text)!important;
 }
 /* The existing Next Level button lives here at every viewport size.
    Its inline display:none remains authoritative until a level is complete. */
@@ -202,29 +178,13 @@
    2026-11-30: no fact twice on screen). */
 #layoutScoreStatus #statusLine:empty,
 #mapWrap.tutorial-active #layoutScoreStatus #statusLine {display:none!important}
-#layoutLeftPanel {
-  display:none;flex:0 1 auto;min-width:0;min-height:0;width:100%;
-  padding:0 14px 16px;
-  overflow-x:hidden;overflow-y:auto;
-  border-top:1px solid var(--border-soft);
-  background:transparent;
-}
+/* The old top bar's holder: never shown (maps/layout-shell.js). */
+#layoutLeftPanel {display:none!important}
 #layoutScoreStatus #transitionStatus:not([hidden]) {
   margin:0!important;padding:9px 14px 11px!important;
   border-top:1px solid var(--border-soft);
   text-align:left!important;overflow-wrap:break-word;
 }
-#layoutLeftPanel.is-open {display:block}
-/* The old top bar only holds the game title and menu buttons,
-   which have already moved to the rail. No empty header space. */
-#layoutLeftPanel #topBar {display:none!important}
-#layoutLeftPanel #topBar h1 {display:none!important}
-#layoutLeftPanel #scoreDistChart {
-  grid-column:auto!important;grid-row:auto!important;
-  margin:0!important;padding:14px 0!important;max-height:none!important;
-  border-top:0!important;
-}
-#layoutLeftPanel #solutionAxis {margin:4px 0 16px!important}
 
 #layoutRightRail {
   z-index:43;right:var(--shell-inset);top:var(--shell-inset);bottom:var(--shell-inset);
@@ -581,20 +541,11 @@ body.fleet-has-free #layoutRailRoutes .chip>button:nth-of-type(2):not(:disabled)
     top:max(8px,env(safe-area-inset-top));
     left:max(8px,env(safe-area-inset-left));
     right:max(8px,env(safe-area-inset-right));width:auto;
-    display:grid;grid-template-columns:minmax(0,1fr) auto;
+    display:grid;grid-template-columns:minmax(0,1fr);
     max-height:45dvh;
   }
   #layoutScoreStatus #scoreChip {font-size:24px!important;padding:8px 12px!important}
-  #layoutTopHud #layoutLeftToggle {
-    width:auto!important;padding:8px 12px!important;
-    border-top:0!important;border-left:1px solid var(--border-soft)!important;
-    /* The label sits at the foot of the score row, leaving the space above
-       it for the score note's parts (maps/action-feedback.js). Centred, it
-       rose into them once the notes folded (DECISIONS.md 2026-12-23). */
-    align-items:flex-end!important;
-  }
   #layoutTopHud #nextLevelBtn {grid-column:1 / -1;grid-row:2;margin:8px 12px!important}
-  #layoutLeftPanel {grid-column:1 / -1;overflow-y:auto}
   #layoutBottomDock {
     display:flex;position:absolute;z-index:43;flex-direction:column;gap:6px;
     left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));
@@ -611,8 +562,17 @@ body.fleet-has-free #layoutRailRoutes .chip>button:nth-of-type(2):not(:disabled)
   #layoutBottomFloat .action-btn {min-height:44px!important;min-width:44px}
   #layoutRightRail {flex:0 1 auto;flex-direction:column;min-height:0}
   #layoutRailActions {
-    order:2;flex:0 0 auto;flex-direction:row;gap:4px;padding:6px;
+    order:2;flex:0 0 auto;flex-direction:row;gap:0;padding:6px;
+    justify-content:space-between;
     overflow-x:auto;overflow-y:hidden;
+  }
+  /* Nine tools share the row: each keeps its 44px height and gives up a
+     little width rather than push the last one off the screen (Settings was
+     half cut at 390px with eight; DECISIONS.md 2026-12-25). Below 36px wide
+     the row scrolls. */
+  #layoutRailActions .icon-btn {
+    flex:1 1 0!important;width:auto!important;
+    min-width:36px!important;max-width:var(--ui-control-size);
   }
   #layoutRailActions #debugToggleBtn {margin-top:0!important}
   #layoutRailRoutes {
@@ -668,10 +628,17 @@ body.fleet-has-free #layoutRailRoutes .chip>button:nth-of-type(2):not(:disabled)
 #layoutRailActions #debugToggleBtn[hidden],#debugToggleBtn[hidden],
 #layoutRailActions #menuBtn[hidden],#menuBtn[hidden],
 #layoutRailActions #networkSearchBtn[hidden],#networkSearchBtn[hidden] {display:none!important}
+/* No zoom buttons on a touch screen (owner, 2026-12-26): a pinch zooms there,
+   and the phone's tool row needs the room. The rule is the GUI scale's: a PC
+   is a fine pointer. The buttons stay in the page, hidden. */
+@media not all and (pointer:fine) {
+  #layoutRailActions #realisticZoomBtn,#realisticZoomBtn,
+  #layoutRailActions #realisticZoomOutBtn,#realisticZoomOutBtn {display:none!important}
+}
 
 /* Settings sections (owner, 2026-11-24): Game, Display, Progress, and
    Developer only with developer access (maps/developer-mode.js). */
-#settingsPanel .settings-head,#infoPanel .settings-head{font:600 11px/1 var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin:16px 0 8px}
+#settingsPanel .settings-head,#infoPanel .settings-head,#odPanel .settings-head{font:600 11px/1 var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin:16px 0 8px}
 #settingsPanel .settings-head:first-of-type,#infoPanel .settings-head:first-of-type{margin-top:4px}
 /* Settings rows: name and help on the left, a square on/off switch on the
    right (owner, 2026-11-30). The button is a 44px touch target; its text is

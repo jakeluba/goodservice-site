@@ -5,7 +5,14 @@
  * ring in its route's colour marks it, and a notice at the top of the map
  * says which bus is followed, with x to stop. A pan, Esc, the x, a level
  * load, a reset, the whole-map view or the schematic stop it; a zoom keeps
- * it, and so does starting to draw or drag a route. The stop on a tile and a route being drawn keep their taps: a bus
+ * it, and so does starting to draw or drag a route.
+ *
+ * It is the bus that is followed, whatever it does (owner, 2026-12-26): the
+ * same bus state goes from route to route, grey to its next stop when taken
+ * off (RETIRING_ROUTES), off the map where it left (OFFMAP_BUSES, "No bus
+ * teleports", 2026-12-18), and back on a route from there (reenterOffMapBus);
+ * an undo moves buses with changeBuses too. While it is off the map the
+ * camera stays on the spot where it left, and the notice says so. The stop on a tile and a route being drawn keep their taps: a bus
  * dwelling on a stop is followed by tapping it off the stop's tile.
  *
  * Display only: it reads where each bus was last drawn (bs.drawnAt) and
@@ -22,8 +29,8 @@
   function routesNow() {
     try { return typeof simulatedRoutes === "function" ? simulatedRoutes() : []; } catch (err) { return []; }
   }
-  // The route a bus state is on now (a bus taken off a route keeps its state,
-  // greyed, until it has let its riders off).
+  // The route a bus state is drawn on now (a bus taken off a route keeps its
+  // state, greyed, until it has let its riders off).
   function routeOf(bs) {
     const list = routesNow();
     for (let i = 0; i < list.length; i++) {
@@ -32,15 +39,51 @@
     }
     return null;
   }
-  function label(r) {
-    if (!r) return "Following a bus";
-    if (r.retiring) return "Following a bus going out of service";
+  // Where the bus is now: {kind, r, live, off}. kind: "route" (in service on
+  // live), "joining" (driving out of service to live: a transition), "grey"
+  // (taken off, to let its riders off at its next stop; r is its
+  // RETIRING_ROUTES entry), "off" (waiting off the map: off is its
+  // OFFMAP_BUSES entry). Null once it is nowhere (a level load or reset).
+  function whereIs(bs) {
+    const r = routeOf(bs);
+    if (r && r.retiring) return { kind: "grey", r: r, live: null, off: null };
+    if (r) {
+      let live = null;
+      try { live = routes.find(function(x) { return (x.busStates || []).indexOf(bs) >= 0; }) || null; } catch (err) {}
+      return { kind: bs.transition ? "joining" : "route", r: r, live: live || r, off: null };
+    }
+    let off = null;
+    try { off = OFFMAP_BUSES.find(function(o) { return o.bs === bs; }) || null; } catch (err) {}
+    return off ? { kind: "off", r: null, live: null, off: off } : null;
+  }
+  function routeNumber(r) {
     let n = 0;
-    try { n = routeNumberOf(r); } catch (err) { n = 0; }
-    return n ? "Following a route " + n + " bus" : "Following a bus";
+    try { n = r ? routeNumberOf(r) : 0; } catch (err) { n = 0; }
+    return n;
+  }
+  function routeById(id) {
+    try { return id === null || id === undefined ? null : routes.find(function(x) { return x.id === id; }) || null; } catch (err) { return null; }
+  }
+  // What the bus is doing now, as the notice's first line.
+  function label(at) {
+    if (!at) return "Following a bus";
+    if (at.kind === "route") {
+      const n = routeNumber(at.live);
+      return n ? "Following a route " + n + " bus" : "Following a bus";
+    }
+    if (at.kind === "joining") {
+      const n = routeNumber(at.live);
+      return n ? "Following a bus on its way to route " + n : "Following a bus out of service";
+    }
+    if (at.kind === "grey") {
+      const n = routeNumber(routeById(at.r.replacesRouteId));
+      return "Following a bus out of service" + (n ? ", then on route " + n : "");
+    }
+    const n = routeNumber(routeById(at.off.assignedTo));
+    return n ? "Following a bus off the map, coming back for route " + n : "Following a bus waiting off the map";
   }
 
-  function showNotice(r) {
+  function showNotice(at) {
     const wrap = document.getElementById("mapWrap");
     if (!wrap) return;
     if (!notice) {
@@ -52,8 +95,9 @@
       notice.style.cssText = "position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:69;display:flex;align-items:center;gap:10px;max-width:calc(100% - 32px);padding:6px 6px 6px 12px;background:var(--panel);color:var(--text);border:1px solid var(--border);font:12px/1.5 var(--sans);box-shadow:0 6px 18px #0008;pointer-events:none;white-space:nowrap;";
       const text = document.createElement("span");
       text.className = "bus-follow-text";
-      // Below it, how the bus runs and the next stops it leaves, with when
-      // (bucket list item 17; maps/timetable-overlay.js, busNext).
+      // Below it, how the bus runs (bucket list item 17;
+      // maps/timetable-overlay.js, busNext) and how many of its riders are
+      // happy and unhappy (owner, 2026-12-26; maps/passenger-happiness.js).
       const next = document.createElement("span");
       next.className = "bus-follow-next";
       next.style.cssText = "color:var(--muted);font-variant-numeric:tabular-nums;";
@@ -70,28 +114,60 @@
       notice.appendChild(lines); notice.appendChild(close);
     }
     if (!notice.isConnected) { wrap.appendChild(notice); placeNotice(); watchHud(true); }
-    const text = label(r);
+    const text = label(at);
     const span = notice.querySelector(".bus-follow-text");
     if (span.textContent !== text) span.textContent = text;
-    showNext(r);
+    notice.dataset.state = at ? at.kind : "";
+    showNext(at);
   }
 
   // Worked out twice a second, not every frame.
   const NEXT_MS = 500;
   let nextAt = 0, nextShown = null;
+  // The followed bus's riders by their mood, as the meter counted them
+  // (GoodServiceHappiness.mood): {aboard, happy, unhappy}. Display only.
+  function riderMoods(bs) {
+    const h = window.GoodServiceHappiness, out = { aboard: 0, happy: 0, unhappy: 0 };
+    const judged = h && typeof h.mood === "function" && h.available();
+    (bs.seatOccupied || []).forEach(function(on, i) {
+      const t = on && bs.seatTraveler ? bs.seatTraveler[i] : null;
+      if (!on) return;
+      out.aboard++;
+      const m = judged && t ? h.mood(t.id) : null;
+      if (m) out[m]++;
+    });
+    return out;
+  }
   function minuteText(abs) { return String(((Math.round(abs) % 60) + 60) % 60).padStart(2, "0"); }
-  function showNext(r) {
+  function showNext(at) {
     const now = Date.now();
     if (now - nextAt < NEXT_MS) return;
     nextAt = now;
     const tt = window.GoodServiceTimetableOverlay;
-    const info = tt && typeof tt.busNext === "function" && followed ? tt.busNext(r, followed, 3) : null;
+    // How it runs only in service; its riders wherever it is (a grey bus
+    // still has them until its next stop; off the map, nobody).
+    const r = at && at.kind === "route" ? at.live : null;
+    // A map whose passengers are never judged (no yardsticks: free play)
+    // keeps the next stops, with when, in place of a meter that would stay
+    // grey (review of #586).
+    const h = window.GoodServiceHappiness;
+    const judging = !!(h && typeof h.mood === "function" && h.available());
+    const info = tt && typeof tt.busNext === "function" && followed && r ? tt.busNext(r, followed, judging ? 1 : 3) : null;
     const parts = [];
     if (info && info.delay !== null) {
       const d = info.delay;
       parts.push(["Now ", null], d === 0 ? ["on time", "good"] : d > 0 ? [d + " min late", "bad"] : [(-d) + " min early", "accent"]);
     }
-    if (info && info.stops.length) {
+    // Elsewhere, in place of the next stops (owner, 2026-12-26): a meter of the riders.
+    // moods (riderMeter). Nobody is judged before the network has reached
+    // every place once (passengerServiceStartMs), nor a rider who boarded
+    // before their first look: their faces are grey and level.
+    let meter = null;
+    if (!judging) {
+      // Never judged: the stops when the forecast has them, else nothing
+      // (no meter: its faces would stay grey; review of #586).
+      // Out of service (no forecast, a grey bus): how many still ride.
+      if (info && info.stops.length) {
       if (parts.length) parts.push([" \u00b7 next ", null]); else parts.push(["Next ", null]);
       info.stops.forEach(function(x, i) {
         // By place, as everywhere (stopPlaceLabel; owner, 2026-12-25).
@@ -100,8 +176,21 @@
         parts.push([(i ? " \u00b7 " : "") + name, null]);
         if (x.expected !== null) parts.push([" ", null], [minuteText(x.expected), "text"]);
       });
+      }
+      else if (followed && at && at.kind !== "route" && at.kind !== "off") {
+        const n = riderMoods(followed).aboard;
+        if (n) parts.push([(parts.length ? " \u00b7 " : "") + n + " aboard", null]);
+      }
     }
-    const sig = JSON.stringify(parts);
+    else if (followed && at && at.kind !== "off") {
+      const m = riderMoods(followed), sep = parts.length ? " \u00b7 " : "";
+      let started = false;
+      try { started = typeof passengerServiceStartMs !== "function" || passengerServiceStartMs() !== null; } catch (err) {}
+      if (!started) { m.happy = 0; m.unhappy = 0; }
+      if (!m.aboard) parts.push([sep + "Nobody aboard", null]);
+      else { parts.push([sep, null]); meter = m; }
+    }
+    const sig = JSON.stringify([parts, meter]);
     if (sig === nextShown) return;
     nextShown = sig;
     const el = notice.querySelector(".bus-follow-next");
@@ -115,6 +204,67 @@
       if (p[1] === "text") b.style.fontWeight = "400";
       el.appendChild(b);
     });
+    if (meter) el.appendChild(riderMeter(meter));
+  }
+
+  // The riders' meter (owner, 2026-12-26: "a little meter consisting of 10
+  // half-overlapping faces. Each face would mean 3 people and it could change
+  // its color at 1/3 or 2/3 line (of the visible portion) if there's a need.
+  // The empty seats would show as empty space at the end."). The faces are
+  // the happiness meter's face (maps/passenger-happiness.js): happy riders
+  // first, smiling in the good colour; then unhappy ones, frowning in the bad
+  // colour; then those not judged yet, level in grey. Each face lies over the
+  // right half of the one before, so a face shows its left half, the last
+  // its whole; a rider is a third of what shows. Empty seats are empty
+  // space, the meter as wide for an empty bus as for a full one.
+  const PER_FACE = 3, FACE = 16, STEP = 8;
+  const MOUTH = { happy: "M4.2 9.4L8 11.8L11.8 9.4", unhappy: "M4.2 11.8L8 9.4L11.8 11.8", none: "M4.2 10.6L8 10.6L11.8 10.6" };
+  const MOOD_COLOUR = { happy: "var(--good)", unhappy: "var(--bad)", none: "var(--muted)" };
+  function riderMeter(m, seats) {
+    const capacity = seats || (followed && followed.seatOccupied && followed.seatOccupied.length) || 30;
+    const faces = Math.ceil(capacity / PER_FACE), width = FACE + (faces - 1) * STEP;
+    const moods = [];
+    for (let i = 0; i < m.happy; i++) moods.push("happy");
+    for (let i = 0; i < m.unhappy; i++) moods.push("unhappy");
+    while (moods.length < m.aboard) moods.push("none");
+    const shown = Math.ceil(m.aboard / PER_FACE);
+    let body = "";
+    for (let k = 0; k < shown; k++) {
+      const left = k * STEP, last = k === shown - 1, seen = last ? FACE : STEP;
+      // This face's thirds, runs of one mood drawn as one clipped face.
+      let j = 0;
+      while (j < PER_FACE && moods[k * PER_FACE + j]) {
+        const mood = moods[k * PER_FACE + j];
+        let e = j;
+        while (e + 1 < PER_FACE && moods[k * PER_FACE + e + 1] === mood) e++;
+        const filledToEnd = e === PER_FACE - 1;
+        // Past the face's edges a little, for its outline; a face under the
+        // next one is drawn on under it.
+        const x0 = j === 0 ? left - 1 : left + seen * j / PER_FACE;
+        const x1 = filledToEnd ? left + FACE + 1 : left + seen * (e + 1) / PER_FACE;
+        const id = "bfm" + k + "_" + j;
+        body += "<clipPath id='" + id + "'><rect x='" + x0.toFixed(2) + "' y='-1' width='" + (x1 - x0).toFixed(2) + "' height='" + (FACE + 2) + "'/></clipPath>" +
+          "<g clip-path='url(#" + id + ")' data-mood='" + mood + "' data-seats='" + (e - j + 1) + "'><g transform='translate(" + left + " 0)'>" +
+          "<circle cx='8' cy='8' r='7.5' fill='" + MOOD_COLOUR[mood] + "' stroke='var(--panel)' stroke-width='1.2'/>" +
+          "<rect x='4.6' y='4.6' width='2' height='2' fill='var(--bg,#111310)'/><rect x='9.4' y='4.6' width='2' height='2' fill='var(--bg,#111310)'/>" +
+          "<path d='" + MOUTH[mood] + "' fill='none' stroke='var(--bg,#111310)' stroke-width='1.5' stroke-linecap='square'/></g></g>";
+        j = e + 1;
+      }
+    }
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "bus-follow-riders");
+    svg.setAttribute("viewBox", "-1 -1 " + (width + 2) + " " + (FACE + 2));
+    svg.setAttribute("role", "img");
+    const rest = m.aboard - m.happy - m.unhappy, words = [];
+    if (m.happy) words.push(m.happy + " happy");
+    if (m.unhappy) words.push(m.unhappy + " unhappy");
+    if (rest) words.push(rest + " not judged yet");
+    words.push((capacity - m.aboard) + " seats free");
+    svg.setAttribute("aria-label", words.join(", "));
+    svg.dataset.happy = m.happy; svg.dataset.unhappy = m.unhappy; svg.dataset.unjudged = rest; svg.dataset.aboard = m.aboard; svg.dataset.capacity = capacity;
+    svg.style.cssText = "display:inline-block;height:14px;width:" + ((width + 2) * 14 / (FACE + 2)).toFixed(1) + "px;vertical-align:-3px;overflow:visible;";
+    svg.innerHTML = body;
+    return svg;
   }
 
   // Below the score box where it spans the map's middle (a phone). Read
@@ -129,8 +279,8 @@
     notice.style.top = top + "px";
   }
   window.addEventListener("resize", placeNotice);
-  // The score box changes height without a resize (Solution space opens in
-  // it): follow its size while the notice shows (review of #467).
+  // The score box changes height without a resize (its status line opens,
+  // Next appears): follow its size while the notice shows (review of #467).
   let hudWatch = null;
   function watchHud(on) {
     if (hudWatch) { hudWatch.disconnect(); hudWatch = null; }
@@ -163,19 +313,23 @@
     if (ring.getAttribute("stroke") !== colour) ring.setAttribute("stroke", colour);
   }
 
+  // Where the camera holds while the bus is off the map: where it was last
+  // drawn, which is where it left (and where it will come back).
+  let spot = null;
   function tick() {
     frame = 0;
     if (!followed) return;
-    const r = routeOf(followed);
+    const at = whereIs(followed);
     // Drawing or dragging a route moves the camera itself.
-    if (!r || busyDrawing()) { stop(); return; }
-    placeRing(followed, r);
-    showNotice(r);
+    if (!at || busyDrawing()) { stop(); return; }
+    if (at.kind === "off") { if (ring) ring.remove(); }
+    else { placeRing(followed, at.kind === "grey" ? at.r : at.live); if (followed.drawnAt) spot = { x: followed.drawnAt.x, y: followed.drawnAt.y }; }
+    showNotice(at);
     frame = requestAnimationFrame(tick);
   }
 
   function cleanUp() {
-    followed = null;
+    followed = null; spot = null;
     nextAt = 0; nextShown = null;
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
@@ -194,8 +348,12 @@
     if (followed === bs) return true;
     if (followed) stop();
     followed = bs;
+    spot = bs.drawnAt ? { x: bs.drawnAt.x, y: bs.drawnAt.y } : null;
     const ok = window.mapCameraFollow.start(function() {
-      return followed === bs && routeOf(bs) && bs.drawnAt ? bs.drawnAt : null;
+      if (followed !== bs) return null;
+      const at = whereIs(bs);
+      if (!at) return null;
+      return at.kind === "off" ? spot : bs.drawnAt || spot;
     }, cleanUp);
     if (!ok) { cleanUp(); return false; }
     tick();
@@ -270,5 +428,7 @@
   // The map svg may be created after load.
   window.addEventListener("load", bind);
 
-  window.GoodServiceBusFollow = { start: start, stop: stop, tapAt: tapAt, followed: function() { return followed; }, busAt: busAt };
+  window.GoodServiceBusFollow = { start: start, stop: stop, tapAt: tapAt, followed: function() { return followed; }, busAt: busAt,
+    // For the browser check: the riders' meter for given counts.
+    riderMeter: riderMeter };
 })();
