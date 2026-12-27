@@ -520,18 +520,6 @@
       };
     }
 
-    // Overdue passengers jump to be noticed (maps/passenger-patience.js makes their dots jump; the dots
-    // are hidden here, so their figures do it: straight up and down, the shadow staying on the ground).
-    // Returns how high they jump, in map units (0: nobody), for the cue that rides up with them.
-    const jumping = new Set(), JUMP_UP = 4;   // map units
-    window.passengerFiguresJump = function(dots, ms, stagger) {
-      if (off || schematic()) return 0;
-      const now = performance.now();
-      let n = 0;
-      dots.forEach(function(d, i) { const f = figures.get(d.dataset.stopId + "|" + d.dataset.travelerKey); if (f && !f.gone) { f.jumpAt = now + i * stagger; f.jumpMs = ms; jumping.add(f); n++; } });
-      stats.jumps = (stats.jumps || 0) + n;
-      return n ? JUMP_UP : 0;
-    };
     // For the cue that stands over one passenger (maps/passenger-patience.js): the top of the head of a
     // waiting dot's figure, in map units, or null where the dot has none. Read once from the outline's own
     // points (a polygon: M, L and Z), not asked of the page, which would have to lay the map out to answer.
@@ -547,16 +535,6 @@
       }
       return { x: f.x, y: f.y + f.q.top };
     };
-    function jumpsTick() {
-      const now = performance.now();
-      jumping.forEach(function(f) {
-        const u = (now - f.jumpAt) / f.jumpMs, live = figures.get(f.key) === f;
-        if (u < 0 && live) return;
-        const up = live && u < 1 ? JUMP_UP * Math.sin(Math.PI * u) : 0;
-        if (live) f.g.setAttribute("transform", "translate(" + f.x.toFixed(2) + " " + (f.y - up).toFixed(2) + ")");
-        if (!live || u >= 1) jumping.delete(f);
-      });
-    }
     function tick() {
       frame++; built = 0;
       const nowT = performance.now(); tokens = Math.min(BUILDS_SAVED, tokens + (nowT - tokensAt) * BUILDS_A_SECOND / 1000); tokensAt = nowT;
@@ -565,7 +543,6 @@
       const tg = window.__travelerGroup, count = tg ? tg.childElementCount : 0;
       if (shadows && !shadows.isConnected) needSync = true;   // the map was drawn again
       if (needSync || tg !== dotGroup || count !== lastCount) { lastCount = count; sync(); }
-      if (jumping.size) jumpsTick();
       ridersTick(secs());
       if (group && group.isConnected) { walkersTick(typeof gameClockMs === "function" ? gameClockMs() : performance.now()); moversTick(); }
       if (!figures.size) return;

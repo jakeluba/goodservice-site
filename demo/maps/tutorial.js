@@ -100,7 +100,7 @@
   //     (the course position; level is the course level), scored: {value, par} | null,
   //     gap (scoreGap), scoreStage (0-2), redo / busTo (a fix under way),
   //     blocked: {reason, fromPlace, toPlace, text} | null,
-  //     lost: {place, route} | null, allStopsVisible, onePlace, placeName(p),
+  //     lost: {place, route} | null, allStopsVisible, touch, onePlace, placeName(p),
   //     placesNamed}
   // Returns {id, text (<= 8 words), detail?, when: "now" | "stall",
   //          target?: {tiles} | {control: "plus"|"minus"|"next"|"score", route?}}.
@@ -110,7 +110,8 @@
     // A name stands alone ("Main is waiting"); a bare letter takes its noun
     // ("Place C is waiting").
     const Place = s.placesNamed ? "" : "Place ", place = s.placesNamed ? "" : "place ", places = s.placesNamed ? "" : "places ";
-    const seeAll = s.allStopsVisible === false ? "Drag the map, or tap −, to see every stop." : null;
+    // A touch screen has no zoom buttons (maps/layout-shell.css): a pinch.
+    const seeAll = s.allStopsVisible === false ? "Drag the map, or " + (s.touch ? "pinch" : "tap −") + ", to see every stop." : null;
     if (s.levelComplete) {
       const what = s.scored ? s.scored.value.toFixed(2) + " min a trip: the best the planner found." : null;
       // A level has several maps (maps/course.js): the tips end on their
@@ -535,6 +536,7 @@
       blocked: detail ? { reason: detail.reason || null, fromPlace: detail.fromPlace || null, toPlace: detail.toPlace || null,
                           text: status ? status.textContent : "" } : null,
       allStopsVisible: allStopsVisible(),
+      touch: read(function() { return !window.matchMedia("(pointer:fine)").matches; }, false),
       placeName: function(p) {
         return (typeof window.placeName === "function" && window.placeName(p)) ||
           (typeof window.compactPlaceId === "function" ? window.compactPlaceId(p) : p);
@@ -622,8 +624,20 @@
       "@keyframes tip-outline{0%,100%{outline-color:var(--accent)}50%{outline-color:transparent}}",
       // Reduced motion: the steady ring and outline only.
       "@media (prefers-reduced-motion:reduce){.tip-mark::before{display:none}.tutorial-target{animation:none}}",
+      // An open panel (Settings, help, the timetables) is on top: the tip waits
+      // under it (owner's phone test, 2026-12-25: tips showed over Settings).
+      "body.info-panel-open #tutorialCoach,body.info-panel-open .tip-mark,body.info-panel-open .tip-arrow{visibility:hidden}",
     ].join("");
     document.head.appendChild(style);
+    const panels = Array.prototype.slice.call(document.querySelectorAll(".info-panel"));
+    const panelOpen = function() {
+      document.body.classList.toggle("info-panel-open", panels.some(function(p) { return !p.classList.contains("hidden"); }));
+    };
+    if (typeof MutationObserver === "function") {
+      const watch = new MutationObserver(panelOpen);
+      panels.forEach(function(p) { watch.observe(p, { attributes: true, attributeFilter: ["class"] }); });
+    }
+    panelOpen();
   }
 
   function ensureCard() {
@@ -732,7 +746,7 @@
   }
   function place() {
     if (!card) return;
-    // The score panel too: opening Solution space grows it under a tip (review of #354).
+    // The score panel too: it grows under a tip when its status line opens (review of #354).
     ["mapWrap", "layoutBottomFloat", "layoutRightRail", "layoutTopHud"].forEach(function(id) { watch(document.getElementById(id)); });
     const wrap = document.getElementById("mapWrap");
     const wrapRect = wrap.getBoundingClientRect();
@@ -790,8 +804,6 @@
     markers = [];
     if (targetEl) targetEl.classList.remove("tutorial-target", "tip-pointer", "tip-callout-target");
     targetEl = null;
-    // The unserved-place marks skip a place the tip marks (maps/unserved-place-marks.js).
-    if (typeof window.syncUnservedMarks === "function") window.syncUnservedMarks();
   }
   function chipButton(routeNumber, pick) {
     const chip = Array.prototype.slice.call(document.querySelectorAll("#routesRow .chip")).find(function(c) {

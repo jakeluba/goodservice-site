@@ -263,7 +263,8 @@
     const reached = fp ? fp.reachedLevel() : 0;
     return lib.map(function(m, i) {
       const prev = i > 0 && fp ? fp.map(lib[i - 1].id) : null;
-      const open = reached >= m.afterLevel || !!(prev && prev.ahead);
+      // A test build (src-tauri/perf-overlay.js) opens every map, for phone tests.
+      const open = !!window.goodServiceTestBuild || reached >= m.afterLevel || !!(prev && prev.ahead);
       const why = open ? "" : "Opens after Level " + m.afterLevel + (i > 0 ? ", or ahead of the planner on the map before" : "");
       return { id: m.id, tiles: m.tiles, buses: m.buses, open: open, why: why, record: fp ? fp.map(m.id) : null, n: i + 1 };
     });
@@ -325,7 +326,17 @@
       if (from === "title") showTitle(); else if (from === "end") showEnd(); else close();
     });
     back.id = "menuBackBtn";
-    head.appendChild(back);
+    if (from === "title" || from === "end") head.appendChild(back);
+    else {
+      // From the game, also the way to the main menu, where free play is
+      // (owner's phone test, 2026-12-25: no way out of the course).
+      const pair = document.createElement("span");
+      pair.style.cssText = "display:flex;gap:8px";
+      const title = button("menu-back", "Main menu", "", function() { showTitle(); });
+      title.id = "menuTitleBtn";
+      pair.appendChild(title); pair.appendChild(back);
+      head.appendChild(pair);
+    }
     d.appendChild(head);
     // Open before measuring: a closed dialog is 0 x 0, which laid the line out
     // down and off screen when the rail opened it during play (review of #362).

@@ -41,18 +41,16 @@
       return el;
     };
     const topHud = make("div", "layoutTopHud", "Network score and status");
-    const leftToggle = make("button", "layoutLeftToggle", "Expand solution space");
-    leftToggle.type = "button";
-    leftToggle.className = "icon-btn";
-    leftToggle.textContent = "Solution space";
-    leftToggle.setAttribute("aria-controls", "layoutLeftPanel");
     const scoreStatus = make("div", "layoutScoreStatus", "Score and status");
-    // The score/status and completion action always remain visible.
-    // Only the detail section underneath its own heading is collapsible.
+    // The box is the score, the status and the completion action, and no
+    // more: the Solution space row and its chart went on 2026-12-25 (the
+    // tried networks are behind the rail's Your networks button,
+    // maps/your-networks.js).
     topHud.appendChild(scoreStatus);
-    topHud.appendChild(leftToggle);
 
-    const leftPanel = make("section", "layoutLeftPanel", "Network information and tried networks");
+    // The old top bar, emptied of its buttons, is kept out of sight.
+    const leftPanel = make("section", "layoutLeftPanel");
+    leftPanel.hidden = true;
     topHud.appendChild(leftPanel);
     const rail = make("nav", "layoutRightRail", "Map and route controls");
     const railActions = make("div", "layoutRailActions", "Map tools");
@@ -69,13 +67,11 @@
     // Developer controls belong with the other tool icons, not behind the
     // expandable left information box. Keep the same DOM nodes and handlers.
     // The Levels button (maps/menu.js) comes first: the way out of a map.
-    const toolbarIds = ["menuBtn", "undoBtn", "schematicModeBtn", "realisticZoomBtn", "realisticZoomOutBtn", "odBtn", "timetableBtn", "networkSearchBtn", "infoBtn", "settingsBtn",
+    const toolbarIds = ["menuBtn", "undoBtn", "yourNetworksBtn", "schematicModeBtn", "realisticZoomBtn", "realisticZoomOutBtn", "odBtn", "timetableBtn", "networkSearchBtn", "infoBtn", "settingsBtn",
                         "debugToggleBtn"];
     const toolbarButtons = toolbarIds.map(function (id) {
       return document.getElementById(id);
     }).filter(Boolean);
-    const axis = document.getElementById("solutionAxis");
-    const chart = document.getElementById("scoreDistChart");
 
     [topHud, dock].forEach(function (el) { mapWrap.appendChild(el); });
     // Phone layout: the developer panel stops above the bottom dock so the
@@ -86,21 +82,6 @@
         mapWrap.style.setProperty("--shell-dock-height", dock.offsetHeight + "px");
       }).observe(dock);
     }
-    let leftOpen = false;
-    function setLeft(open) {
-      leftOpen = !!open;
-      leftPanel.classList.toggle("is-open", leftOpen);
-      topHud.classList.toggle("is-open", leftOpen);
-      leftToggle.setAttribute("aria-expanded", String(leftOpen));
-      leftToggle.textContent = "Solution space";
-      leftToggle.title = leftOpen ? "Collapse solution space" : "Expand solution space";
-      leftToggle.setAttribute("aria-label", leftToggle.title);
-    }
-    leftToggle.addEventListener("click", function () { setLeft(!leftOpen); });
-    document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape") setLeft(false);
-    });
-
     // Mount once: browser zoom and orientation never restore the old GUI.
     leftPanel.appendChild(topBar);
     scoreStatus.appendChild(score);
@@ -152,15 +133,12 @@
     window.addEventListener("resize", syncStatusDisclosure);
     const transitionStatus=document.getElementById("transitionStatus");
     if(transitionStatus)scoreStatus.appendChild(transitionStatus);
-    topHud.insertBefore(nextBtn, leftToggle);
-    if (chart) leftPanel.appendChild(chart);
-    if (axis) leftPanel.appendChild(axis);
+    topHud.insertBefore(nextBtn, leftPanel);
     toolbarButtons.forEach(function (button) { railActions.appendChild(button); });
     quick.appendChild(clock);
     if (quickActions) quick.appendChild(quickActions);
     railRoutes.appendChild(bottomBar);
     mapWrap.classList.add("layout-shell-active");
-    setLeft(false);
     // Camera and map label observers already watch #mapWrap.
   }
 })();

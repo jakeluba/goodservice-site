@@ -158,7 +158,13 @@
   .info-panel.hidden { display: none; }
   #odContent { font-family: var(--mono); font-size: 10.5px; }
   .od-note { color: var(--muted); font-size: 12px; margin: 0 0 8px; }
-  .od-matrix-scroll { overflow-x: auto; }
+  /* A big map's table is wider than the panel. A soft edge marks the side
+     with more columns, as on the route list (maps/layout-shell.css), and the
+     row letters stay in place (GUI review, 2026-12-25). */
+  .od-matrix-scroll { overflow-x: auto; background:
+    linear-gradient(to left, rgb(23,27,22) 30%, rgba(23,27,22,0)) right center / 40px 100% no-repeat local,
+    radial-gradient(farthest-side at 100% 50%, rgba(242,239,231,.4), transparent) right center / 18px 100% no-repeat scroll; }
+  .od-matrix th[scope=row], .od-matrix .od-corner { position: sticky; left: 0; z-index: 1; background: rgb(23,27,22); }
   .od-matrix { border-collapse: collapse; font-size: 13px; }
   .od-matrix th, .od-matrix td { border: 1px solid var(--border); padding: 4px 5px; text-align: center; vertical-align: top; min-width: 30px; }
   .od-matrix th { font-weight: 700; }
@@ -283,8 +289,8 @@
 <!-- Statically linked (render-blocking) so the real skin is what actually
      paints first, instead of being attached to the DOM well after window
      "load" the way it was before -- see the :root comment above. -->
-<link rel="stylesheet" href="maps/ui-skin.css?v=nostrip-20261223a">
-<link rel="stylesheet" href="maps/layout-shell.css?v=passflag-20261224a">
+<link rel="stylesheet" href="maps/ui-skin.css?v=groups-20261226a">
+<link rel="stylesheet" href="maps/layout-shell.css?v=touchzoom-20261226a">
 </head>
 <body>
 <div id="app">
@@ -293,7 +299,8 @@
     <div class="row" style="gap:8px;">
       <button class="icon-btn" id="menuBtn" aria-label="Levels" title="Levels"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="display:block"><path d="M3 12h18" stroke="currentColor" stroke-width="2.4"/><circle cx="5" cy="12" r="2.6" fill="currentColor"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/><circle cx="19" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
       <button class="icon-btn" id="undoBtn" aria-label="Nothing to undo" title="Nothing to undo" disabled><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="display:block"><path d="M9 7H15a5 5 0 0 1 0 10H8" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M10 2.5 4.5 7 10 11.5Z" fill="currentColor"/></svg></button>
-      <button class="icon-btn" id="odBtn" aria-label="OD matrix" title="OD matrix">↔</button>
+      <button class="icon-btn" id="yourNetworksBtn" aria-label="Your networks: none scored yet" title="Your networks: none scored yet" aria-expanded="false" disabled><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4 4.5v3.2h3.2"/><path d="M12 8v4.3l2.8 1.7"/></svg></button>
+      <button class="icon-btn" id="odBtn" aria-label="Who travels where" title="Who travels where">↔</button>
       <button class="icon-btn" id="infoBtn" aria-label="How to play" title="How to play">?</button>
       <button class="icon-btn" id="settingsBtn" aria-label="Settings">&#9881;</button>
       <div class="score-chip wait" id="scoreChip"><span id="scorePercent" class="score-percent" style="display:none;" title="Planner's best travel time divided by yours">—</span><span id="scoreNum">—</span><span class="score-unit">min</span><span id="scoreBest" class="score-best"></span><span id="scoreTier" class="score-tier"></span></div>
@@ -335,7 +342,7 @@
       </div>
     </div>
     <div id="odPanel" class="info-panel hidden">
-      <p class="card-title">OD matrix &mdash; flows &amp; paths<button class="action-btn" id="closeOdBtn" style="padding:2px 8px;">Close</button></p>
+      <p class="card-title">Who travels where<button class="action-btn" id="closeOdBtn" style="padding:2px 8px;">Close</button></p>
       <div id="odContent"></div>
     </div>
     <div id="settingsPanel" class="info-panel hidden">
@@ -390,11 +397,11 @@
 <script src="maps/skills.js?v=lessons-20261208a"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=noblink-20261225b"></script>
-<script src="maps/progress.js?v=happy1-freemerge-20261215b"></script>
+<script src="maps/index.js?v=shadow-edge-20261227a"></script>
+<script src="maps/progress.js?v=stamp-20261226a"></script>
 <script src="maps/goals.js?v=panels-20261214a"></script>
 <script src="maps/happiness-yardsticks.js?v=med10-20261223a"></script>
-<script src="maps/passenger-happiness.js?v=passflag-goodfaith-20261224b"></script>
+<script src="maps/passenger-happiness.js?v=nobadge-marks-20261227a"></script>
 <script>
 
 // =====================================================================
@@ -6335,6 +6342,22 @@ async function verifyParWitness(lv) {
     return autoScore;
 }
 
+// The simulation's own state for a new map: no buses in service or retiring,
+// no passengers, a fresh layover schedule. An entry of the simulation
+// (docs/FREE_PLAY.md, worker stage 1); the cars restore their own starting
+// traffic later in loadLevel (privateCarTraffic.syncPopulation).
+function resetSimulationForLevel() {
+  routes.forEach(function(r){ r.busStates = []; });  // the last map's buses go with it
+  RETIRING_ROUTES = [];
+  OFFMAP_BUSES = [];
+  layoverScheduleState = {};
+  WAITING_TRAVELERS = {};
+  WALKING_TRAVELERS = [];
+  WALKING_DOTS = [];  // visual-only, own lifecycle: not cleared with WALKING_TRAVELERS
+  PENDING_STOP_LOOKS = new Map();
+  travelerIdCounter = 0;
+  travelersDirty = true;
+}
 async function loadLevel(idx) {
   if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   const lv = pickLevelForTier(idx);
@@ -6434,9 +6457,9 @@ async function loadLevel(idx) {
   // all specific to the PREVIOUS level's map and meaningless (or
   // outright invalid, since node names can repeat across levels with
   // different graphs) on the new one.
+  resetSimulationForLevel();
+  SIMULATION_KNOWN_ROUTES.clear();  // the page's and the simulation's alike (maps/sim-remote.js)
   routes = [];
-  RETIRING_ROUTES = [];
-  OFFMAP_BUSES = [];
   // Happy passengers pass this map (maps/passenger-happiness.js): judged
   // from now; an edit later resets nothing.
   SERVICE_START_MS = null;
@@ -6449,7 +6472,6 @@ async function loadLevel(idx) {
   // so the last map's hint never shows on this one.
   if (window.GoodServiceHints) window.GoodServiceHints.refresh();
   if (window.GoodServiceRouteNotes) window.GoodServiceRouteNotes.refresh();
-  layoverScheduleState = {};
   lastFeasibleResult = null;
   LIVE_TIMETABLE_ACTIVATION = null;
   scoringNetworkSignature = null;
@@ -6461,13 +6483,7 @@ async function loadLevel(idx) {
   renderScoreInFlightPromise = null;
   computeScoreToken++;  // a search still running on the last map stops here
   ROUTE_UID = 0;
-  WAITING_TRAVELERS = {};
-  WALKING_TRAVELERS = [];
-  WALKING_DOTS = [];  // visual-only, own lifecycle: not cleared with WALKING_TRAVELERS
-  PENDING_STOP_LOOKS = new Map();
-  travelerIdCounter = 0;
   travelerNetworkSignature = null;
-  travelersDirty = true;
   window.LAST_PAR_VIOLATION = null;
   window.LAST_PAR_NETWORK_MISMATCH = null;
 
@@ -7921,12 +7937,19 @@ function resetAll() {
   // Like removeRoute: every bus finishes at its next stop in grey and lets its
   // riders off, so Reset never deletes passengers (DECISIONS.md "Persistent
   // passengers").
-  releaseReplacements();
+  retireRouteBuses();
+  routes = []; drawing = null; render();
+}
+// A route's buses (every route's, with no id) finish at their next stop in
+// grey (retireBus); grey buses waiting to replace one become ordinary
+// returning buses. An entry of the simulation (SIMULATION_ENTRIES).
+function retireRouteBuses(routeId) {
+  releaseReplacements(routeId);
   routes.forEach(function(r){
+    if (routeId !== undefined && r.id !== routeId) return;
     (r.busStates || []).forEach(function(bs){ retireBus(bs, busSimulationRoute(r,bs), null); bs.transition=null; });
     r.busStates = [];
   });
-  routes = []; drawing = null; render();
 }
 function usedBuses() { return routes.reduce(function(s,r){ return s+r.buses; }, 0); }
 
@@ -8139,6 +8162,15 @@ function transitionAlongRoute(prefix, place, target, currentDist, justServed) {
     }
   }
   return null;
+}
+// A route's new shape for its buses: where buses last left it belongs to
+// the old shape, and the buses in service move over to the new one
+// (beginBusRouteTransition). The route itself (the network) is the page's,
+// set before this. An entry of the simulation (SIMULATION_ENTRIES), used by
+// the drag edit and undo (maps/route-drag-edit.js, maps/route-undo.js).
+function reshapeRouteBuses(r, oldRoute) {
+  r.lastDeallocatedDists = [];
+  if ((r.busStates || []).length) beginBusRouteTransition(r, oldRoute);
 }
 function beginBusRouteTransition(r, oldRoute) {
   if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
@@ -8455,16 +8487,20 @@ function removeFinishedRetiringBuses() {
   // The bus is back in the free fleet: refresh the fleet pictograms, + and the
   // status line. The cached score stays: it does not depend on grey buses, and
   // the status line counts them when it is drawn (unfinishedNetworkText).
-  if (returned && typeof renderControls === "function") {
-    renderControls();
-    // Highlight the newly available bus, without touching fleet or simulation state.
-    const glyphs = document.querySelectorAll("#remainingLabel .bus-glyph:not(.bus-returning)");
-    const newest = glyphs[glyphs.length - 1];
-    if (newest) {
-      newest.classList.add("bus-returned");
-      // Also clear the static reduced-motion highlight after the same interval.
-      setTimeout(function() { newest.classList.remove("bus-returned"); }, 2500);
-    }
+  if (returned) showReturnedBus();
+}
+// The page's side of a bus back in the free fleet: the controls drawn again
+// and the newest free bus highlighted, without touching fleet or simulation
+// state. An event of the step (tools/check-sim-boundary.cjs).
+function showReturnedBus() {
+  if (typeof renderControls !== "function") return;
+  renderControls();
+  const glyphs = document.querySelectorAll("#remainingLabel .bus-glyph:not(.bus-returning)");
+  const newest = glyphs[glyphs.length - 1];
+  if (newest) {
+    newest.classList.add("bus-returned");
+    // Also clear the static reduced-motion highlight after the same interval.
+    setTimeout(function() { newest.classList.remove("bus-returned"); }, 2500);
   }
 }
 
@@ -8512,12 +8548,7 @@ function removeRoute(routeId) {
   const removed = routes.find(function(r){ return r.id === routeId; });
   if (removed && window.GoodServiceUndo) GoodServiceUndo.record("remove", removed);  // maps/route-undo.js
   // Its buses finish at their next stop in grey (retireBus), not vanish.
-  releaseReplacements(routeId);
-  routes.forEach(function(r){
-    if (r.id !== routeId) return;
-    (r.busStates || []).forEach(function(bs){ retireBus(bs, busSimulationRoute(r,bs), null); bs.transition=null; });
-    r.busStates = [];
-  });
+  retireRouteBuses(routeId);
   routes = routes.filter(function(r){ return r.id!==routeId; });
   renderEdit();
 }
@@ -8585,11 +8616,12 @@ let travelerIdCounter = 0;
 // restarts only the visual simulation; the analytical score is unaffected.
 let travelerNetworkSignature = null;
 // When this map's passengers began to judge the service: the game clock
-// (gameClockMs) when a network first reached every place, null before it.
-// Until then nobody counts their wait: they trust a bus will come, and no
-// route yet does not mean none (owner, 2026-12-23; DECISIONS.md "Passengers
-// wait in good faith until the network reaches every place"). Set once a
-// map visit (computeScore), cleared at level load; an edit later changes
+// (gameClockMs) when the first bus went out, null before it. A trip that
+// began before then is timed from then, and while buses are still to place
+// only buses out / fleet of the late count as unhappy (owner, 2026-12-26;
+// DECISIONS.md "One rule: passengers judge by buses out / fleet", which
+// replaced waiting for a network to reach every place). Set once a map
+// visit (computeScore), cleared at level load; an edit later changes
 // nothing. Read by the happiness pass (maps/passenger-happiness.js) and the
 // crowds' moods (maps/game-audio.js); nothing in the simulation or the
 // score reads it.
@@ -9856,6 +9888,10 @@ async function scoreUnfinishedNetwork(active, networkSig, myToken, unfinished) {
 
 async function computeScore() {
   if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
+  // The simulation runs apart (maps/sim-remote.js): its state as it stands
+  // after the entries just sent, before the timetable is fitted to where the
+  // buses are (chooseInitialTimetableShift).
+  if (window.SIMULATION_REMOTE) { const synced = window.SIMULATION_REMOTE.sync(); if (synced) await synced; }
   // The timetable search this calls into (optimizeOffsets) now runs in
   // chunks and yields to the browser between them (see maybeYield), so more
   // than one computeScore() call can be in flight at once if the player
@@ -9873,8 +9909,8 @@ async function computeScore() {
   const coveredStops = new Set(active.flatMap(function(r){ return stopsOn(r.route); }));
   const coveredPlaces = new Set(Object.keys(GRAPH.places).filter(function(p){ return GRAPH.places[p].some(function(s){ return coveredStops.has(s); }); }));
   const missing = Object.keys(GRAPH.places).filter(function(p){ return !coveredPlaces.has(p); });
-  // The first network to reach every place: the passengers start judging.
-  if (SERVICE_START_MS === null && active.length && missing.length === 0) SERVICE_START_MS = gameClockMs();
+  // The first bus out: the passengers start judging, by buses out / fleet.
+  if (SERVICE_START_MS === null && active.length) SERVICE_START_MS = gameClockMs();
   // An unfinished network's result, with its score when it has one.
   const withUnfinishedScore = async function(result) {
     const score = await scoreUnfinishedNetwork(active, networkSig, myToken, result);
@@ -10043,8 +10079,10 @@ async function computeScore() {
     return { status: "infeasible", detail: result || { reason: "unreachable" } };
   }
   lastFeasibleResult = { avgTravelTime: result.avgTravelTime, odTravelTimes: odTravelTimes(planned), segmentLoad: planned.segmentLoad, contexts: liveContexts, stopFlows: null, eventPolicies: livePolicies, eventActionFlow: planned.eventActionFlow || {}, sourceEventFlow: planned.sourceEventFlow || {}, sourceGroups: planned.sourceGroups || [] };
-  replanWaitingTravelersForCurrentTimetable();
+  // Complete before the entry below: a simulation apart copies the result
+  // once, when the entry sends the page's state (maps/sim-remote.js).
   lastFeasibleResult.stopFlows = computeStopFlowsFromEventResult(lastFeasibleResult);
+  replanWaitingTravelersForCurrentTimetable();
   scoringNetworkSignature = networkSig;
 
   // Route/bus verification is deliberately independent of the PAR scalar.
@@ -11776,6 +11814,16 @@ function renderFleetAvailability() {
     busGlyph.style.zIndex = String(fleetIndex + 1);
     remainingFleet.appendChild(busGlyph);
   }
+  // The step from one pictogram to the next in whole screen pixels: at a
+  // page scale such as 1.75 the CSS step (14 px) is 24.5 of them, and every
+  // other pictogram was drawn a pixel wider (owner's phone test, 2026-12-25).
+  const glyphs = remainingFleet.children || [], dpr = window.devicePixelRatio || 1;
+  // (The width from the style: the strip may not be laid out yet.)
+  if (glyphs.length > 1 && dpr !== Math.round(dpr) && typeof getComputedStyle === "function") {
+    const width = parseFloat(getComputedStyle(glyphs[0]).width) || 0, overlap = parseFloat(getComputedStyle(glyphs[1]).marginLeft) || 0;
+    const margin = Math.round((width + overlap) * dpr) / dpr - width;
+    for (let i = 1; i < glyphs.length; i++) glyphs[i].style.marginLeft = margin + "px";
+  }
   if (document.body && document.body.classList) document.body.classList.toggle("fleet-has-free", freeBuses > 0);
   return freeBuses;
 }
@@ -11989,10 +12037,13 @@ const ScoreCounter = (function(){
 function searchLadderOn() { return typeof TIMETABLE_SEARCH_LADDER !== "undefined" && !!TIMETABLE_SEARCH_LADDER; }
 // What an unfinished network still needs (computeScore's status).
 function unfinishedNetworkText(result) {
-  // Which places: the "!" badge by each one's name on the map
-  // (maps/unserved-place-marks.js). The line says what is wrong.
+  // The line says what is wrong; screen readers get the places' names
+  // (maps/unserved-places-summary.js).
+  // Before the first route the step is to draw one, not to hand out buses
+  // (GUI review, 2026-12-25). `routes` is absent when this is extracted alone.
+  if (typeof routes !== "undefined" && !routes.length) return "Tap a stop to start a route.";
   if (result.status === "incomplete") return (result.missing.length === 1 ? "Missing a place" : "Missing places") +
-    " -- connect every place to at least one active route.";
+    ": connect every place to at least one active route.";
   // "Assign all 1 bus" read oddly (cold tutorial review, 2026-11-20).
   // The free buses are the fleet strip's pictograms (UI_STYLE_GUIDE.md §9);
   // only the returning ones, and what + does with them, are said here.
@@ -12345,14 +12396,15 @@ const freeBuses = renderFleetAvailability();
     // close the loop can set canClose=false. This keeps route drawing cheap.
     drawingStatus = drawing.canClose === false
       ? DRAW_REFUSAL.noWayBack
-      : "Choose another road tile, or tap the glowing start stop to close the loop.";
+      // Short enough for a phone's two lines (GUI review, 2026-12-25).
+      : "Tap along the streets. The glowing stop closes the loop.";
   }
 
   if (parCheckInProgress) {
     scoreNum.textContent = "…";
     scoreChip.className = "score-chip pending";
     statusLine.textContent = drawingStatus
-      ? "Draft: " + drawingStatus + " The planner’s network is still being checked."
+      ? drawingStatus + " The planner’s network is still being checked."
       : "Checking the planner’s network… You can draw routes while it finishes.";
     parLine.textContent = "";
     return;
@@ -12394,7 +12446,7 @@ const freeBuses = renderFleetAvailability();
   } else {
     scoreNum.textContent = "…";
     scoreChip.className = "score-chip pending";
-    statusLine.textContent = drawingStatus ? "Draft: " + drawingStatus : "Optimizing the timetable for this network…";
+    statusLine.textContent = drawingStatus || "Optimizing the timetable for this network…";
     parLine.textContent = "";
 
     const sameScoreAlreadyRunning =
@@ -12422,8 +12474,10 @@ const freeBuses = renderFleetAvailability();
         const elapsed=Math.max(0,Math.round((Date.now()-p.started)/1000));
         // An unfinished network's line says what is still to do; the live
         // digits show the search.
-        const line=p.unfinished ? (drawingStatus ? "Draft: " + drawingStatus + " " : "")+unfinishedNetworkText(p.unfinished)
-          : (drawingStatus ? "Draft: " + drawingStatus + " " : "")+
+        // While a route is drawn the drawing step comes first, and alone
+        // on an unfinished network (see the end of this function).
+        const line=p.unfinished ? (drawingStatus || unfinishedNetworkText(p.unfinished))
+          : (drawingStatus ? drawingStatus + " " : "")+
           // The preview's minutes are in the score slot (backlog A5), so the
           // line keeps only what is new: the tier so far and the progress.
           // With the score counter the moving digits show the progress, so
@@ -12565,12 +12619,14 @@ const freeBuses = renderFleetAvailability();
         // On a map judged by happy passengers the score line is no pass line.
         const nearPass = !meetsPar && !happinessJudged() && typeof nearPassText === "function" ? nearPassText(currentMapId(), par, val) : "";
         statusLine.textContent = meetsPar
-          ? (globallyCertified ? "You matched the planner's proven optimum -- nice work!"
-                               : "You matched the planner's best -- nice work!") +
+          ? (globallyCertified ? "You matched the planner's proven optimum. Nice work!"
+                               : "You matched the planner's best. Nice work!") +
             // A match passes once the passengers are happy (owner, 2026-12-23).
             (happinessJudged() && !window.GoodServiceHappiness.passed() ? " The map passes when the passengers are happy." : "")
           : nearPass;
-        if (hasPlatformConflict) statusLine.textContent = (statusLine.textContent ? statusLine.textContent + " " : "") +
+        // Buses queueing for a stop explain a score short of the best; on a
+        // match there is nothing left to improve (GUI review, 2026-12-25).
+        if (hasPlatformConflict && !meetsPar) statusLine.textContent = (statusLine.textContent ? statusLine.textContent + " " : "") +
           platformConflictMessage(result) +
           " Included overlap delay: " + Number(result.platformDelay||0).toFixed(2) + " min/passenger.";
         if (meetsPar) {
@@ -12610,6 +12666,10 @@ const freeBuses = renderFleetAvailability();
       }
       // The tier's sting, once per better tier on this visit (maps/game-audio.js).
       if (window.GoodServiceAudio && (!cachedScoreIsCurrent || tierChanged)) window.GoodServiceAudio.tier(tier);
+      // A silver or gold network whose passengers are not happy yet: its
+      // phrase, unresolved, once per better grade a visit (maps/game-audio.js).
+      if (window.GoodServiceAudio && window.GoodServiceAudio.grade && !tier && !cachedScoreIsCurrent &&
+          (scoreTier === "silver" || scoreTier === "gold")) window.GoodServiceAudio.grade(scoreTier);
       // The tier's light along the routes, once per better tier a visit (maps/gold-pulse.js).
       if (window.GoodServiceGoldPulse && (!cachedScoreIsCurrent || tierChanged)) window.GoodServiceGoldPulse.tier(tier, currentMapId());
     }
@@ -12630,14 +12690,12 @@ const freeBuses = renderFleetAvailability();
       if (window.GoodServiceGoldPulse) window.GoodServiceGoldPulse.tier("pass", currentMapId());
     }
   }
-  if (drawingStatus) {
-    // Keep the active-network result visible and add the draft guidance as
-    // secondary information instead of replacing the score/status entirely.
-    const activeNetworkStatus = statusLine.textContent;
-    statusLine.textContent = activeNetworkStatus
-      ? activeNetworkStatus + " Draft: " + drawingStatus
-      : "Draft: " + drawingStatus;
-  }
+  // While a route is drawn the line says the drawing step alone: the score
+  // row keeps the network's result, and what the network still needs comes
+  // back when the draft ends. On a phone the line is two lines long, and the
+  // step used to be cut off behind "Assign all 2 buses." (GUI review,
+  // 2026-12-25).
+  if (drawingStatus) statusLine.textContent = drawingStatus;
   // A pass (maps/goals.js) opens the next map; a match is a pass too, on a
   // judged map once the passengers are happy.
   if (levelPassed && currentLevelIndex < total - 1) {
@@ -12747,8 +12805,11 @@ function renderODPanel() {
   const placeHead = function(p){
     return "<th scope='col' style='color:" + (PLACE_COLORS[p] || "var(--text)") + ";' title='" + odEscape(placeLabel(p)) + "'>" + odEscape(ids.places[p] || p) + "</th>";
   };
-  let html = "<p class='od-note'>Passengers per hour, from each place (row) to each place (column)" +
-    (odList ? ", with the routes they take." : ". Once the network is scored, each cell also shows the routes they take.") + "</p>";
+  // In the player's words, with the small figures explained (GUI review,
+  // 2026-12-25).
+  let html = "<p class='od-note'>Passengers per hour, from each place (row) to each place (column)." +
+    (odList ? " The coloured numbers are the routes they take: 2\u203a4 is route 2, then route 4."
+            : " Once the network is scored, each cell also shows the routes they take.") + "</p>";
   html += "<div class='od-matrix-scroll'><table class='od-matrix'><thead><tr><th class='od-corner' title='from \u2192 to'>\u2192</th>";
   places.forEach(function(p){ html += placeHead(p); });
   html += "</tr></thead><tbody>";
@@ -12782,7 +12843,7 @@ function renderODPanel() {
 
   // The load map (owner, 2026-12-25): maps/index.js draws it into this,
   // from the network's own lines (drawODLoadMap).
-  html += "<div class='od-section-title'>Load on the network (what the occupancy gauge reads)</div><div id='odLoadMap' class='od-load-map'></div>";
+  html += "<p class='settings-head'>How full the buses are</p><div id='odLoadMap' class='od-load-map'></div>";
   content.innerHTML = html;
 }
 document.getElementById("odBtn").onclick = function(){
@@ -12918,17 +12979,74 @@ function midpointSnappedAnchorDeparture(route, buses, stopNid, readyAbs, previou
   return nearestSchedulePair(lsd,nsd,midpoint,true);
 }
 
+// What the departure midpoint-and-snap starts from when nothing has left
+// this anchor since the timetable changed: the slot here of the trip the bus
+// ahead on the loop is running. Without it the first bus took the slot
+// nearest its ready time whatever its partner was doing; ready just short of
+// half a headway late, that was the trip the bus ahead was already running,
+// and the two ran half a lap bunched (DECISIONS.md 2026-12-26).
+// The trip is read from where the bus ahead is, as a real previous departure
+// is an actual one: when it reaches its next stop against the timetable's
+// arrival there, or the slot it holds for at a timing stop. Null when the
+// route has no other bus on its loop. (readyAbs: when this bus is ready at
+// the anchor; the boards ask ahead of time.)
+function busAheadAnchorSlot(route, buses, stopNid, bs, mates, nowAbs, readyAbs=nowAbs) {
+  const gp = route && route.gridPath, rc = liveContextForRoute(route, buses);
+  if (!gp || !gp.stopList || !gp.stopList.length || !rc || rc.frequency < 1 || !bs || !mates) return null;
+  let ahead = null, gap = Infinity;
+  mates.forEach(function(o){
+    if (o === bs || o.transition || !Number.isFinite(o.dist)) return;
+    const g = mod(o.dist - bs.dist, gp.totalLength);
+    if (g < gap) { gap = g; ahead = o; }
+  });
+  if (!ahead) return null;
+  const lap = roundTripTime(rc);
+  let raw;
+  const held = ahead.dwelling && ahead.dwellIsPrimary && Number.isFinite(ahead.dwellRegulationTargetAbs)
+    ? layoverScheduleState[layoverScheduleKey(route, ahead.dwellStopNid)] : null;
+  if (held && held.signature === ahead.dwellRegulationSignature) {
+    raw = ahead.dwellRegulationTargetAbs - scheduledDepartureDelta(rc, stopNid, ahead.dwellStopNid);
+  } else {
+    let stop, arrivalAbs;
+    if (ahead.dwelling && ahead.dwellStopNid && Number.isFinite(ahead.dwellArrivalAbs)) {
+      stop = ahead.dwellStopNid; arrivalAbs = ahead.dwellArrivalAbs;
+    } else {
+      let next = ahead.d1ServiceTarget || nextStopAhead(gp, ahead.dist);
+      if (!ahead.d1ServiceTarget && justServedStopAhead(ahead, next)) next = nextStopAhead(gp, next.frontDist);
+      stop = next.nid;
+      arrivalAbs = nowAbs + forecastDrivingMinutes(gp, ahead.dist, next.frontDist) + CITY_STOP_APPROACH_DELAY;
+    }
+    // scheduledArrivalTime counts half a normal dwell after the bus stops.
+    raw = arrivalAbs + BASE_DWELL*0.5 -
+      mod(scheduledArrivalTime(rc, stop) - scheduledDepartureTime(rc, stopNid), lap);
+  }
+  if (!Number.isFinite(raw) || !Number.isFinite(readyAbs)) return null;
+  // Its last passage here before this bus is ready, not one still to come.
+  raw += lap * Math.floor((readyAbs - raw) / lap + 1e-9);
+  return initialAnchorScheduledDeparture(route, buses, stopNid, raw);
+}
+
+// The slot a bus leaves an anchor on: midpoint-and-snap from the last
+// departure there, or, with none since the timetable changed, from the trip
+// of the bus ahead. The departure boards forecast with it too
+// (maps/timetable-overlay.js).
+function anchorDepartureTarget(route, buses, stopNid, readyAbs, previousActualAbs, bs, mates, nowAbs) {
+  const previous = Number.isFinite(previousActualAbs) ? previousActualAbs
+    : busAheadAnchorSlot(route,buses,stopNid,bs,mates,nowAbs,readyAbs);
+  return midpointSnappedAnchorDeparture(route,buses,stopNid,readyAbs,previous);
+}
+
 // Keep a bus's chosen timetable slot stable during late boarding and
 // transfer holds; only a changed timetable signature may reselect it.
-function latchedMidpointAnchorDeparture(bs, route, buses, stopNid, readyAbs, st) {
+function latchedMidpointAnchorDeparture(bs, route, buses, stopNid, readyAbs, st, mates=null) {
   const signature = st ? st.signature : null;
   if (bs.dwellRegulationSignature !== signature) {
     bs.dwellRegulationSignature = signature;
     bs.dwellRegulationTargetAbs = null;
   }
   if (Number.isFinite(readyAbs) && !Number.isFinite(bs.dwellRegulationTargetAbs)) {
-    bs.dwellRegulationTargetAbs = midpointSnappedAnchorDeparture(
-      route,buses,stopNid,readyAbs,st ? st.lrdAbs : null
+    bs.dwellRegulationTargetAbs = anchorDepartureTarget(
+      route,buses,stopNid,readyAbs,st ? st.lrdAbs : null,bs,mates,simClockAbsoluteMinutes()
     );
   }
   return bs.dwellRegulationTargetAbs;
@@ -12971,10 +13089,9 @@ function registerBusDepartureDelay(bs, rc, stopNid, actualAbs, scheduledAbs=null
 // anchor can reassign it through midpoint-and-snap departure regulation.
 
 function updateNextDepartureLabels() {
-  // State for BOTH layover points is advanced here so scheduled slots mature
-  // with the clock even before a bus happens to arrive there; the optional
-  // developer labels show each anchor's latched target and LRD.
-  const curAbs = simClockAbsoluteMinutes();
+  // The optional developer labels show each anchor's latched target and LRD.
+  // They only read the state: the step advances it (advanceLayoverSchedules).
+  if (!showLayoverScheduleLabels) return;
   const minuteText = function(abs){
     return Number.isFinite(abs) ? String(mod(Math.round(abs),60)).padStart(2,"0") : "--";
   };
@@ -12982,8 +13099,7 @@ function updateNextDepartureLabels() {
     if (r.buses <= 0) return;
     const layoverStops = [r.route.displayAnchor1, r.route.displayAnchor2].filter(function(s,i,a){return s && a.indexOf(s)===i;});
     layoverStops.forEach(function(stopNid){
-      const st = syncLayoverScheduleState(r.route,r.buses,stopNid,curAbs);
-      if (!showLayoverScheduleLabels) return;
+      const st = layoverScheduleState[layoverScheduleKey(r.route, stopNid)] || null;
       // Two buses can dwell at a two-berth anchor, in any allocation order;
       // show the latched slot (the rear bus latches only once it may leave),
       // preferring the front berth if both have one.
@@ -13844,20 +13960,24 @@ function timetabledEntryDist(r) {
 // Which off-map bus a route takes: one given to this route, else one that
 // left it, else the one that left nearest to the route. A bus given to
 // another route is kept for it only while that route still waits for a bus.
-function takeOffMapBus(r) {
+// `skip`: buses already tried that must wait where they left (ensureBusStates
+// then tries the next one, so one bus whose spot is taken never holds up a
+// route while another free bus could come).
+function takeOffMapBus(r, skip) {
   if (!OFFMAP_BUSES.length) return null;
   OFFMAP_BUSES.forEach(function(o){
     if (o.assignedTo === null || o.assignedTo === r.id) return;
     const to = routes.find(function(x){ return x.id === o.assignedTo; });
     if (!to || routeBusesNotYetEntered(to) <= 0) o.assignedTo = null;
   });
-  const mine = OFFMAP_BUSES.find(function(o){ return o.assignedTo === r.id; }) ||
-    OFFMAP_BUSES.find(function(o){ return o.assignedTo === null && o.homeRouteId === r.id; });
+  const open = function(o){ return !skip || skip.indexOf(o) < 0; };
+  const mine = OFFMAP_BUSES.find(function(o){ return open(o) && o.assignedTo === r.id; }) ||
+    OFFMAP_BUSES.find(function(o){ return open(o) && o.assignedTo === null && o.homeRouteId === r.id; });
   if (mine) return mine;
   const stops = r.route.gridPath.stopList.map(function(s){ return pointAtDistance(r.route.gridPath, s.dwellDist !== undefined ? s.dwellDist : s.frontDist); });
   let best = null, bestD = Infinity;
   OFFMAP_BUSES.forEach(function(o){
-    if (o.assignedTo !== null) return;
+    if (o.assignedTo !== null || !open(o)) return;
     const gp = o.route.gridPath, at = pointAtDistance(gp, Math.min(o.dist, gp.totalLength));
     stops.forEach(function(p){ const d = Math.hypot(p.x - at.x, p.y - at.y); if (d < bestD) { bestD = d; best = o; } });
   });
@@ -13936,6 +14056,11 @@ function ensureBusStates(r) {
   // Grey buses from a failed transition still hold their places in r.buses
   // until they leave; only then does a replacement appear. If the player
   // lowers the allocation meanwhile, those places go first.
+  // More buses given than the fleet has: a bus still returning is this
+  // route's, as + would have made it. Never so in the page: a simulation
+  // in a worker can be, given a bus by a page whose copy did not yet show
+  // one leaving its route (free play, 2026-12-26).
+  while (freeFleetCount() < 0 && routeBusesNotYetEntered(r) > 0 && reassignReturningBus(r.id)) {}
   const pending = RETIRING_ROUTES.filter(function(e){ return e.replacesRouteId === r.id; });
   while (pending.length && r.busStates.length + pending.length > r.buses) pending.pop().replacesRouteId = null;
   const liveTarget = r.buses - pending.length;
@@ -13965,12 +14090,18 @@ function ensureBusStates(r) {
     // waits there (this route one bus short) while its spot is taken. It
     // never waits for the timetable: the point is to carry people as soon
     // as it can (owner, 2026-12-18), and the route's regulation spaces it.
-    const off = takeOffMapBus(r);
-    if (off) {
-      const entered = reenterOffMapBus(r, off);
-      if (entered === "wait") break;
-      if (entered) continue;
+    // One whose spot is taken waits; the next is tried, so a free bus is
+    // never kept off the road behind it (free play 16501, 2026-12-26: routes
+    // stayed buses short for 20 s and more while the nearest off-map bus
+    // waited behind a bus laid over where it had left).
+    const waiting = [];
+    let entered = false;
+    for (let off = takeOffMapBus(r); off && !entered; off = takeOffMapBus(r, waiting)) {
+      entered = reenterOffMapBus(r, off) === true;
+      if (!entered) waiting.push(off);
     }
+    if (entered) continue;
+    if (waiting.length) break;
     if (busEntryWaitsForTimetable(r)) break;
     let spawnDist = timetabledEntryDist(r);
     if (spawnDist !== null) {
@@ -14608,7 +14739,7 @@ function updateBusPhysicsFinish(job) {
             ? bs.dwellMinUntil / (1000 * PAD_SECONDS_PER_MIN)
             : bs.dwellArrivalAbs;
           const scheduledTarget = latchedMidpointAnchorDeparture(
-            bs,r.route,r.buses,bs.dwellStopNid,normalReadyAbs,scheduleState
+            bs,r.route,r.buses,bs.dwellStopNid,normalReadyAbs,scheduleState,r.busStates
           );
           const earliestDeparture = Number.isFinite(scheduledTarget)
             ? Math.max(normalReadyAbs, scheduledTarget) : normalReadyAbs;
@@ -14981,6 +15112,20 @@ function updateBusPhysicsFinish(job) {
     });
   }
   removeFinishedRetiringBuses();
+  advanceLayoverSchedules();
+}
+// Both layover points' scheduled slots mature with the clock even before a
+// bus happens to arrive there. Part of the step (it was done by the
+// departure labels every 150 ms of the page's time, a drawing function
+// writing simulation state; docs/FREE_PLAY.md, worker stage 1).
+function advanceLayoverSchedules() {
+  const curAbs = simClockAbsoluteMinutes();
+  routes.forEach(function(r){
+    if (r.buses <= 0) return;
+    [r.route.displayAnchor1, r.route.displayAnchor2].filter(function(s,i,a){return s && a.indexOf(s)===i;}).forEach(function(stopNid){
+      syncLayoverScheduleState(r.route,r.buses,stopNid,curAbs);
+    });
+  });
 }
 
 let lastClockRender = 0;
@@ -15129,7 +15274,11 @@ function animate() {
   }
   lastFrameTime = now;
   let gameNow = gameClockMs();
-  if (simSlicedFrame) {
+  // The simulation runs elsewhere (maps/sim-remote.js): its steps arrive as
+  // copies; this frame only draws, between the last two of them.
+  if (window.SIMULATION_REMOTE) {
+    gameNow = window.SIMULATION_REMOTE.frame(now);
+  } else if (simSlicedFrame) {
     // The browser's frame driver (nextAnimationFrame): fixed 0.05 s steps,
     // each spread over the display frames it spans; vehicles are drawn
     // between the last two finished steps at visual time gameNow.
@@ -15294,7 +15443,8 @@ function animate() {
         const artAnchor = nativeBus ? refPos : pos;
         const artAngle = nativeBus ? window.cityBusSprites.residualAngle(viewAngle, nativeFrame) : viewAngle;
         bus.setAttribute("transform", "translate("+artAnchor.x.toFixed(1)+","+artAnchor.y.toFixed(1)+") rotate("+artAngle.toFixed(nativeBus ? 3 : 1)+")");
-        if (busShadows) window.cityVehicleShadows.place("buses", bs, pos.x, pos.y, bs.angle, VEHICLE_LENGTH, VEHICLE_WIDTH, BUS_SHADOW_METRES);
+        if (busShadows) window.cityVehicleShadows.place("buses", bs, pos.x, pos.y, viewAngle, VEHICLE_LENGTH, VEHICLE_WIDTH, BUS_SHADOW_METRES, 1,
+          nativeBus ? { frame: nativeFrame, x: refPos.x, y: refPos.y, ahead: centerOffset } : null);
         // Where the bus is drawn, for the camera that follows it
         // (maps/bus-follow.js): appearance only.
         bs.drawnAt = { x:pos.x, y:pos.y };
@@ -15750,9 +15900,161 @@ function simulationStepFinish(job) {
     recordSimulationViews();
   } finally { simJobRunning = false; }
 }
+// The simulation's entries (docs/FREE_PLAY.md, worker stage 1): outside a
+// step, the simulation's own state (buses in service, retiring and off the
+// map, passengers, layover state, cars, the clock) changes only through
+// these. The page owns the network and the timetables and the simulation
+// reads them; drawing only reads. In a worker each entry will be a message.
+// regression_sim_boundary.js fails when anything else changes that state
+// between steps.
+const SIMULATION_ENTRIES = ["resetSimulationForLevel", "retireRouteBuses", "replanWaitingTravelersForCurrentTimetable",
+  "resetVisualSimulationForNetworkChange", "resetLayoverScheduleForRoute", "ensureBusStates", "retireBus",
+  "beginBusRouteTransition", "reshapeRouteBuses", "reassignReturningBus", "privateCarTraffic.syncPopulation"];
+// The simulation's state for a copy of it (maps/sim-replica.js; worker
+// stage 2, docs/FREE_PLAY.md): its roots by name, what both sides hold
+// (level data, the network, the timetables), and where a copy's roots go.
+function simulationReplicaRoots() {
+  const out = { clock: simulationTimeMs, counters: [travelerIdCounter, retiringSerial, busPhysicsSerial],
+    retiring: RETIRING_ROUTES, offmap: OFFMAP_BUSES, waiting: WAITING_TRAVELERS, walking: WALKING_TRAVELERS,
+    walkingDots: WALKING_DOTS, layover: layoverScheduleState, pendingLooks: PENDING_STOP_LOOKS,
+    timetableChanges: TIMETABLE_CHANGES, lastTimetabledEntry: LAST_TIMETABLED_ENTRY };
+  routes.forEach(function(r){ out["buses:" + r.id] = r.busStates; out["left:" + r.id] = r.lastDeallocatedDists; });
+  if (window.privateCarTraffic) { out.cars = window.privateCarTraffic.liveCars(); out.trafficTime = window.privateCarTraffic.trafficTime(); }
+  return out;
+}
+// Every route that has been in the network since the level loaded, by its
+// own id, on both sides: a bus still on a removed or reshaped route refers to
+// it, and the page has the original (routes are not sent back).
+const SIMULATION_KNOWN_ROUTES = new Map();
+// What the page owns and the step reads, as it is now: the route list, each
+// route's own values (buses, shape, visible, colour) and the timetables. A
+// page taking the simulation back replays the entries its copy did not yet
+// include, each against the state it was sent with (maps/sim-remote.js
+// detach; owner's reviews of #576). The buses themselves are the
+// simulation's and stay shared.
+function captureSimulationPageState(extra) {
+  const wrappers = routes.concat((extra || []).filter(function(r){ return routes.indexOf(r) < 0; }));
+  return { routes: routes.slice(), provisional: PROVISIONAL_TIMETABLE, live: LIVE_TIMETABLE_ACTIVATION, pending: TIMETABLE_ENTRY_PENDING,
+    feasible: lastFeasibleResult, wrappers: wrappers.map(function(r){ return [r, r.buses, r.route, r.visible, r.color]; }) };
+}
+// Puts back a captured state; returns the one it replaced (for every route
+// either names), to be put back in turn.
+function swapSimulationPageState(state) {
+  const was = captureSimulationPageState(state.wrappers.map(function(w){ return w[0]; }));
+  routes = state.routes; PROVISIONAL_TIMETABLE = state.provisional; LIVE_TIMETABLE_ACTIVATION = state.live;
+  TIMETABLE_ENTRY_PENDING = state.pending; lastFeasibleResult = state.feasible;
+  state.wrappers.forEach(function(w){ w[0].buses = w[1]; w[0].route = w[2]; w[0].visible = w[3]; w[0].color = w[4]; });
+  return was;
+}
+function knowSimulationRoute(route) { if (route && route.id !== undefined) SIMULATION_KNOWN_ROUTES.set(route.id, route); }
+function simulationSharedRoots() {
+  const out = { GRAPH: GRAPH, ALL_STOPS: ALL_STOPS, DEMAND: DEMAND, GRID_NODES: GRID_NODES, EDGE_PATHS: EDGE_PATHS,
+    GIVE_WAY_RULES: GIVE_WAY_RULES, TRAFFIC_LIGHTS: TRAFFIC_LIGHTS, PLACE_COLORS: PLACE_COLORS, STOP_TO_PLACE: STOP_TO_PLACE,
+    PROVISIONAL_TIMETABLE: PROVISIONAL_TIMETABLE, LIVE_TIMETABLE_ACTIVATION: LIVE_TIMETABLE_ACTIVATION,
+    TIMETABLE_ENTRY_PENDING: TIMETABLE_ENTRY_PENDING };
+  routes.forEach(function(r){ out["route:" + r.id] = r.route; });
+  SIMULATION_KNOWN_ROUTES.forEach(function(route, id){ out["known:" + id] = route; });
+  return out;
+}
+// What the shared roots are made of: when it changes they are indexed again.
+function simulationSharedKey() {
+  return currentLevelIndex + "|" + routes.map(function(r){ return r.id + ":" + (r.route && r.route.id); }).join(",") +
+    "|" + (PROVISIONAL_TIMETABLE ? PROVISIONAL_TIMETABLE.token : "-") + "|" + (LIVE_TIMETABLE_ACTIVATION ? 1 : 0) +
+    "|" + (TIMETABLE_ENTRY_PENDING ? TIMETABLE_ENTRY_PENDING.token : "-") + "|" + SIMULATION_KNOWN_ROUTES.size;
+}
+function setSimulationReplicaRoot(name, v) {
+  if (name === "clock") simulationTimeMs = v;
+  else if (name === "counters") { travelerIdCounter = v[0]; retiringSerial = v[1]; busPhysicsSerial = v[2]; }
+  else if (name === "retiring") RETIRING_ROUTES = v;
+  else if (name === "offmap") OFFMAP_BUSES = v;
+  else if (name === "waiting") { if (WAITING_TRAVELERS !== v) travelersDirty = true; WAITING_TRAVELERS = v; }
+  else if (name === "walking") WALKING_TRAVELERS = v;
+  else if (name === "walkingDots") WALKING_DOTS = v;
+  else if (name === "layover") layoverScheduleState = v;
+  else if (name === "pendingLooks") PENDING_STOP_LOOKS = v;
+  else if (name === "timetableChanges") TIMETABLE_CHANGES = v;
+  else if (name === "lastTimetabledEntry") LAST_TIMETABLED_ENTRY = v;
+  else if (name === "cars") { if (window.privateCarTraffic) window.privateCarTraffic.adoptCars(v || []); }
+  else if (name === "trafficTime") { if (window.privateCarTraffic) window.privateCarTraffic.setTrafficTime(v); }
+  else if (name.indexOf("buses:") === 0 || name.indexOf("left:") === 0) {
+    const id = Number(name.slice(name.indexOf(":") + 1)), r = routes.find(function(x){ return x.id === id; });
+    if (r) { if (name[0] === "b") r.busStates = v; else r.lastDeallocatedDists = v; }
+  }
+  simulatedRouteCache = null;
+}
+// The step's "the waiting passengers changed", for a page that draws a copy:
+// the simulation apart takes it with each copy it sends, the page marks it
+// (a copy sets its roots every step; marked each time, the stops were laid
+// out 20 times a second, a fifth of a phone's frame on 16501).
+function takeTravelersDirty() { const dirty = travelersDirty; travelersDirty = false; return dirty; }
+function markTravelersDirty() { travelersDirty = true; }
+// The page's state the step reads, for a simulation that runs apart from the
+// page (maps/sim-remote.js; worker stage 3): the network as one plain view per
+// route (the wrapper itself also holds the simulation's buses), the
+// timetables, and four flags. tools/check-sim-boundary.cjs's walk of the step
+// lists what the step reads; level data goes with the level.
+const SIMULATION_NETWORK_VIEWS = new Map(), SIMULATION_PAGE_FLAGS = {};
+function simulationPageRoots() {
+  const network = routes.map(function(r){
+    let v = SIMULATION_NETWORK_VIEWS.get(r.id);
+    if (!v) { v = {}; SIMULATION_NETWORK_VIEWS.set(r.id, v); }
+    v.id = r.id; v.color = r.color; v.buses = r.buses; v.visible = r.visible; v.route = r.route;
+    knowSimulationRoute(r.route);
+    return v;
+  });
+  SIMULATION_PAGE_FLAGS.levelComplete = levelComplete; SIMULATION_PAGE_FLAGS.levelPassed = levelPassed;
+  SIMULATION_PAGE_FLAGS.scoringNetworkSignature = scoringNetworkSignature; SIMULATION_PAGE_FLAGS.showDebugTimes = showDebugTimes;
+  // The level's reference the city reacts to: PAR and the planner's (or on a
+  // free map the expected) trip times, found by the page's checks at load.
+  const lv = sessionLevelPicks[currentLevelIndex];
+  SIMULATION_PAGE_FLAGS.PAR = PAR;
+  SIMULATION_PAGE_FLAGS.parOdTimes = lv ? lv._parOdTimes || null : null;
+  SIMULATION_PAGE_FLAGS.expectedAvg = lv ? (lv._expectedAvg === undefined ? null : lv._expectedAvg) : null;
+  return { network: network, PROVISIONAL_TIMETABLE: PROVISIONAL_TIMETABLE, LIVE_TIMETABLE_ACTIVATION: LIVE_TIMETABLE_ACTIVATION,
+    TIMETABLE_ENTRY_PENDING: TIMETABLE_ENTRY_PENDING, lastFeasibleResult: lastFeasibleResult, flags: SIMULATION_PAGE_FLAGS };
+}
+// The game's lets and constants maps/sim-remote.js needs (a module cannot
+// reach a script's lets), read fresh on each call.
+function simulationRemoteContext() {
+  return { routes: routes, RETIRING_ROUTES: RETIRING_ROUTES, sessionLevelPicks: sessionLevelPicks,
+    currentLevelIndex: currentLevelIndex, SIMULATION_ENTRIES: SIMULATION_ENTRIES,
+    SIMULATION_PREVIOUS_ROUTES: SIMULATION_PREVIOUS_ROUTES, SIM_STEP_MS: SIM_STEP_MS, PAR: PAR,
+    LEVEL_POOLS: typeof LEVEL_POOLS !== "undefined" ? LEVEL_POOLS : null,
+    FREE_MAPS: typeof FREE_MAPS !== "undefined" ? FREE_MAPS : null };
+}
+function simulationLevelRoots() {
+  return { GRAPH: GRAPH, ALL_STOPS: ALL_STOPS, DEMAND: DEMAND, GRID_NODES: GRID_NODES, EDGE_PATHS: EDGE_PATHS,
+    GIVE_WAY_RULES: GIVE_WAY_RULES, TRAFFIC_LIGHTS: TRAFFIC_LIGHTS, PLACE_COLORS: PLACE_COLORS, STOP_TO_PLACE: STOP_TO_PLACE };
+}
+// Where the simulation keeps a route's shape before the page's last edit of
+// it: a reshape's buses move over from it (beginBusRouteTransition).
+const SIMULATION_PREVIOUS_ROUTES = new Map();
+function setSimulationPageRoot(name, v) {
+  if (name === "network") {
+    const byId = new Map(routes.map(function(r){ return [r.id, r]; }));
+    routes = (v || []).map(function(view){
+      let r = byId.get(view.id);
+      if (!r) r = { id: view.id };
+      else if (r.route !== view.route) SIMULATION_PREVIOUS_ROUTES.set(view.id, r.route);
+      r.color = view.color; r.buses = view.buses; r.visible = view.visible; r.route = view.route;
+      knowSimulationRoute(view.route);
+      return r;
+    });
+  }
+  else if (name === "PROVISIONAL_TIMETABLE") PROVISIONAL_TIMETABLE = v;
+  else if (name === "LIVE_TIMETABLE_ACTIVATION") LIVE_TIMETABLE_ACTIVATION = v;
+  else if (name === "TIMETABLE_ENTRY_PENDING") TIMETABLE_ENTRY_PENDING = v;
+  else if (name === "lastFeasibleResult") lastFeasibleResult = v;
+  else if (name === "flags") { levelComplete = v.levelComplete; levelPassed = v.levelPassed;
+    scoringNetworkSignature = v.scoringNetworkSignature; showDebugTimes = v.showDebugTimes; PAR = v.PAR;
+    const lv = sessionLevelPicks[currentLevelIndex];
+    if (lv) { lv._parOdTimes = v.parOdTimes || undefined; if (v.expectedAvg !== null) lv._expectedAvg = v.expectedAvg; } }
+  simulatedRouteCache = null;
+}
 // Finishes the step in flight at once (before an edit, a timetable change,
 // a level load or any discrete input), so what follows sees whole steps only.
 function flushSimulationStep() {
+  if (window.SIMULATION_REMOTE) return;  // no step runs here: entries go to the simulation in order
   if (!simJob || simJobRunning) return;
   const job = simJob;
   simJob = null;
@@ -15922,10 +16224,15 @@ requestAnimationFrame(nextAnimationFrame);
 </script>
 <script src="maps/playtest-log.js?v=lessons-20261208a"></script>
 <script src="maps/free-play-score.js?v=free-20261213c"></script>
-<script src="maps/free-play-rival.js?v=rival-20261225pass"></script>
+<script src="maps/free-play-rival.js?v=stamp-20261226a"></script>
 <script src="maps/developer-mode.js?v=oneview-20261223a"></script>
 <script src="maps/network-replace.js?v=fixedstep-20261213a"></script>
 <script src="maps/search-worker.js?v=merge-20261224d"></script>
+<script src="maps/sim-replica.js?v=batch-20261226e"></script>
+<script src="maps/sim-remote.js?v=fallback-20261226e"></script>
+<script src="maps/sim-device-bench.js?v=autoworker-20261225a"></script>
+<script src="maps/free-sim-cost.js?v=autoworker-20261225a"></script>
+<script src="maps/sim-worker-page.js?v=junction-20261226a"></script>
 <script src="maps/network-search.js?v=restore-20261130a"></script>
 <script src="maps/timetable-overlay.js?v=boards-clock-20261223a"></script>
 <script src="maps/network-picture.js?v=poster-20261225a"></script>
@@ -15952,12 +16259,13 @@ requestAnimationFrame(nextAnimationFrame);
     window.visualViewport.addEventListener('resize', syncVisibleViewportHeight);
 })();
 </script>
-<script src="maps/layout-shell.js?v=picture-nostrip-20261223a"></script>
+<script src="maps/layout-shell.js?v=networks-20261225a"></script>
 <script src="maps/hud-notes.js?v=phonenotes-20261222a"></script>
 <script src="maps/callout-place.js?v=refusal-20261130a"></script>
-<script src="maps/tutorial.js?v=stopnames-20261225a"></script>
-<script src="maps/action-feedback.js?v=hide-at-once-20261223a"></script>
+<script src="maps/tutorial.js?v=nobadge-20261226a"></script>
+<script src="maps/action-feedback.js?v=networks-20261225a"></script>
 <script src="maps/lesson-card.js?v=lessons-20261208a"></script>
-<script src="maps/menu.js?v=livescore-20261223d"></script>
+<script src="maps/menu.js?v=mainmenu-20261225a"></script>
+<script src="maps/back-button.js?v=back-20261226a"></script>
 </body>
 </html>

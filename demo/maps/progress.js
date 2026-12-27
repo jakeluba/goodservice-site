@@ -10,7 +10,7 @@
        skipped: ["<mapId>"],   // maps opened past without a pass (maps/hint-ladder.js)
        settings: { colourBlind: <bool>, timetableOverlay: <bool>, ... },
        free: { reachedLevel: 0,   // furthest course level open (0-based), for free play's unlocking
-               maps: { "<freeMapId>": { best: <min>, ahead: <bool> } } }   // docs/FREE_PLAY.md
+               maps: { "<freeMapId>": { best: <min>, ahead: <bool>, stamp: <map data> } } }   // docs/FREE_PLAY.md
      }
 
    Best scores are kept per map ID, so they survive a change of course
@@ -256,13 +256,30 @@
         if (!Number.isInteger(level) || level <= state.free.reachedLevel) return;
         state.free.reachedLevel = level; save();
       },
-      map: function(id) { const e = fresh().free.maps[String(id)]; return e ? { best: e.best, ahead: !!e.ahead } : null; },
-      record: function(id, travelTime, ahead) {
+      // stamp: the map's data (maps/free-play-rival.js mapStamp). A best
+      // from other data (the map was regenerated) is not this map's best;
+      // having got ahead of the planner stays (it opened the next map).
+      map: function(id, stamp) {
+        const e = fresh().free.maps[String(id)];
+        if (!e) return null;
+        return { best: stamp === undefined || e.stamp === stamp ? e.best : null, ahead: !!e.ahead, stamp: e.stamp };
+      },
+      // An entry saved before stamps existed takes this stamp (the map was
+      // not regenerated since; maps/free-play-rival.js decides).
+      adopt: function(id, stamp) {
+        fresh();
+        const e = state.free.maps[String(id)];
+        if (!e || e.stamp !== undefined || stamp === undefined) return;
+        e.stamp = stamp; save();
+      },
+      record: function(id, travelTime, ahead, stamp) {
         if (id == null || !Number.isFinite(travelTime) || travelTime <= 0) return;
         fresh();
         const prev = state.free.maps[String(id)];
-        const entry = { best: prev && Number.isFinite(prev.best) ? Math.min(prev.best, travelTime) : travelTime, ahead: !!(prev && prev.ahead) || !!ahead };
-        if (prev && prev.best === entry.best && !!prev.ahead === entry.ahead) return;
+        const same = prev && (stamp === undefined || prev.stamp === stamp);
+        const entry = { best: same && Number.isFinite(prev.best) ? Math.min(prev.best, travelTime) : travelTime, ahead: !!(prev && prev.ahead) || !!ahead };
+        if (stamp !== undefined) entry.stamp = stamp;
+        if (same && prev.best === entry.best && !!prev.ahead === entry.ahead && prev.stamp === entry.stamp) return;
         state.free.maps[String(id)] = entry; save();
       }
     },

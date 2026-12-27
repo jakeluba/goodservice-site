@@ -9,7 +9,8 @@
    - A departure board at each place: one row per running route and stop of
      the place, "1 Madison 47 49" -- route number, direction (the place of
      the next anchor on the route), the next scheduled departure and, when it
-     differs, the expected one, the scheduled time struck out. Times are
+     differs, the expected one, the scheduled time struck out, red when the
+     bus is late and amber when it is early (as its label). Times are
      minutes past the hour, as on the clock. A scheduled departure that no bus
      will serve (the anchors' midpoint-and-snap regulation skipped it) shows
      "Cancelled" until the next departure actually served from that stop.
@@ -171,23 +172,70 @@
       if (!at) return null;
       const ready = visit.readyAbs + (at.expected - visit.via.readyAbs);
       if (isAnchor) {
-        sched = midpointSnappedAnchorDeparture(r.route, r.buses, visit.stop, ready,
-          anchorLastDeparture(r, rc, bs, visit.stop, ready, nowAbs));
+        sched = anchorDepartureTarget(r.route, r.buses, visit.stop, ready,
+          anchorLastDeparture(r, rc, bs, visit.stop, ready, nowAbs), bs, r.busStates, nowAbs);
         return Number.isFinite(sched) ? { stop: visit.stop, sched: sched, expected: Math.max(sched, ready) } : null;
       }
       return { stop: visit.stop, sched: at.sched + scheduledDepartureDelta(rc, visit.via.stop, visit.stop), expected: ready };
     }
     if (isAnchor) {
       if (visit.here && bs.dwellIsPrimary && Number.isFinite(bs.dwellRegulationTargetAbs)) sched = bs.dwellRegulationTargetAbs;
-      else sched = midpointSnappedAnchorDeparture(r.route, r.buses, visit.stop, visit.readyAbs,
-        anchorLastDeparture(r, rc, bs, visit.stop, visit.readyAbs, nowAbs));
+      else sched = anchorDepartureTarget(r.route, r.buses, visit.stop, visit.readyAbs,
+        anchorLastDeparture(r, rc, bs, visit.stop, visit.readyAbs, nowAbs), bs, r.busStates, nowAbs);
     } else {
       sched = propagatedBusScheduledDeparture(bs, rc, visit.stop);
       // Its last departure was from here: this visit is a lap later.
       if (Number.isFinite(sched) && bs.lastDepartureStopNid === visit.stop) sched += roundTripTime(rc);
+      // No trip yet (before its first timing stop, at the start or after an
+      // edit): the trip it is about to run (aheadTrip).
+      if (!Number.isFinite(sched) && !hasTrip(bs)) {
+        const t = aheadTrip(r, rc, bs, nowAbs);
+        // The stop it is at, or (on the road) the one behind it, a lap on.
+        if (t) sched = t.sched + (t.stop !== visit.stop ? scheduledDepartureDelta(rc, t.stop, visit.stop) : bs.dwelling ? 0 : roundTripTime(rc));
+      }
     }
     if (!Number.isFinite(sched)) return null;
     return { stop: visit.stop, sched: sched, expected: isAnchor ? Math.max(sched, visit.readyAbs) : visit.readyAbs };
+  }
+
+  // ---- The trip of a bus that has none yet --------------------------------
+  // Owner, 2026-12-26: "show the bus's dot as soon as its position can be
+  // determined. Also make departure boards use that info as well." A bus
+  // gets its trip when it leaves a timing stop; before that (at the start,
+  // after an edit, which clears it) it had none, and the marks, the boards
+  // and its label left it out. Its position is known all the same: at the
+  // first timing stop ahead it will leave on the slot regulation picks for
+  // its forecast arrival (its claim there), so it is on the trip that leaves
+  // that stop then, and that trip's departure from the stop it last passed
+  // (or is at) is that slot less the timetable's time between the two.
+  // {stop, sched}: the stop behind it on the road, the one it is at while
+  // dwelling. null with no timing stop ahead or no claim there.
+  function hasTrip(bs) { return Number.isFinite(bs.lastScheduledDepartureAbs) && !!bs.lastDepartureStopNid; }
+  function aheadTrip(r, rc, bs, nowAbs) {
+    if (bs.transition) return null;
+    const order = stopsOn(r.route), anchors = anchorsOf(r);
+    if (!order.length || !anchors.length) return null;
+    const next = nextVisit(r, bs, null, nowAbs);
+    if (!next) return null;
+    const i = order.indexOf(next.stop);
+    if (i < 0) return null;
+    let a = null;
+    for (let k = 0; k < order.length && !a; k++) if (anchors.indexOf(order[(i + k) % order.length]) >= 0) a = order[(i + k) % order.length];
+    const from = next.here ? next.stop : order[(i - 1 + order.length) % order.length];
+    // At a timing stop it has a claim of its own, nothing to count back.
+    if (!a || (next.here && from === a)) return null;
+    const at = busClaim(r, rc, bs, a, nowAbs);
+    if (!at || !Number.isFinite(at.sched)) return null;
+    // Just past the only timing stop: that stop's slot is a lap on.
+    return { stop: from, sched: at.sched - (from === a ? roundTripTime(rc) : scheduledDepartureDelta(rc, from, a)) };
+  }
+  // The trip a bus on the road is on: the one it last left a stop on, else
+  // the one it is about to run. null while it is at a stop.
+  function busTrip(r, bs, nowAbs) {
+    if (!r || !bs || bs.dwelling || bs.transition || !scheduled(r)) return null;
+    if (hasTrip(bs)) return { stop: bs.lastDepartureStopNid, sched: bs.lastScheduledDepartureAbs };
+    const rc = liveContextForRoute(r.route, r.buses);
+    return rc && rc.frequency >= 1 ? aheadTrip(r, rc, bs, nowAbs) : null;
   }
 
   // ---- A bus's punctuality ----------------------------------------------
@@ -202,11 +250,14 @@
     const info = routeInfo(nowAbs).find(function(x) { return x.r === r; });
     if (!info) return null;
     const rc = info.rc;
-    if (!bs.dwelling && !bs.transition && Number.isFinite(bs.lastScheduledDepartureAbs) && bs.lastDepartureStopNid) {
+    // On the road: the trip it last left a stop on, or the one it is about
+    // to run (aheadTrip; 2026-12-26).
+    const trip = !bs.dwelling && !bs.transition ? (hasTrip(bs) ? { stop: bs.lastDepartureStopNid, sched: bs.lastScheduledDepartureAbs } : aheadTrip(r, rc, bs, nowAbs)) : null;
+    if (trip) {
       const v = nextVisit(r, bs, null, nowAbs);
       if (v && !v.here) {
-        const arrives = bs.lastScheduledDepartureAbs + mod(scheduledArrivalTime(rc, v.stop) - BASE_DWELL * 0.5 -
-          scheduledDepartureTime(rc, bs.lastDepartureStopNid), roundTripTime(rc));
+        const arrives = trip.sched + mod(scheduledArrivalTime(rc, v.stop) - BASE_DWELL * 0.5 -
+          scheduledDepartureTime(rc, trip.stop), roundTripTime(rc));
         return (v.readyAbs - BASE_DWELL) - arrives;
       }
     }
@@ -476,7 +527,9 @@
         cols[3].push(svgText(g, 0, y, "Cancelled", "db-cancelled"));
       } else if (late) {
         cols[2].push(svgText(g, 0, y, minute(row.sched), "db-time db-struck"));
-        cols[3].push(svgText(g, 0, y, minute(row.expected), "db-time db-expected"));
+        // Late in red, early in amber, as the bus labels (owner, 2026-12-26:
+        // a bus 15 late past the hour, "53 08", read as 45 early in red).
+        cols[3].push(svgText(g, 0, y, minute(row.expected), "db-time db-expected" + (row.expected < row.sched ? " db-early" : "")));
       } else cols[3].push(svgText(g, 0, y, minute(row.sched), "db-time"));
     });
     // With reduced motion nothing scrolls, so a column widens to its
@@ -692,6 +745,7 @@
       "svg#timetableOverlay .db-struck{fill:var(--muted,#a1a69c)}" +
       "svg#timetableOverlay .db-strike{stroke:var(--muted,#a1a69c)}" +
       "svg#timetableOverlay .db-expected,svg#timetableOverlay .db-cancelled{fill:var(--bad,#f06e69);font-weight:700}" +
+      "svg#timetableOverlay .db-expected.db-early{fill:var(--accent,#ddb44f)}" +
       "svg#timetableOverlay clipPath rect{fill:none;stroke:none}" +
       "svg#timetableOverlay .db-scroll{animation:db-scroll 4s ease-in-out infinite alternate}" +
       "@keyframes db-scroll{0%,20%{transform:translateX(0)}80%,100%{transform:translateX(var(--db-shift,0px))}}" +
@@ -866,9 +920,36 @@
     return { delay: shown, stops: list.slice(0, count || 3) };
   }
 
+  // Only the stop a bus serves next, as busNext's first ({stop, sched,
+  // expected}, sched and expected null before its first timing stop), or
+  // null: the detailed timetable's marks need no more (maps/index.js), and
+  // busNext forecasts every stop of the route to find it (owner,
+  // 2026-12-26: "Are the dot and circle cheap?").
+  let nextStopKey = null;
+  function busNextStop(r, bs) {
+    if (!r || !bs || bs.transition || !scheduled(r)) return null;
+    let nowAbs;
+    try { nowAbs = simClockAbsoluteMinutes(); } catch (e) { return null; }
+    // With the overlay off, fresh claims once a moment and timetable, shared
+    // by every bus asked about in it (a claim reads the buses around it).
+    const key = [nowAbs, typeof lastFeasibleResult !== "undefined" ? lastFeasibleResult : null,
+      typeof PROVISIONAL_TIMETABLE !== "undefined" ? PROVISIONAL_TIMETABLE : null,
+      typeof TIMETABLE_CHANGES !== "undefined" && TIMETABLE_CHANGES ? TIMETABLE_CHANGES.count : null];
+    if (!on && (!nextStopKey || key.some(function(v, i) { return v !== nextStopKey[i]; }))) {
+      claimMemo = new Map(); readyMemo = new Map(); infoMemo = { at: null, list: null }; memoAt = nowAbs; nextStopKey = key;
+    }
+    const rc = liveContextForRoute(r.route, r.buses);
+    if (!rc || rc.frequency < 1) return null;
+    const v = nextVisit(r, bs, null, nowAbs);
+    if (!v || !Number.isFinite(v.readyAbs)) return null;
+    const c = busClaim(r, rc, bs, v.stop, nowAbs), ok = c && Number.isFinite(c.expected);
+    return { stop: v.stop, sched: ok ? c.sched : null, expected: ok ? c.expected : null };
+  }
+
   window.timetableOverlayBusLabel = busLabel;
   window.timetableOverlayNoteDeparture = noteDeparture;
-  window.GoodServiceTimetableOverlay = { enabled: enabled, busNext: busNext, peek: peek, peekPlace: function() { return peekPlace; }, expectedDepartures: expectedDepartures, refresh: refresh, boardRows: boardRows, busDelay: busDelay, nextVisit: nextVisit, steadyRound: steadyRound, busClaim: function(r, bs, stop, nowAbs) { return busClaim(r, liveContextForRoute(r.route, r.buses), bs, stop, nowAbs); },
+  window.GoodServiceTimetableOverlay = { enabled: enabled, busNext: busNext, busNextStop: busNextStop,
+    busTrip: function(r, bs) { let nowAbs; try { nowAbs = simClockAbsoluteMinutes(); } catch (e) { return null; } return busTrip(r, bs, nowAbs); }, peek: peek, peekPlace: function() { return peekPlace; }, expectedDepartures: expectedDepartures, refresh: refresh, boardRows: boardRows, busDelay: busDelay, nextVisit: nextVisit, steadyRound: steadyRound, busClaim: function(r, bs, stop, nowAbs) { return busClaim(r, liveContextForRoute(r.route, r.buses), bs, stop, nowAbs); },
     lastDeparture: function(routeId, stop) {
       const r = routes.find(function(x) { return x.route && x.route.id === routeId; });
       return r ? historyOf(r).departed[stop] || null : null;

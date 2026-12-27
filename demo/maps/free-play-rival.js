@@ -17,7 +17,7 @@
    the player's networks into its own pool) keeps the pass. */
 (function () {
   "use strict";
-  const SAVE_EVERY_MS = 5000;
+  const SAVE_EVERY_MS = 5000, AHEAD = "Ahead of the planner by ";
   let worker = null, mapId = null, rivalBest = null, lastPlayer = null, saveTimer = null, tickTimer = null, lastTick = 0;
   // The pass: the player's best this visit, whether it is ahead, whether a
   // pass was taken back (for the status line).
@@ -36,8 +36,26 @@
     }
   }
   const key = () => "goodService.freeRival." + mapId;
-  function load() { try { return JSON.parse(localStorage.getItem(key()) || "null"); } catch (e) { return null; } }
-  function save(state) { try { localStorage.setItem(key(), JSON.stringify(state)); } catch (e) {} }
+  // The map's data, for saved progress: its demand and reference network
+  // (FNV-1a). A map regenerated gets a new stamp, and the planner's progress
+  // and the player's best saved for the old data are set aside. Saves from
+  // before stamps count as this map's, except on the maps regenerated since
+  // (16501, 2026-12-26: the junction lanes; DECISIONS.md).
+  const REGENERATED = { "16501": true };
+  let stamp = null;
+  function mapStamp(lv) {
+    const text = JSON.stringify([lv.demand, lv.referenceNetwork]);
+    let h = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return ("0000000" + h.toString(16)).slice(-8);
+  }
+  function load() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(key()) || "null"); } catch (e) { return null; }
+    if (!saved) return null;
+    return saved.stamp === stamp || (saved.stamp === undefined && !REGENERATED[mapId]) ? saved : null;
+  }
+  function save(state) { state.stamp = stamp; try { localStorage.setItem(key(), JSON.stringify(state)); } catch (e) {} }
 
   // The small text beside the minutes, and the status line when ahead.
   // quiet: record and update the planner figure only, leaving the status
@@ -51,12 +69,18 @@
     const ahead = !!(lastPlayer && Number.isFinite(rivalBest) && lastPlayer.network === currentNetworkKey() && lastPlayer.avg < rivalBest - 0.005);
     // Saved progress: the best on this map, and whether the player got ahead
     // of the planner (it opens the next free map: maps/menu.js).
-    if (lastPlayer && window.GoodServiceProgress && window.GoodServiceProgress.free) window.GoodServiceProgress.free.record(mapId, lastPlayer.avg, ahead);
+    if (lastPlayer && window.GoodServiceProgress && window.GoodServiceProgress.free) window.GoodServiceProgress.free.record(mapId, lastPlayer.avg, ahead, stamp);
     if (ahead && status && chip && !quiet) {
-      status.textContent = "Ahead of the planner by " + (rivalBest - lastPlayer.avg).toFixed(2) + " min.";
+      status.textContent = AHEAD + (rivalBest - lastPlayer.avg).toFixed(2) + " min.";
       chip.className = "score-chip ok";
-    } else if (passLost && !passed && status && !quiet) {
-      status.textContent = "The planner got ahead again, by " + (visitBest - rivalBest).toFixed(2) + " min: the pass is lost until you beat it.";
+    } else if (status && chip) {
+      // Not ahead: the chip goes back to free play's own look, as the game
+      // draws it (renderControls; owner's phone test, 2026-12-25: "Ahead"
+      // stayed, in green). A pass taken back says so; otherwise the "Ahead"
+      // line goes, unless the line now says something else.
+      if (chip.className === "score-chip ok") chip.className = "score-chip wait";
+      if (passLost && !passed && !quiet) status.textContent = "The planner got ahead again, by " + (visitBest - rivalBest).toFixed(2) + " min: the pass is lost until you beat it.";
+      else if (status.textContent.indexOf(AHEAD) === 0) status.textContent = "";
     }
   }
   function currentNetwork() {
@@ -70,7 +94,11 @@
     const lv = sessionLevelPicks[currentLevelIndex];
     if (!lv || lv.mode !== "free" || typeof Worker !== "function") return;
     mapId = String(lv.mapId);
-    worker = new Worker("maps/free-play-rival-worker.js?v=rival-20261213a");
+    stamp = mapStamp(lv);
+    // A best saved before stamps belongs to this map unless it was regenerated since.
+    if (!REGENERATED[mapId] && window.GoodServiceProgress && window.GoodServiceProgress.free && window.GoodServiceProgress.free.adopt)
+      window.GoodServiceProgress.free.adopt(mapId, stamp);
+    worker = new Worker("maps/free-play-rival-worker.js?v=stamp-20261226a");
     worker.onmessage = function (e) {
       const d = e.data || {};
       if ((d.type === "best" || d.type === "status") && d.best) { rivalBest = heldBest !== null ? heldBest : d.best.avgTravelTime; show(); }
@@ -78,8 +106,9 @@
         save({ best: d.best, elite: d.elite, evaluated: d.evaluated, sinceBetter: d.sinceBetter, restarts: d.restarts, slow: d.slow, rng: d.rng });
       if (d.type === "error" && typeof console !== "undefined") console.error("Rival planner:", d.message);
     };
-    worker.postMessage({ type: "init", mapId: mapId, gameUrl: location.pathname.replace(/[^/]*$/, "") + (location.pathname.split("/").pop() || "index.html") });
-    worker.postMessage({ type: "start", reference: lv.referenceNetwork.map(function (n) { return { tiles: n.tilePath, buses: n.buses }; }), saved: load() });
+    worker.postMessage({ type: "init", mapId: mapId, assetVersion: typeof MAP_ASSET_VERSION !== "undefined" ? MAP_ASSET_VERSION : "", gameUrl: location.pathname.replace(/[^/]*$/, "") + (location.pathname.split("/").pop() || "index.html") });
+    worker.postMessage({ type: "start", reference: lv.referenceNetwork.map(function (n) { return { tiles: n.tilePath, buses: n.buses }; }), saved: load(),
+      playerBest: (function () { const p = window.GoodServiceProgress, e = p && p.free && p.free.map ? p.free.map(mapId, stamp) : null; return e && Number.isFinite(e.best) ? e.best : null; })() });
     // Effort per second of visible play only: a hidden or closed game gives none.
     lastTick = Date.now();
     tickTimer = setInterval(function () {

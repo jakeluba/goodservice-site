@@ -23,16 +23,18 @@
        A passenger the timetable meant to take has been left behind: a full
        bus, a late or bunched bus, a hold that ran out.
      - Passengers with no plan (no network, or no route to their destination)
-       are not counted: the status line and the missing-place badges already
-       say that (maps/unserved-place-marks.js).
+       are not counted: the status line already says that, and the
+       happiness rule counts those at an unserved place
+       (maps/passenger-happiness.js).
    A stop shows the cue while it has at least one overdue passenger, and
    keeps it for at least MIN_SHOW_MS of game time, so it never blinks.
-   A stop has at most one cue. An overdue passenger calls it by jumping:
-   when they become overdue, and again every JUMP_EVERY_MS of game time as a
-   reminder. The cue stands over whoever called last and jumps with them,
-   and moves at no other time; over another passenger it is another bubble,
-   and the one before is gone (latestCaller; owner, DECISIONS.md
-   2026-12-24, three entries).
+   A stop has at most one cue. An overdue passenger calls it: when they
+   become overdue, and again every JUMP_EVERY_MS of game time as a
+   reminder. The cue stands over whoever called last and jumps at each
+   call, the passenger staying still, and moves at no other time; over
+   another passenger it is another bubble, and the one before is gone
+   (latestCaller; owner, DECISIONS.md 2026-12-24, three entries, and
+   2026-12-26, "Only the bubble jumps").
 */
 (function(root) {
   "use strict";
@@ -46,12 +48,13 @@
   // stop whose overdue passenger boards just as another one becomes overdue
   // does not flicker.
   const MIN_SHOW_MS = 10720;
-  // An overdue passenger jumps (their dot grows and shrinks back, their
-  // figure hops) when they become overdue and again this often, in game ms
-  // (half a sim minute), to remind us how they feel (owner, bucket list 1:
-  // "passengers jump when they want to bring attention"; 2026-12-24: "treat
-  // passenger jump as an emotion reminder"). Game time: a paused game does
-  // not jump.
+  // An overdue passenger calls (their cue jumps; they stay still) when they
+  // become overdue and again this often, in game ms (half a sim minute), to
+  // remind us how they feel (owner, bucket list 1: "passengers jump when
+  // they want to bring attention"; 2026-12-24: "treat passenger jump as an
+  // emotion reminder"; 2026-12-26: "let only the unhappy passenger bubble
+  // jump, not the passenger themselves"). Game time: a paused game does not
+  // call.
   const JUMP_EVERY_MS = 5360;
   // One stop's jumps are at least this far apart, in game ms (an eighth of a
   // sim minute), so each is an event of its own and the cue has time to
@@ -125,7 +128,9 @@
   //   nowMs, sinceMs: game clock now, and when the network last changed
   //   msPerMin: game ms per sim minute
   //   visible:  optional filter (traveler, nowMs) -> bool
-  function stopStates(waiting, policies, nowMs, sinceMs, msPerMin, visible, slack) {
+  //   hope:     optional (id, stop) -> bool, a passenger who still hopes a
+  //             spare bus will come (maps/passenger-happiness.js hopeFor)
+  function stopStates(waiting, policies, nowMs, sinceMs, msPerMin, visible, slack, hope) {
     const out = {};
     const s = Number.isFinite(slack) ? slack : SLACK_MIN;
     const sinceFloor = Number.isFinite(sinceMs) ? sinceMs : -Infinity;
@@ -150,7 +155,7 @@
         if (!Number.isFinite(since)) continue;
         const excess = (nowMs - since) / msPerMin - bound;
         if (excess > worst) worst = excess;
-        if (excess > s) { overdue++; if (t.id !== undefined && t.id !== null) overdueIds = overdueIds.concat([t.id]); }
+        if (excess > s && !(hope && hope(t.id, stop))) { overdue++; if (t.id !== undefined && t.id !== null) overdueIds = overdueIds.concat([t.id]); }
       }
       if (n) out[stop] = { waiting: n, overdue: overdue, worstMin: worst, overdueIds: overdueIds };
     });
@@ -239,17 +244,16 @@
      goes at once.
      It stands over the stop's latest caller (latestCaller), its tail at
      their head (their figure's in the realistic view, their dot's
-     otherwise). A call is a jump: the passenger's waiting dot grows to
-     JUMP_SCALE and shrinks back, their figure hops, and the cue rides up
-     and down with them. It moves at no other time, and never from one
+     otherwise). A call is a jump of the cue alone, up and down by as much
+     as the passenger's figure, or their dot's top, once went (JUMP_UP): the
+     passenger, their figure and their dot, stays still (owner, 2026-12-26).
+     It moves at no other time, and never from one
      passenger to another: when another passenger calls, the cue that was
      goes at once and a new one fades in over the caller (owner,
      2026-12-24: "like a different bubble, just causing the other to
-     disappear"). The dot's transform attribute, so its position and size
-     attributes, which the queue layout and the schematic view own, are
-     never touched. The dot's size (drawJumps) and the cue's own way (where)
-     are worked out each frame: nothing here is a CSS or Web animation.
-     With reduced motion nobody jumps and nothing fades: the cue is simply
+     disappear"). The cue's way (draw) is worked out each frame and written
+     as its transform attribute: nothing here is a CSS or Web animation.
+     With reduced motion nothing jumps and nothing fades: the cue is simply
      over the passenger who became overdue last. A cue held with nobody
      overdue stays over its last passenger while they wait, else over the
      crowd. */
@@ -271,11 +275,11 @@
     document.head.appendChild(style);
 
     let group = null, shown = {}, states = {}, callers = {}, cues = {}, sides = {}, holderDots = {}, size = 9, lastWallMs = -Infinity;
-    const moving = new Set();   // the cues up with a passenger or fading in
+    const moving = new Set();   // the cues jumping or fading in
     const wallNow = function() { return typeof performance !== "undefined" ? performance.now() : Date.now(); };
-    // JUMP_MAX: passengerJumpNow makes at most this many jump, the longest
-    // waiting first (the queue's order).
-    const JUMP_SCALE = 1.8, JUMP_MS = 420, JUMP_STAGGER_MS = 70, JUMP_MAX = 5, FADE_MS = 250;
+    // How high a cue jumps, in map units: as high as its passenger's figure
+    // did (realistic view), else their dot's top when it grew to 1.8 times.
+    const JUMP_UP = 4, JUMP_DOT_UP = 0.8, JUMP_MS = 420, FADE_MS = 250;
     const reducedMotion = function() {
       try { return !!(root.matchMedia && root.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (_) { return false; }
     };
@@ -288,60 +292,24 @@
       const want = "id:" + id;
       return dotsAt(stop).find(function(d) { return d.dataset.travelerId === want; }) || null;
     }
-    // The dots that jump now: dot -> { at: the wall ms its jump starts,
-    // who: its passenger }.
-    const jumping = new Map();
-    // The CSS ease-out, cubic-bezier(0,0,.58,1).
-    function easeOut(t) {
-      let lo = 0, hi = 1;
-      for (let i = 0; i < 14; i++) { const m = (lo + hi) / 2; if (m * m * (1.74 - .74 * m) < t) lo = m; else hi = m; }
-      const m = (lo + hi) / 2;
-      return m * m * (3 - 2 * m);
+    // A call: the stop's cue jumps, from now, and its passenger stays still.
+    // Only where the passenger is drawn at the stop, as before 2026-12-26.
+    function jump(stop, id) {
+      const c = cues[stop], d = id === null ? null : dotOf(stop, id);
+      if (!c || !d || reducedMotion()) return false;
+      const head = typeof root.passengerFigureHead === "function" ? read(function() { return root.passengerFigureHead(d); }, null) : null;
+      c.rideUp = head ? JUMP_UP : JUMP_DOT_UP * (Number(d.getAttribute("r")) || 0);
+      if (!(c.rideUp > 0)) return false;
+      c.rideAt = wallNow(); moving.add(c);
+      root.__patienceJumps = (root.__patienceJumps || 0) + 1;
+      return true;
     }
-    // Each frame: every jumping dot at its size for wall time `wall`, about
-    // its own middle: up to JUMP_SCALE in the first 0.35 of the eased way and
-    // back. Written as the dot's transform attribute, like the cue (where):
-    // as a Web Animation each jumping dot was a compositor layer of its own
-    // inside the map's, and so was what is drawn over it (DECISIONS.md
-    // 2026-12-24, "A jumping dot is no layer of its own").
-    function drawJumps(wall) {
-      jumping.forEach(function(j, d) {
-        const u = (wall - j.at) / JUMP_MS;
-        if (u >= 1 || !d.isConnected || d.dataset.travelerId !== j.who) { d.removeAttribute("transform"); jumping.delete(d); return; }
-        if (u <= 0) return;
-        const p = easeOut(u), k = p < .35 ? 1 + (JUMP_SCALE - 1) * p / .35 : JUMP_SCALE - (JUMP_SCALE - 1) * (p - .35) / .65;
-        const cx = +d.getAttribute("cx") || 0, cy = +d.getAttribute("cy") || 0;
-        d.setAttribute("transform", "matrix(" + k.toFixed(3) + " 0 0 " + k.toFixed(3) + " " + (cx * (1 - k)).toFixed(2) + " " + (cy * (1 - k)).toFixed(2) + ")");
-      });
-    }
-    // ids: the passengers who jump, or null for everyone at the stop.
-    // Returns how many jump and how far up their tops go, in map units (the
-    // cue rides up with its passenger).
-    function jump(stop, ids) {
-      if (reducedMotion()) return { n: 0, up: 0 };
-      let dots = dotsAt(stop);
-      if (ids) {
-        const want = new Set(ids.map(function(id) { return "id:" + id; }));
-        dots = dots.filter(function(d) { return want.has(d.dataset.travelerId); });
-      }
-      dots.sort(function(a, b) { return Number(a.dataset.waitingIndex || 0) - Number(b.dataset.waitingIndex || 0); });
-      dots = dots.slice(0, JUMP_MAX);
-      const wall = wallNow();
-      dots.forEach(function(d, i) {
-        d.removeAttribute("transform");
-        jumping.set(d, { at: wall + i * JUMP_STAGGER_MS, who: d.dataset.travelerId });
-      });
-      let up = dots.length ? (JUMP_SCALE - 1) * (Number(dots[0].getAttribute("r")) || 0) : 0;
-      // Where the passengers are drawn as figures, those jump (maps/passenger-figures.js): the dots are hidden there.
-      if (typeof root.passengerFiguresJump === "function") try { up = root.passengerFiguresJump(dots, JUMP_MS, JUMP_STAGGER_MS) || up; } catch (_) {}
-      root.__passengerJumps = (root.__passengerJumps || 0) + dots.length;
-      return { n: dots.length, up: up };
-    }
-    // For the screenshots and checks: one stop's passengers jump now.
-    root.passengerJumpNow = function(stop) { return jump(stop, null).n; };
-    // For the checks: the jumping dots drawn as they are `afterMs` from now;
-    // returns how many still jump then.
-    root.passengerJumpFrame = function(afterMs) { drawJumps(wallNow() + (afterMs || 0)); return jumping.size; };
+    // For the screenshots and checks: a stop's cue jumps now, over its
+    // passenger; returns 1, or 0 where it cannot.
+    root.passengerJumpNow = function(stop) { const who = callers[stop]; return who && jump(stop, who.id) ? 1 : 0; };
+    // For the checks: the moving cues drawn as they are `afterMs` from now;
+    // returns how many still move then.
+    root.passengerJumpFrame = function(afterMs) { const wall = wallNow() + (afterMs || 0); moving.forEach(function(c) { if (c.el.isConnected) draw(c, wall); else moving.delete(c); }); return moving.size; };
     let seenResult = undefined, seenSig = null, sinceMs = -Infinity, seenGraph = null;
     const read = function(fn, fallback) { try { return fn(); } catch (_) { return fallback; } };
 
@@ -362,7 +330,11 @@
     function ensureGroup() {
       const dyn = document.getElementById("mapDynamicTop") || document.getElementById("mapDynamic");
       if (!dyn) return null;
-      if (!group || group.parentNode !== dyn) {
+      // renderMap wipes #mapDynamicTop (on every edit and every better
+      // timetable): the group, its cues with them, is put back as it was, not
+      // made anew, which faded every bubble in again with no call
+      // (DECISIONS.md 2026-12-26), as gold-pulse.js puts its group back.
+      if (!group) {
         group = document.createElementNS(NS, "g");
         group.setAttribute("id", "passengerPatience");
         group.setAttribute("aria-hidden", "true");
@@ -464,7 +436,7 @@
       c.x = x; c.y = y;
       draw(c, wallNow());
     }
-    // A cue is drawn at its passenger, and up with them while they jump.
+    // A cue is drawn at its passenger, and up and down while it jumps.
     // Worked out here each frame and written as attributes, the fade-in
     // too, not left to a CSS or Web animation: an animated transform or
     // opacity makes the cue a compositor layer of its own inside the map's
@@ -510,7 +482,8 @@
         states = happinessStates(read(function() { return WAITING_TRAVELERS; }, {}), happiness, now, visible);
       } else if (dotsOn && result && result.eventPolicies && Number.isFinite(now)) {
         states = stopStates(read(function() { return WAITING_TRAVELERS; }, {}), result.eventPolicies, now, sinceMs,
-          read(function() { return PAD_SECONDS_PER_MIN; }, 10.72) * 1000, visible);
+          read(function() { return PAD_SECONDS_PER_MIN; }, 10.72) * 1000, visible, undefined,
+          read(function() { return root.GoodServiceHappiness && root.GoodServiceHappiness.hopeFor ? root.GoodServiceHappiness.hopeFor() : null; }, null));
       }
       shown = dotsOn ? nextShown(shown, states, now) : {};
       size = fontSize();
@@ -530,10 +503,9 @@
         if (!who) return;
         c.el.setAttribute("data-holder", who.id === null ? "" : String(who.id));
         if (who === was || !who.jumps) return;
-        // A call: the passenger jumps, and the cue rides up with them.
+        // A call: the cue jumps; its passenger stays still.
         c.el.setAttribute("data-called", String(who.at));
-        const j = jump(stop, [who.id]);
-        if (j.n && j.up > 0) { c.rideAt = wallNow(); c.rideUp = j.up; moving.add(c); }
+        jump(stop, who.id);
       });
     }
 
@@ -541,6 +513,13 @@
     // drawing of the cues that are moving.
     function update() {
       const wall = wallNow();
+      // Wiped by renderMap: back on the next frame, not at the next look. A
+      // new map (loadLevel swaps GRAPH and redraws) keeps none of the last
+      // one's cues: the next look shows its own (review of #582).
+      if (group && !group.isConnected) {
+        if (read(function() { return GRAPH; }, null) !== seenGraph) { Object.keys(cues).forEach(drop); moving.clear(); }
+        ensureGroup();
+      }
       if (wall - lastWallMs >= UPDATE_EVERY_MS) {
         lastWallMs = wall;
         cost.updates++;
@@ -549,7 +528,6 @@
         evaluate(g, read(function() { return gameClockMs(); }, NaN));
       }
       if (moving.size) moving.forEach(function(c) { if (c.el.isConnected) draw(c, wall); else moving.delete(c); });
-      if (jumping.size) drawJumps(wall);
     }
 
     // Time spent in the cue, for tools/check-passenger-patience.cjs PERF=1.

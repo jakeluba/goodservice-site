@@ -133,12 +133,19 @@
     return shareAtRatio(ratio);
   }
   // Debug "cars x2" thins a doubled stream: transit keeps its normal rate.
+  // The bus share a trip from origin to dest would have at a trip time of so
+  // many minutes (the happiness meter's car trips; also built on the page for
+  // a car trip the simulation reports from a worker, maps/sim-remote.js).
+  function carTripShareAt(originPlace,destPlace) {
+    const par=parOdTimes(),parMinutes=par&&par[originPlace+"|"+destPlace];
+    return minutes=>shareAtRatio(parMinutes>0?PAR_RATIO*minutes/parMinutes:PAR_RATIO);
+  }
   function demandMultiplier() {
     return debugDoubleTraffic?3:1.5;
   }
   function reset() {
     cars.forEach(c => { if(c.element) {if(window.destroyPrivateCarBody)window.destroyPrivateCarBody(c.element,c);c.element.remove();} });
-    cars=[]; accessOwners=new Map(); population=WAITING_TRAVELERS; accessByPlace=null; drives=null; driveways=null; regular=null; driveLocks=null; kerbs=null; kerbCache=new Map(); routeCache=new Map();
+    cars=[]; accessOwners=new Map(); population=WAITING_TRAVELERS; accessByPlace=null; drives=null; driveways=null; regular=null; driveLocks=null; kerbs=null; kerbCache=new Map(); routeCache=new Map(); searches=new Map(); searchesFor=null;
     counts={car:0,transit:0,arrived:0,unroutable:0,thinned:0};
     routeCosts=null;routeDraws=0x9e3779b9;
     startingTrafficStatus='empty';
@@ -696,28 +703,45 @@
   // full junction-connection commitments as buses. No bus-stop/closed-loop
   // rules and car-sized turn spacing. Paired cap corners become one U-turn.
   // The cells carry their cost (cells.cost).
+  // A search from one tile is kept while the costs and the cars standing
+  // still are as they were, and taken up again for the next target: the
+  // order in which it takes its states does not depend on the target, so it
+  // finds what a new search would. A car's trip tries up to four access pairs
+  // for each pair of alternatives, mostly from the same tiles; after an edit
+  // (the cache emptied) one step on 16501 spent up to 1.6 s in new searches.
+  let searches=new Map(),searchesFor=null,searchesQueued=null;
+  const sameCounts=(a,b)=>{if(!a||a.size!==b.size)return false;for(const [k,v] of a)if(b.get(k)!==v)return false;return true;};
   function roadRoute(from,to) {
     const costs=routeCostTables();
     const cacheKey=key(from)+">"+key(to);
     if(routeCache.has(cacheKey)&&routeDraw()>=ROUTE_REPLAN) return routeCache.get(cacheKey);
     const queued=stoppedCars();
+    if(searchesFor!==costs||!sameCounts(searchesQueued,queued)){searches=new Map();searchesFor=costs;searchesQueued=queued;}
     const minRun=Math.ceil(2*minimumCompactTangent()/TILE);
-    const states=[{tile:from,prev:null,connection:[],parent:-1,turnRun:minRun,turnSign:0,cost:0}],done=new Set();
+    let search=searches.get(key(from));
+    if(!search){
+      search={states:[{tile:from,prev:null,connection:[],parent:-1,turnRun:minRun,turnSign:0,cost:0}],done:new Set(),heap:[0],first:new Map()};
+      searches.set(key(from),search);
+    }
+    const {states,done,heap,first}=search;
     // Binary heap of state indices by cost (ties: the order states were
     // made, as the breadth-first search had).
-    const heap=[0],less=(a,b)=>states[a].cost<states[b].cost||(states[a].cost===states[b].cost&&a<b);
+    const less=(a,b)=>states[a].cost<states[b].cost||(states[a].cost===states[b].cost&&a<b);
     const push=i=>{heap.push(i);let k=heap.length-1;while(k>0){const p=(k-1)>>1;if(!less(heap[k],heap[p]))break;[heap[k],heap[p]]=[heap[p],heap[k]];k=p;}};
     const pop=()=>{const top=heap[0],last=heap.pop();if(heap.length){heap[0]=last;let k=0;for(;;){const l=2*k+1,r=l+1;let m=k;
       if(l<heap.length&&less(heap[l],heap[m]))m=l;if(r<heap.length&&less(heap[r],heap[m]))m=r;if(m===k)break;[heap[k],heap[m]]=[heap[m],heap[k]];k=m;}}return top;};
     const idOf=(s)=>key(s.prev||s.tile)+">"+key(s.tile)+"|"+s.turnRun+","+s.turnSign+"|"+s.connection.map(c=>c.join(":")).sort().join(",");
-    let end=-1;
-    while(heap.length) {
+    const target=key(to);
+    while(!first.has(target)&&heap.length) {
       const i=pop(),state=states[i],cur=state.tile,id=idOf(state);
       if(done.has(id)) continue;
       done.add(id);
       // A private destination may leave a valid connection partway through
       // the junction. Road-to-road steps still follow that same connection.
-      if(key(cur)===key(to)) {end=i;break;}
+      // The first state to reach each tile ends the search for it; it is
+      // taken on, for the targets after it.
+      const ck=key(cur);
+      if(!first.has(ck))first.set(ck,i);
       for(const next of tileNeighborsOut(cur[0],cur[1])) {
         if(state.prev && !tileMovementAllowed(state.prev,cur,next)) continue;
         const turns=state.prev&&((cur[0]-state.prev[0])!==(next[0]-cur[0])||(cur[1]-state.prev[1])!==(next[1]-cur[1]));
@@ -733,6 +757,7 @@
         states.push(s); push(states.length-1);
       }
     }
+    const end=first.has(target)?first.get(target):-1;
     let cells=null;
     if(end>=0) {cells=[];for(let i=end;i>=0;i=states[i].parent) cells.push(states[i].tile);cells.reverse();cells.cost=states[end].cost;}
     routeCache.set(cacheKey,cells); return cells;
@@ -1116,11 +1141,8 @@
     // A driver the network pushed off the bus counts as an unhappy passenger
     // (maps/passenger-happiness.js; DECISIONS.md 2026-12-20).
     // It is passed the bus share this trip would have at a given trip time.
-    if(window.GoodServiceHappiness&&window.GoodServiceHappiness.noteCarTrip){
-      const par=parOdTimes(),parMinutes=par&&par[originPlace+"|"+destPlace];
-      window.GoodServiceHappiness.noteCarTrip(originPlace,destPlace,share,
-        minutes=>shareAtRatio(parMinutes>0?PAR_RATIO*minutes/parMinutes:PAR_RATIO));
-    }
+    if(window.GoodServiceHappiness&&window.GoodServiceHappiness.noteCarTrip)
+      window.GoodServiceHappiness.noteCarTrip(originPlace,destPlace,share,carTripShareAt(originPlace,destPlace));
     if(!accessByPlace) buildAccess();
     const origin=pick(accessByPlace[originPlace]||[]);const destination=pick(accessByPlace[destPlace]||[]);
     const car=makeCar(originPlace,destPlace,spawnedAt,origin);
@@ -2717,12 +2739,23 @@
       if(own(c.destination))opacity=Math.min(opacity,Math.max(0,(path.totalLength-dist)/plot));
       if(c.shownOpacity!==opacity){c.shownOpacity=opacity;c.element.setAttribute("opacity",opacity);}
       if(c.element.parentNode!==layer) layer.appendChild(c.element);
-      if(shaded) shadows.place("cars",c,p.x,p.y,angle,c.path.vehicleLength,roadVehicleWidth(c.path),CAR_SHADOW_METRES,opacity);
+      if(shaded){const art=window.privateCarShown?window.privateCarShown(c.element):null;shadows.place("cars",c,p.x,p.y,art?art.angle:angle,c.path.vehicleLength,roadVehicleWidth(c.path),CAR_SHADOW_METRES,opacity,art);}
     }
     if(shaded) shadows.end("cars");
   }
   // liveCars: the array itself, no copy (the sound reads it every frame).
-  window.privateCarTraffic={liveCars:()=>cars,setLaneModel,laneModel:laneModeNow,drivingProfile,carMotion,busTurns,busLeftTurns:busTurns,carCorneringCap,buildTurns:buildCarTurns,chooseCar,reset,syncPopulation:sync,captureStartingTraffic,startingTrafficSignature,appendObstacles,update,updateBegin,updateSome,updateFinish,stepSize,recordView,draw,transitShare,
+  // A copy's cars (maps/sim-replica.js), drawn as the module's own; the
+  // drawing of a car no longer in the list goes (in the page alone the step
+  // removes it when the car arrives).
+  function adoptCars(list) {
+    const kept=new Set(list);
+    for(const c of cars)if(c.element&&!kept.has(c)){if(window.destroyPrivateCarBody)window.destroyPrivateCarBody(c.element,c);c.element.remove();c.element=null;}
+    cars=list;
+  }
+  // The traffic clock, for the simulation's copy (maps/sim-replica.js): cars keep
+  // times on it, so a page taking the simulation back needs the worker's.
+  const trafficTime=()=>trafficTimeMs,setTrafficTime=v=>{trafficTimeMs=+v||0;};
+  window.privateCarTraffic={liveCars:()=>cars,adoptCars,carTripShareAt,trafficTime,setTrafficTime,setLaneModel,laneModel:laneModeNow,drivingProfile,carMotion,busTurns,busLeftTurns:busTurns,carCorneringCap,buildTurns:buildCarTurns,chooseCar,reset,syncPopulation:sync,captureStartingTraffic,startingTrafficSignature,appendObstacles,update,updateBegin,updateSome,updateFinish,stepSize,recordView,draw,transitShare,
     modeChoice:Object.freeze({slope:MODE_SLOPE,midpoint:MODE_MIDPOINT,parRatio:PAR_RATIO,shareAtRatio}),spawnBlocked,gridlockControl,driverReady,
     demandMultiplier,setDebugDoubleTraffic:enabled=>{debugDoubleTraffic=!!enabled;},get debugDoubleTraffic(){return debugDoubleTraffic;},
     // Read-only diagnostics for routing/access audits and the artwork thread.

@@ -18,7 +18,7 @@
    - Applying a suggested network (Explore Networks) is one edit: recorded
      once before it replaces the network, its own reset and automatic bus
      allocations run quietly (review of #371).
-   - Restoring a tried network (the Solution space chart's Restore) is one
+   - Restoring a tried network (the Your networks panel's Restore) is one
      edit the same way ("Undo restoring a tried network"; maps/network-replace.js).
    - Not while a route is being drawn (the draft has its own ×), while a
      route is being dragged (its release would commit a shape for the route
@@ -85,8 +85,7 @@
           // Reshaped since: the old shape, the buses moving over as after a drag.
           const old = r.route;
           r.route = x.route;
-          r.lastDeallocatedDists = [];
-          if ((r.busStates || []).length && typeof beginBusRouteTransition === "function") beginBusRouteTransition(r, old);
+          if (typeof reshapeRouteBuses === "function") reshapeRouteBuses(r, old);  // the game's entry
         }
         while (r.buses > x.buses) changeBuses(r.id, -1);
         while (r.buses < x.buses) {

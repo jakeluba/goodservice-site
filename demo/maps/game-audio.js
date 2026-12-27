@@ -115,7 +115,7 @@
   ];
   const CLIMATE = { temperate: { key: 0, bright: 1, bpm: 84 }, mediterranean: { key: 2, bright: 1.25, bpm: 92 }, boreal: { key: -2, bright: 0.8, bpm: 76 } };
   let ctx = null, master = null, lift = null, ceiling = null, meter = null, partMeters = {}, echo = null, fxEcho = null, musicBus = null, fxBus = null, fxDepth = 0, padSwell = null, noise = null, padBus = null, padFilter = null, padVoices = [];
-  let gestured = false, lastRefuse = -1, lastDraw = -1, tickTimer = null, lastTier = null, mapKey = null, tierKey = null, settled = false;
+  let gestured = false, lastRefuse = -1, lastDraw = -1, tickTimer = null, lastTier = null, lastGrade = null, mapKey = null, tierKey = null, settled = false;
   let chord = CHORDS[0], tension = 0, tensionAt = 0, moodTarget = 0, crowdOverdue = 0;
   let moodHold = null;  // the checks hold the mood (tools/check-audio.cjs); null: the crowd's
   let climate = CLIMATE.temperate, climateId = "temperate", firstSeen = new Map(), crowds = new Map();
@@ -1553,10 +1553,35 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     const own = named && list.find(function(r) { return r.id === named; }) || (list.length && rank >= 0 ? list[rank % list.length] : null);
     return pickNo ? list[pickNo - 1] : own || null;
   }
+  // After a pass a minor tune plays in major (owner, 2026-12-26: on 2005,
+  // Old French Song, "the music is still sad after pass+gold"; chose "the
+  // tune turns major" over the band leaving the tune). Every tune is stored
+  // in D or D minor (tools/rag-phrases.cjs `shift`), so its minor degrees
+  // are F, Bb and C: each a semitone up, in the melody, the bass and the
+  // chords (D minor to D, G minor to G, A minor to A; A7 stays). The tune
+  // played whole after the sting, and the band's sections after it, are in
+  // major for as long as the map stays passed.
+  function minorTune(r) { return !!r && /m$/.test(r.key || ""); }
+  const majorTunes = new Map();
+  function majorTune(r) {
+    if (majorTunes.has(r)) return majorTunes.get(r);
+    const up = function(m) { const pc = ((m - 2) % 12 + 12) % 12; return pc === 3 || pc === 8 || pc === 10 ? m + 1 : m; };
+    const note = function(n) { return [n[0], up(n[1])].concat(n.slice(2)); };
+    const out = Object.assign({}, r, { major: true, melody: r.melody.map(note), bass: r.bass.map(note),
+      chords: r.chords.map(function(c) { return [c[0], c[1].map(up)].concat(c.slice(2)); }) });
+    majorTunes.set(r, out);
+    return out;
+  }
   function readTheme() {
     const r = themeTune();
-    theme = r ? buildTheme(r) : null;
+    theme = r ? buildTheme(settled && minorTune(r) ? majorTune(r) : r) : null;
     themeBar = 0;
+  }
+  // Passed or not: a minor theme changes mode with it, at the same bar.
+  function settle(v) {
+    if (settled === v) return;
+    settled = v;
+    if (theme && minorTune(themeTune())) { const bar = themeBar; readTheme(); themeBar = bar; }
   }
   // ---- Free play: a DJ set ------------------------------------------------------
   // Owner, 2026-12-25: "We need tune, but not one. As the play may last long,
@@ -2646,7 +2671,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
 
   // ---- Cues ---------------------------------------------------------------
   // A cue that answers a button press stands in for its tick.
-  const SCORE_PHRASE = { "tier-pass": "the pass phrase, then home to the major chord", "tier-silver": "the silver phrase, then home to the major chord", "tier-gold": "the gold phrase with drums, then home to the major chord" };
+  const SCORE_PHRASE = { "tier-pass": "the pass phrase, then home to the major chord", "tier-silver": "the silver phrase, then home to the major chord", "tier-gold": "the gold phrase with drums, then home to the major chord",
+    "grade-silver": "the silver phrase, left hanging: a silver network, its passengers not happy yet", "grade-gold": "the gold phrase, left hanging: a gold network, its passengers not happy yet" };
   function cue(name, play, kind) {
     if (tickTimer) { clearTimeout(tickTimer); tickTimer = null; }
     if (!ready() || !part(kind || "edits") || !((kind === "score" ? musicVolume() : effectsVolume()) > 0)) return;
@@ -2764,15 +2790,15 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     // for the map left behind is dropped, one playing ends at the next bar:
     // either would play the tune whole before its reveal (review of #486).
     visit: function() {
-      tierKey = null; lastTier = null; settled = false; resetReveal();
+      tierKey = null; lastTier = null; lastGrade = null; settle(false); resetReveal();
       if (nextSection === "rag") nextSection = null;
       if (section && section.name === "rag") sectionBar = section.len;
     },
     tier: function(tier) {
       const key = mapKeyNow();
-      if (key !== tierKey) { tierKey = key; lastTier = null; settled = false; }  // its own key: watch() reads the new map's theme on mapKey
+      if (key !== tierKey) { tierKey = key; lastTier = null; lastGrade = null; settle(false); }  // its own key: watch() reads the new map's theme on mapKey
       const better = (TIER_RANK[tier] || 0) > (TIER_RANK[lastTier] || 0);
-      if (better) settled = true;  // passed: the band stays (SETTLED_NEXT)
+      if (better) settle(true);  // passed: the band stays (SETTLED_NEXT)
       if (better) lastTier = tier;  // the highest this visit: silver, a pass, silver again is one sting (review of #456)
       if (!better) return;
       revealed = true; revealing = false;  // the medal plays the map's tune in full
@@ -2799,7 +2825,33 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     // Free play's pass taken back (the planner ahead again,
     // maps/free-play-rival.js): the band is no longer settled, and the next
     // pass is a pass again.
-    untier: function() { lastTier = null; settled = false; },
+    untier: function() { lastTier = null; lastGrade = null; settle(false); },
+    // A silver or gold network whose passengers are not happy yet: the map
+    // is not passed (maps/passenger-happiness.js), so no tier, but the
+    // network earns its grade (owner, 2026-12-26: "There should be some
+    // sounds for only pass, only silver network, only gold network, along
+    // the pass + silver and pass + gold"). Its medal's phrase, left hanging
+    // on the fourth instead of going home: no chord resolved, no tune
+    // revealed, the band not settled. Once a visit per better grade, and
+    // none at or below a tier already reached; the pass that follows plays
+    // the tier's own sting, resolved.
+    grade: function(tier) {
+      const key = mapKeyNow();
+      if (key !== tierKey) { tierKey = key; lastTier = null; lastGrade = null; settle(false); }
+      if (tier !== "silver" && tier !== "gold") return;
+      if (TIER_RANK[tier] <= Math.max(TIER_RANK[lastTier] || 0, TIER_RANK[lastGrade] || 0)) return;
+      lastGrade = tier;
+      cue("grade-" + tier, function() {
+        const L = STING * (tier === "gold" ? 0.7 : 0.85), D5 = 74, step = 0.13;
+        const notes = tier === "gold" ? [D5, D5 + 4, D5 + 7, D5 + 12] : [D5, D5 + 4, D5 + 7];
+        notes.forEach(function(m, i) { tone("triangle", hz(m), i * step, 0.36, 0.09 * L, { bright: 2600 }); tone("sine", hz(m + 12), i * step, 0.16, 0.02 * L, { detune: 0, echo: 0 }); });
+        const end = notes.length * step;
+        // The fourth it hangs on, over the open fifth: Dsus4, not D.
+        const hang = tier === "gold" ? [D5, D5 + 5, D5 + 7, D5 + 17] : [D5 + 5, D5 + 7];
+        hang.forEach(function(m) { tone("triangle", hz(m), end, 1.4, 0.05 * L, { attack: 0.05, bright: 2400, echo: 0.45 }); });
+        if (tier === "gold") for (let i = 0; i < notes.length; i++) hat(i * step + step / 2, 0.04 * L);
+      }, "score");
+    },
     // Free play's DJ set (for developer mode and the checks): its state, its
     // plan for a map (the first tracks of a fresh set, three minutes each),
     // a jump to a bar of the track, and to a time in the hour.
@@ -2932,9 +2984,10 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // serves). And the mood: every waiting passenger's wait beyond that
   // headway, in headways, summed over the map (a stop no bus serves adds
   // nothing, so the empty map before the first route is calm).
-  // A wait counts from when the network first reached every place (the
-  // game's passengerServiceStartMs; owner, 2026-12-23): until then nobody
-  // has waited, since no route yet does not mean no bus will come.
+  // A wait counts from when the first bus went out (the game's
+  // passengerServiceStartMs), and while buses are still to place a share of
+  // the waiting go on hoping and have waited no time, as the happiness share
+  // counts them (owner, 2026-12-26; with no bus out, everyone).
   const UNSERVED_WAIT_MIN = 10;
   function serviceStartMinutes() {
     let ms; try { ms = passengerServiceStartMs(); } catch (e) { return -Infinity; }
@@ -2942,7 +2995,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   }
   function watch() {
     const key = mapKeyNow();
-    if (key !== mapKey) { mapKey = key; firstSeen = new Map(); resetReveal(); readClimate(); djStart(); readTheme(); if (tierKey !== key) settled = false; }
+    if (key !== mapKey) { mapKey = key; firstSeen = new Map(); resetReveal(); readClimate(); djStart(); readTheme(); if (tierKey !== key) settle(false); }
     let nowMin, live;
     try { nowMin = gameMinutes(); live = routes.filter(function(r) { return r.buses > 0 && !r.retiring; }); } catch (e) { return; }
     const headway = {};
@@ -2952,6 +3005,11 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       stopsOn(r.route).forEach(function(s) { headway[s] = Math.min(headway[s] || Infinity, 60 / f); });
     });
     const nextSeen = new Map(), next = new Map(), startMin = serviceStartMinutes();
+    // While buses are spare, a passenger who still hopes one will come their
+    // way has not waited yet (maps/passenger-happiness.js hopeFor; owner,
+    // 2026-12-26), as the happiness share and the stop cue count them.
+    let hope = null;
+    try { hope = window.GoodServiceHappiness && GoodServiceHappiness.hopeFor ? GoodServiceHappiness.hopeFor() : null; } catch (e) {}
     let overdue = 0;
     try {
       for (const stop in WAITING_TRAVELERS) {
@@ -2963,7 +3021,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
           let since = firstSeen.get(k);
           if (since === undefined) since = nowMin;
           nextSeen.set(k, since);
-          const w = Math.max(0, nowMin - Math.max(since, startMin)), rc = plannedContext(p, stop), h = rc && rc.frequency > 0 ? 60 / rc.frequency : headway[stop];
+          const w = hope && hope(p.id, stop) ? 0 : Math.max(0, nowMin - Math.max(since, startMin)), rc = plannedContext(p, stop), h = rc && rc.frequency > 0 ? 60 / rc.frequency : headway[stop];
           if (w > longest) longest = w;
           if (h > 0) { served = true; const x = w / h; each[p.id] = x; if (x > worst) worst = x; if (x > 1) overdue += x - 1; }
           else each[p.id] = w / UNSERVED_WAIT_MIN;
@@ -3190,7 +3248,11 @@ registerProcessor("good-service-engines", GoodServiceEngines);
         tickTimer = null;
         if (!ready()) return;
         note("tick");
-        try { const u = chordUp(1); fx(function() { tone("square", hz(u[0] + 12), 0, 0.03, 0.08, { bright: 2500, detune: 0, wobble: 0, echo: 0 }); }); } catch (e) {}
+        // Owner, 2026-12-26: "The button clicks are now loud compared to
+        // other sounds": the +6 dB lift (LIFT 3.6, for the city and the
+        // music) raised the tick too; its own level halved (-6 dB, 0.08 to
+        // 0.04), as loud as before the lift.
+        try { const u = chordUp(1); fx(function() { tone("square", hz(u[0] + 12), 0, 0.03, 0.04, { bright: 2500, detune: 0, wobble: 0, echo: 0 }); }); } catch (e) {}
       }, 0);
     }, true);
     // The tutorial's marks pulse every 1.6 s (maps/tutorial.js, tip-ping on

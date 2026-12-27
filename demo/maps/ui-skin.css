@@ -32,9 +32,9 @@ h1{margin:0!important;color:var(--text)!important;font-family:var(--display)!imp
 .action-btn.warn{border-color:rgba(240,110,105,.55)!important;color:var(--bad)!important}
 
 /* Use symbols for obvious actions; original text remains in the DOM. */
-#resetBtn,#cancelBtn,#nextLevelBtn,#closeInfoBtn,#closeOdBtn,#closeSettingsBtn,#closeTimetableBtn{min-width:36px!important;padding-left:9px!important;padding-right:9px!important;font-size:0!important}
+#resetBtn,#cancelBtn,#nextLevelBtn,#closeInfoBtn,#closeOdBtn,#closeSettingsBtn,#closeTimetableBtn,#closeYourNetworksBtn{min-width:36px!important;padding-left:9px!important;padding-right:9px!important;font-size:0!important}
 #resetBtn::before{content:'↺';font-size:19px}#cancelBtn::before{content:'×';font-size:21px}#nextLevelBtn::before{content:'→';font-size:19px}
-#closeInfoBtn::before,#closeOdBtn::before,#closeSettingsBtn::before,#closeTimetableBtn::before{content:'×';font-size:20px}
+#closeInfoBtn::before,#closeOdBtn::before,#closeSettingsBtn::before,#closeTimetableBtn::before,#closeYourNetworksBtn::before{content:'×';font-size:20px}
 #debugToggleBtn{font-size:0!important;min-width:38px;text-align:center}#debugToggleBtn::before{content:'</>';font-family:var(--mono)!important;font-size:12px;letter-spacing:-.08em}#debugToggleBtn.active{border-color:rgba(221,180,79,.75)!important;color:var(--accent)!important}
 
 .score-chip{background:transparent!important;border:0!important;color:var(--text)!important;padding:0!important;font-family:var(--display)!important;font-weight:570!important;font-variant-numeric:tabular-nums lining-nums;letter-spacing:-.035em!important;line-height:1!important}
@@ -64,7 +64,7 @@ h1{margin:0!important;color:var(--text)!important;font-family:var(--display)!imp
 #routesRow .chip .route-delete{color:var(--bad)!important}
 
 .solution-history-card{background:rgba(255,255,255,.014)!important;border:1px solid var(--border-soft)!important;padding:6px!important;transition:background .12s,border-color .12s!important}.solution-history-card:hover{background:rgba(255,255,255,.035)!important;border-color:var(--border)!important}.solution-history-card svg{margin:0 auto!important}
-.solution-history-freqs{color:var(--muted)!important;font-family:var(--sans)!important;font-size:11.5px!important;line-height:1.25!important;margin-top:5px!important;opacity:.88!important}.solution-history-score{color:var(--text)!important;font-family:var(--display)!important;font-size:12.5px!important;font-weight:570!important;font-variant-numeric:tabular-nums;letter-spacing:-.01em!important;margin-top:4px!important}
+
 .od-row{border-color:var(--border-soft)!important;padding:9px 0!important}.od-head{font-family:var(--sans)!important;font-size:13px!important}.od-path{font-size:12px!important}.od-edge-bar-wrap{background:rgba(255,255,255,.045)!important}.tt-table{font-family:var(--mono)!important;font-size:12px!important}.tt-table th,.tt-table td{border-color:var(--border-soft)!important;padding:7px 8px!important}.tt-table th:first-child,.tt-table td:first-child{background:var(--panel-2)!important}
 
 @media (orientation:landscape){
@@ -94,7 +94,7 @@ h1{margin:0!important;color:var(--text)!important;font-family:var(--display)!imp
   body{font-size:13px}#topBar{padding:11px 13px!important;gap:9px!important}#topBar h1{font-size:17px!important}#topBar>.row{gap:6px!important}.score-chip{width:auto;font-size:17px!important}.score-chip .score-unit{font-size:11px!important;margin-left:4px!important}.icon-btn{width:32px!important;height:32px!important;font-size:11px!important}#statusLine{padding:6px 13px 9px!important;font-size:12px!important}
   #bottomBar{display:block!important;padding:9px 10px calc(9px + env(safe-area-inset-bottom))!important}#bottomBar .remaining-label{font-size:11px!important}.action-btn,.budget-btn{min-height:32px!important;font-size:11.5px!important;padding:6px 9px!important}
   #routesRow{display:flex!important;flex-direction:row!important;gap:7px!important;overflow-x:auto!important;padding-top:8px!important}.chip{min-height:46px;border:1px solid var(--border-soft)!important;padding:7px!important;gap:6px!important;flex:0 0 auto!important}.chip-dot{width:4px!important;height:29px!important;flex-basis:4px!important}.chip-freq{font-size:11px!important}.chip-freq>div:first-child{font-size:12px!important}.chip-spare{font-size:10.5px!important;margin-top:2px!important}.chip .count{width:19px!important;font-size:15px!important}.chip button{width:27px!important;height:27px!important;font-size:15px!important}.chip .remove-btn{width:22px!important;font-size:13px!important}
-  .solution-history-card{padding:4px!important}.solution-history-score{font-size:11.5px!important;margin-top:3px!important}.solution-history-freqs{font-size:10.5px!important;margin-top:3px!important}
+  .solution-history-card{padding:4px!important}
   /* The always-on-top clock badge (top-left of the map, z-index 30) sits
      directly over a panel's top-left corner in portrait -- panels only
      dock to the side in landscape. Extra top padding here, instead of on

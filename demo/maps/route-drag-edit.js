@@ -418,8 +418,7 @@
     if (typeof window.flushSimulationStep === "function") window.flushSimulationStep();  // a whole step first (game: nextAnimationFrame)
     if (window.GoodServiceUndo) window.GoodServiceUndo.record("reshape", routeWrapper);  // maps/route-undo.js
     routeWrapper.route = built;
-    routeWrapper.lastDeallocatedDists = [];
-    if ((routeWrapper.busStates || []).length) beginBusRouteTransition(routeWrapper, oldRoute);
+    reshapeRouteBuses(routeWrapper, oldRoute);  // the game's entry: its buses move over
 
     render();
     return true;

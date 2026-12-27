@@ -7,13 +7,17 @@
 // boards' forecast (maps/timetable-overlay.js), so a late bus still counts as
 // coming. The yardsticks are maps/happiness-yardsticks.js.
 //
-// Nobody judges before the network has reached every place once (owner,
-// 2026-12-23: passengers "shouldn't assume that the bus will not come, just
-// because there's no timetable yet"). Until then no one is sampled, no car
-// trip is counted and the meter stays at its neutral start; and a trip that
-// began before then is timed from then (the game's passengerServiceStartMs).
-// The meter used to fall to 0% happy before the first route, and the first
-// full network opened on a map of stops whose passengers were late already.
+// One rule for when passengers judge (owner, 2026-12-26: "People shouldn't
+// assume that this is a ready network"): of the late, only the share
+// buses out / the level's fleet count as unhappy (weight()). A passenger
+// whose own draw is at or over it still hopes a bus will come their way.
+// With no bus out nobody is judged: no one is sampled, no car trip counted,
+// and the meter holds where it stands (the neutral start on a map just
+// opened). With every bus out everyone is judged in full. A trip that began
+// before the first bus went out is timed from then (the game's
+// passengerServiceStartMs). It replaced waiting for a network to reach every
+// place (2026-12-23), after which the first bus often started the meter
+// falling with buses still to place.
 // Nor is a passenger
 // judged from a stop they are about to leave: one who has yet to hear of a
 // timetable change that gives their trip a better stop (the game's news
@@ -49,7 +53,8 @@
 // 10-minute window, 5% line (docs/measurements/happiness-raw/); the
 // every-place gate was measured with diagnostics/happiness_jumps.js.
 //
-// Logical state only: the meter and the stop cue read it (state(), lateIds()).
+// Logical state only: the meter and the stop cue read it (state(), lateIds()),
+// and the followed bus's notice its riders' moods (mood(), maps/bus-follow.js).
 (function () {
   "use strict";
   const WINDOW = 10, LINE = 5, SLACK = 1.0, SAMPLE = 0.25;
@@ -66,13 +71,19 @@
   // SMOOTH_MIN * ln(START / LINE), 1.5 minutes, and every place must have
   // been served on time.
   const SMOOTH_MIN = 1, START = Math.sqrt(LINE * 100);
+  // A passenger's record is kept KEEP simulated minutes after their last look
+  // (only the last WINDOW count towards the share), so a rider's mood can
+  // still be read on a long ride (mood(); owner, 2026-12-26).
+  const KEEP = 120;
   let mapId = null, startAbs = 0, nextSample = 0, passed = false;
   let pairsOnTime = new Set();   // "origin|dest" pairs someone was on time for since load
   let seen = new Map();          // passenger id -> {stop, last, lastLate, w}; w: weight, 1 for a rider
   let carTrips = 0;
   // stop nid -> ids of passengers late at the last sample who have a planned
-  // bus (the stop cue, maps/passenger-patience.js; one with none is shown by
-  // the missing-place badges instead).
+  // bus, and with every bus out also those with none, at a place no route
+  // reaches or bound for one (the stop cue, maps/passenger-patience.js; the
+  // missing-place badge showed those until 2026-12-26, "No unserved-place
+  // badge").
   let lateAtStop = new Map();
   let lastShare = null, smoothShare = START, smoothAt = null;
 
@@ -82,6 +93,26 @@
   // trip a better stop (the game's PENDING_STOP_LOOKS, newsDelayMs) is not
   // judged from the stop they are about to leave.
   function awaitsNews(t) { return typeof PENDING_STOP_LOOKS !== "undefined" && PENDING_STOP_LOOKS.has(t.id); }
+  // The weight: buses out / the level's fleet, the chance that a bus still to
+  // place will not come a waiting passenger's way (owner, 2026-12-26: "Until
+  // there are some buses unallocated there's a chance that one of them will
+  // land at the stop where the passengers are"). The same for every stop: a
+  // per-stop chance (buses serving the stop / (those + the spare ones)) was
+  // measured too and let a network one bus short pass 3004 (DECISIONS.md
+  // 2026-12-26, "One rule: passengers judge by buses out / fleet"). RULE
+  // "none" (everyone in full) is for diagnostics/happiness_spare_buses.js.
+  let RULE = "fleet";
+  function fleet() {
+    const F = typeof budget === "number" ? budget : 0, A = typeof usedBuses === "function" ? usedBuses() : F;
+    return { F: F, A: A, S: Math.max(0, F - A) };
+  }
+  function weight() {
+    const f = fleet();
+    return RULE === "none" || !(f.F > 0) || f.S <= 0 ? 1 : f.A / f.F;
+  }
+  // A passenger's own draw, fixed and spread evenly over consecutive ids
+  // (the golden ratio), so close to 1 - weight() of any crowd still hope.
+  function draw(id) { const x = Number(id) * 0.6180339887498949; return x - Math.floor(x); }
   function yardsticks() {
     const all = window.GOOD_SERVICE_HAPPINESS_YARDSTICKS;
     return all && mapId != null ? all[String(mapId)] || null : null;
@@ -138,7 +169,7 @@
   function sample(now) {
     const yard = yardsticks(), clock = simClockMinutes(), nowMs = gameClockMs(), msPerMin = PAD_SECONDS_PER_MIN * 1000;
     const startMs = serviceStartMs();
-    const atStop = new Map();
+    const atStop = new Map(), w = weight(), allOut = fleet().S <= 0;
     for (const stop of Object.keys(WAITING_TRAVELERS)) {
       for (const t of WAITING_TRAVELERS[stop] || []) {
         if (!t || t.reserved || !Number.isFinite(t.spawnedAt)) continue;
@@ -149,12 +180,14 @@
         if (!s || s.stop !== stop) { s = { stop: stop, last: now, lastLate: -Infinity }; seen.set(t.id, s); }
         const proj = projected(stop, t.destPlace, clock, now, (nowMs - Math.max(t.spawnedAt, startMs)) / msPerMin);
         const y = yard[origin + "|" + t.destPlace];
-        const late = proj === null || (Number.isFinite(y) && proj > y + SLACK);
+        const behind = proj === null || (Number.isFinite(y) && proj > y + SLACK);
+        // Late, and no longer hoping for a spare bus.
+        const late = behind && draw(t.id) < w;
         s.last = now;
-        if (!late && Number.isFinite(y)) pairsOnTime.add(origin + "|" + t.destPlace);  // only pairs with a yardstick (review of #516)
+        if (!behind && Number.isFinite(y)) pairsOnTime.add(origin + "|" + t.destPlace);  // only pairs with a yardstick (review of #516)
         if (late) {
           s.lastLate = now;
-          if (proj !== null) { if (!atStop.has(stop)) atStop.set(stop, []); atStop.get(stop).push(t.id); }
+          if (proj !== null || allOut) { if (!atStop.has(stop)) atStop.set(stop, []); atStop.get(stop).push(t.id); }
         }
       }
     }
@@ -162,7 +195,8 @@
     if (yard) standIns(yard, clock, now);
     let n = 0, l = 0;
     seen.forEach(function (s, id) {
-      if (s.last <= now - WINDOW) { seen.delete(id); return; }
+      if (s.last <= now - KEEP || (s.stop === null && s.last <= now - WINDOW)) { seen.delete(id); return; }
+      if (s.last <= now - WINDOW) return;
       const w = s.w === undefined ? 1 : s.w;
       n += w; if (s.lastLate > now - WINDOW) l += w;
     });
@@ -187,7 +221,8 @@
     // Whether this map can be judged: it has yardsticks.
     available: function () { if (mapId !== (typeof currentMapId === "function" ? currentMapId() : null)) reset(); return !!yardsticks(); },
     update: function () {
-      if (!api.available() || serviceStartMs() === null) return;
+      // No bus out (before the first, or all taken back): nobody judges.
+      if (!api.available() || serviceStartMs() === null || fleet().A <= 0) return;
       const now = simClockAbsoluteMinutes();
       if (now + 1e-9 >= nextSample) { nextSample = now + SAMPLE; sample(now); }
       smooth(now);
@@ -203,16 +238,43 @@
     // A car trip from `origin` (maps/private-car-traffic.js chooseCar): its
     // pair's bus share now, and the share at a given trip time.
     noteCarTrip: function (origin, dest, share, shareAtMinutes) {
-      if (!origin || !api.available() || serviceStartMs() === null) return;
+      if (!origin || !api.available() || serviceStartMs() === null || fleet().A <= 0) return;
       const y = yardsticks()[origin + "|" + dest];
       if (!Number.isFinite(y)) return;
       const expected = shareAtMinutes(y + SLACK);
-      const w = share < 1 ? Math.max(0, (expected - share) / (1 - share)) : 0;
+      // A spare bus may still come their way too: weighted as a rider.
+      const w = (share < 1 ? Math.max(0, (expected - share) / (1 - share)) : 0) * weight();
       if (!(w > 0)) return;
       const now = simClockAbsoluteMinutes();
       seen.set("car" + (++carTrips), { stop: null, last: now, lastLate: now, w: w });
     },
-    lateIds: function (stop) { return lateAtStop.get(stop) || []; },
+    setRule: function (r) { RULE = r; },  // diagnostics only
+    // Buses of the level not yet given a route (0 with every bus out).
+    spareBuses: function () { return fleet().S; },
+    // While buses are spare: a function (id) -> whether that waiting
+    // passenger still hopes a spare bus will come their way, and so is not
+    // unhappy whatever their wait; null with every bus out. The same verdict
+    // as the share's, for the stop cue and the crowds' moods (maps/game-audio.js).
+    hopeFor: function () {
+      if (fleet().S <= 0) return null;
+      const w = weight();
+      return function (id) { return draw(id) >= w; };
+    },
+    // With no bus out nobody is judged, so no stop has a cue (the meter keeps
+    // its last reading; review of #593).
+    lateIds: function (stop) { return fleet().A <= 0 ? [] : lateAtStop.get(stop) || []; },
+    // A passenger's mood as the share counted them at their last look, which
+    // for a rider is the last look before they boarded: "unhappy" if counted
+    // late (behind and no longer hoping for a spare bus) at a sample in the
+    // WINDOW up to it, else "happy"; null if never looked at
+    // (nobody before passenger service starts, or someone who boarded before
+    // the next sample). Display only (owner, 2026-12-26: the followed bus's
+    // happy and unhappy riders).
+    mood: function (id) {
+      const s = seen.get(id);
+      if (!s || s.stop === null) return null;
+      return s.lastLate > s.last - WINDOW ? "unhappy" : "happy";
+    },
   };
   window.GoodServiceHappiness = api;
 
@@ -223,8 +285,7 @@
      over the line until every place has been served on time, then "passed"; the good colour at or over the line, the bad
      colour under it with "pass at 95%". Shown from the moment the map opens
      (owner, 2026-12-23; it used to wait for the first route), neutral until
-     someone is judged, which is not before the network has reached every
-     place once; hidden only on a map without yardsticks. Text first, so
+     someone is judged, which is not before the first bus is out; hidden only on a map without yardsticks. Text first, so
      colour is never the only cue. */
   const PASS_AT = 100 - LINE;
   let meter = null, shownText = null;
@@ -270,10 +331,14 @@
     // average stands (START on a map just opened).
     const late = st ? (st.share === null ? smoothShare : st.share) : null;
     let spoken = "";
+    // Why it holds or eases: no bus out yet, or buses still to place (owner,
+    // 2026-12-26).
+    const spare = st && !st.passed ? api.spareBuses() : 0, out = fleet().A;
     if (late !== null) {
-      spoken = (st.share !== null ? pct(100 - late) + "% passengers happy, " :
-        serviceStartMs() === null ? "No network reaches every place yet, " : "Nobody waiting yet, ") +
-        (st.passed ? "passed" : late <= LINE + 1e-9 ? "keep it up" : "pass at " + PASS_AT + "%");
+      const why = st.passed ? "" : out <= 0 ? "no bus out yet, " : spare > 0 ? spare + (spare === 1 ? " bus" : " buses") + " still to place, " : "";
+      const head = st.share !== null ? pct(100 - late) + "% passengers happy, " + why :
+        why ? why.charAt(0).toUpperCase() + why.slice(1) : "Nobody waiting yet, ";
+      spoken = head + (st.passed ? "passed" : late <= LINE + 1e-9 ? "keep it up" : "pass at " + PASS_AT + "%");
     }
     const key = spoken + "|" + (late !== null ? position(late).toFixed(3) : "");
     if (key === shownText) return;
@@ -294,7 +359,8 @@
       m.querySelector(".happiness-mouth").setAttribute("d", "M4.2 " + (10.6 - k / 2).toFixed(2) + "L8 " + (10.6 + k / 2).toFixed(2) + "L11.8 " + (10.6 - k / 2).toFixed(2));
     }
     m.title = spoken ? spoken + ". The share of passengers in the last " + WINDOW + " minutes whose trips are on time; " + PASS_AT +
-      "% or more, once every place is served on time, passes the map." : "";
+      "% or more, once every place is served on time, passes the map." +
+      (spare > 0 ? " Until every bus has a route, some late passengers still hope one will come their way." : "") : "";
   };
   const update = api.update;
   api.update = function () { update(); api.render(); };
