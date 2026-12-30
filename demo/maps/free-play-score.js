@@ -267,7 +267,7 @@
       let integral = 0;
       for (let k = 0; k < phases.length; k++) {
         const start = phases[k], next = phases[(k + 1) % phases.length];
-        let gap = md(next - start); if (gap <= 1e-12) gap = 60;
+        let gap = md(next - start); if (phases.length === 1) gap = 60;
         let best = Infinity;
         for (let j = 0; j < nc; j++) { let delta = md(ph[j] - start); if (delta <= 1e-12) delta = 60; const v = delta + vals[j]; if (v < best) best = v; }
         integral += gap * best - 0.5 * gap * gap;

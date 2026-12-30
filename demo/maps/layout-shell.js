@@ -82,6 +82,35 @@
         mapWrap.style.setProperty("--shell-dock-height", dock.offsetHeight + "px");
       }).observe(dock);
     }
+    // The tools stand in the rail beside the routes in a small window and on
+    // a phone; elsewhere they are a panel of their own on the left edge. The
+    // stylesheet decides (--shell-tools-apart), so its window sizes are
+    // written once. That panel gives way to the score box as it grows.
+    const zoomOf = function () {
+      return parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gui-zoom")) || 1;
+    };
+    const measureTools = function () {
+      if (railActions.parentNode !== mapWrap) return;
+      const zoom = zoomOf();
+      const height = (railActions.getBoundingClientRect().height / zoom).toFixed(1) + "px";
+      const below = ((topHud.getBoundingClientRect().bottom - mapWrap.getBoundingClientRect().top) / zoom).toFixed(1) + "px";
+      railActions.style.setProperty("--tools-height", height);
+      topHud.style.setProperty("--tools-height", height);
+      railActions.style.setProperty("--hud-bottom", below);
+    };
+    const placeTools = function () {
+      const apart = getComputedStyle(mapWrap).getPropertyValue("--shell-tools-apart").trim() === "1";
+      if (apart && railActions.parentNode !== mapWrap) mapWrap.insertBefore(railActions, dock);
+      else if (!apart && railActions.parentNode !== rail) rail.insertBefore(railActions, railRoutes);
+      measureTools();
+    };
+    placeTools();
+    window.addEventListener("resize", placeTools);
+    if (typeof ResizeObserver === "function") {
+      const toolsRoom = new ResizeObserver(measureTools);
+      toolsRoom.observe(topHud);
+      toolsRoom.observe(railActions);
+    }
     // Mount once: browser zoom and orientation never restore the old GUI.
     leftPanel.appendChild(topBar);
     scoreStatus.appendChild(score);

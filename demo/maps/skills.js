@@ -66,16 +66,16 @@ const MAP_SKILLS_DATA = {
         "shared_link_stops"
       ],
       "focus": "shared_link_stops",
-      "note": "Closest network only this skill rejects, above PAR: Shared link stops +7.0% (canary tripwire, exact scores)."
+      "note": "Closest network only this skill rejects, above PAR: Shared link stops +6.4% (canary tripwire, exact scores)."
     },
     "2004": {
       "skills": [
         "meeting_branch_demand",
-        "static_pareto_semitail",
-        "pool_fleet_scaled"
+        "pool_fleet_scaled",
+        "shared_trunk_frequency"
       ],
       "focus": "meeting_branch_demand",
-      "note": "Closest network only this skill rejects, above PAR: Branch demand +5.0%, Swap, then retune +8.1%, Pool buses onto one route +8.7% (canary tripwire, exact scores)."
+      "note": "Closest network only this skill rejects, above PAR: Branch demand +3.5%, Pool buses onto one route +4.3%, Shared trunk frequency +7.6% (canary tripwire, exact scores)."
     },
     "2005": {
       "skills": [
@@ -83,7 +83,7 @@ const MAP_SKILLS_DATA = {
         "meeting_branch_demand"
       ],
       "focus": "spare_time_refined",
-      "note": "Closest network only this skill rejects, above PAR: Spare time +3.3%, Branch demand +4.8% (canary tripwire, exact scores)."
+      "note": "Closest network only this skill rejects, above PAR: Spare time +2.6%, Branch demand +4.0% (canary tripwire, exact scores)."
     },
     "3001": {
       "skills": [
@@ -92,84 +92,75 @@ const MAP_SKILLS_DATA = {
         "static_pareto_semitail"
       ],
       "focus": "shared_trunk_frequency",
-      "note": "Closest network only this skill rejects, above PAR: Shared trunk frequency +5.2%, Spare time +6.7%, Swap, then retune +9.3% (canary tripwire, exact scores)."
+      "note": "Closest network only this skill rejects, above PAR: Shared trunk frequency +5.2%, Spare time +6.7%, Swap, then retune +8.2% (canary tripwire, exact scores)."
     },
     "3002": {
       "skills": [
         "shared_trunk_frequency"
       ],
       "focus": "shared_trunk_frequency",
-      "note": "Closest network only this skill rejects, above PAR: Shared trunk frequency +8.2% (canary tripwire, exact scores)."
+      "note": "Closest network only this skill rejects, above PAR: Shared trunk frequency +8.6% (canary tripwire, exact scores)."
     },
     "3003": {
       "skills": [
-        "load_balance",
-        "spare_time_refined",
-        "shared_trunk_frequency"
+        "shared_link_stops",
+        "avoid_third_overlap",
+        "spare_time_refined"
       ],
-      "focus": "load_balance",
-      "note": "Closest network only this skill rejects, above PAR: Balance the load +4.5%, Spare time +5.6%, Shared trunk frequency +6.7% (canary tripwire, exact scores)."
+      "focus": "shared_link_stops",
+      "note": "Closest network only this skill rejects, above PAR: Shared link stops +8.0%, Third overlap +8.3%, Spare time +9.3% (canary tripwire, exact scores)."
     },
     "3004": {
       "skills": [
         "pool_fleet_scaled",
-        "spare_time_refined",
-        "avoid_third_overlap"
+        "avoid_third_overlap",
+        "shared_trunk_frequency"
       ],
       "focus": "pool_fleet_scaled",
-      "note": "Closest network only this skill rejects, above PAR: Pool buses onto one route +3.9%, Spare time +6.4%, Third overlap +7.0% (canary tripwire, exact scores)."
+      "note": "Closest network only this skill rejects, above PAR: Pool buses onto one route +6.9%, Third overlap +7.3%, Shared trunk frequency +7.4% (canary tripwire, exact scores)."
     },
     "3005": {
       "skills": [
         "load_balance"
       ],
       "focus": "load_balance",
-      "note": "Closest network only this skill rejects, above PAR: Balance the load +7.7% (canary tripwire, exact scores)."
+      "note": "Closest network only this skill rejects, above PAR: Balance the load +8.0% (canary tripwire, exact scores)."
     },
     "4002": {
       "skills": [
         "spare_time_refined",
         "meeting_branch_demand",
-        "avoid_third_overlap"
+        "shared_trunk_frequency"
       ],
       "focus": "spare_time_refined",
-      "note": "Closest network only this skill rejects, above PAR: Spare time +2.7%, Branch demand +6.7%, Third overlap +8.8% (canary tripwire, exact scores)."
+      "note": "Closest network only this skill rejects, above PAR: Spare time +6.0%, Branch demand +6.1%, Shared trunk frequency +9.7% (canary tripwire, exact scores)."
     },
     "4003": {
       "skills": [
-        "shared_link_stops",
-        "meeting_branch_demand",
-        "pool_fleet_scaled"
+        "shared_trunk_frequency",
+        "pool_fleet_scaled",
+        "avoid_third_overlap"
       ],
-      "focus": "shared_link_stops",
-      "note": "Closest network only this skill rejects, above PAR: Shared link stops +1.3%, Branch demand +3.8%, Pool buses onto one route +5.1% (canary tripwire, exact scores)."
+      "focus": "shared_trunk_frequency",
+      "note": "Closest network only this skill rejects, above PAR: Shared trunk frequency +1.4%, Pool buses onto one route +2.1%, Third overlap +2.9% (canary tripwire, exact scores)."
     },
     "4004": {
       "skills": [
-        "shared_trunk_frequency",
         "static_pareto_changes",
+        "shared_trunk_frequency",
         "shared_link_stops"
       ],
-      "focus": "shared_trunk_frequency",
-      "note": "Closest network only this skill rejects, above PAR: Shared trunk frequency +2.8%, Swap for a better route +3.9%, Shared link stops +5.4% (canary tripwire, exact scores)."
-    },
-    "5002": {
-      "skills": [
-        "spare_time_refined",
-        "shared_link_stops",
-        "transfer_pairs_sync"
-      ],
-      "focus": "spare_time_refined",
-      "note": "Closest network only this skill rejects, above PAR: Spare time +0.3%, Shared link stops +7.2%, Transfer pairs +8.7% (canary tripwire, exact scores)."
+      "focus": "static_pareto_changes",
+      "note": "Closest network only this skill rejects, above PAR: Swap for a better route +2.9%, Shared trunk frequency +3.6%, Shared link stops +4.3% (canary tripwire, exact scores)."
     },
     "5003": {
       "skills": [
         "shared_link_stops",
-        "meeting_branch_demand",
-        "shared_trunk_frequency"
+        "shared_trunk_frequency",
+        "meeting_branch_demand"
       ],
       "focus": "shared_link_stops",
-      "note": "Closest network only this skill rejects, above PAR: Shared link stops +1.3%, Branch demand +2.8%, Shared trunk frequency +5.3% (canary tripwire, exact scores)."
+      "note": "Closest network only this skill rejects, above PAR: Shared link stops +1.1%, Shared trunk frequency +2.9%, Branch demand +4.0% (canary tripwire, exact scores)."
     }
   },
   "seeds": {}

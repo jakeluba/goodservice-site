@@ -7,7 +7,7 @@
   const entranceKit=window.cityEntranceAssets||{assets:{},anchors:{}};
   // A building's copy carries its wall's shade (tools/runtime-textures.cjs), so it has an address of its own.
   const shaded=window.cityBuildingFacades||{};
-  function assetPath(id){const e=native[id]||entranceKit.assets[id];return base+(e?e.file:id+'.png')+'?v='+(/^(tree-|bush$|hedge$)/.test(id)?'veg-light-20261208a':(e&&e.runtimeVersion)||'resolution-20261024a')+(shaded[id]?'-shade1':'');}
+  function assetPath(id){const e=native[id]||entranceKit.assets[id];return base+(e?e.file:id+'.png')+'?v='+(/^(tree-|bush$|hedge$)/.test(id)?'veg-light-20261208a':(e&&e.runtimeVersion)||'resolution-20261024a')+(shaded[id]?shaded[id][2]?'-shade2':'-shade1':'');}
   window.cityTextureAssetPath=assetPath;
   window.cityTextureAssetInfo=id=>native[id]||entranceKit.assets[id]||null;
   const trees = Object.keys(native).filter(id=>native[id].category==='tree');
@@ -95,7 +95,7 @@
     // only where none fits. (A 55% draw kept them in the mix while few such
     // buildings existed: DECISIONS.md, 2026-11-24.)
     if(authored.length)all=authored;
-    return {all,target,rotate,context,demand,policy,wanted,family,artworkFallback};
+    return {all,eligible,target,rotate,context,demand,policy,wanted,family,artworkFallback};
   }
   // Architectural order (DECISIONS.md, 2026-11-30): roofs lean by the city's
   // climate and by the place. A place's roof is the one most of its plots can
@@ -104,6 +104,40 @@
   // (maps/city-building-roofs.js) can be preferred. Appearance only.
   let roofPlanCache;
   const plotKey=b=>[b.col,b.row,b.w||1,b.h||1].join(',');
+  // One look to a block (owner, 2026-12-29: "how many building styles are
+  // mixed together in one block"). From above a building's style is its
+  // roof, and roofs come in four looks: clay tile, slate, flat (felt, gravel,
+  // paving) and sheet (metal, corrugated, glass).
+  const ROOF_LOOKS={'clay-tile':'tile',slate:'slate',felt:'flat',gravel:'flat',paving:'flat'};
+  window.cityRoofLook=id=>{const roof=(window.cityBuildingRoofs||{})[id];return roof?ROOF_LOOKS[roof.split(' ')[0]]||'sheet':null;};
+  // A plot's group: the plots that stand together between the same roads.
+  // The ground outside the roads is one piece all round the map, and a long
+  // block is several stretches of street to the eye, so a group grows, plot
+  // by plot in map order, only while it stays within GROUP_SPAN tiles each
+  // way: a plot joins the nearest earlier plot's group, two tiles off at
+  // most, on its own ground.
+  const GROUP_SPAN=20;
+  function plotGroups(){
+    const B=GRID_BOUNDS,ground=new Map(),open=(c,r)=>c>=B.minCol&&c<=B.maxCol&&r>=B.minRow&&r<=B.maxRow&&!ROAD_CELLS.has(c+','+r)&&surfaceTypeAt(c,r)!==SURFACE_WATER;
+    let pieces=0;
+    for(const b of BUILDINGS){
+      if(ground.has(b.col+','+b.row))continue;
+      const queue=[[b.col,b.row]];ground.set(b.col+','+b.row,++pieces);
+      while(queue.length){const [x,y]=queue.pop();for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){const k=(x+dx)+','+(y+dy);if(!ground.has(k)&&open(x+dx,y+dy)){ground.set(k,pieces);queue.push([x+dx,y+dy]);}}}
+    }
+    const groups=[],of={};
+    for(const b of BUILDINGS.slice().sort((a,c)=>a.row-c.row||a.col-c.col)){
+      const piece=ground.get(b.col+','+b.row),x0=b.col,x1=b.col+(b.w||1),y0=b.row,y1=b.row+(b.h||1);let best=null,gap=Infinity;
+      for(const g of groups){
+        if(g.piece!==piece||Math.max(g.x1,x1)-Math.min(g.x0,x0)>GROUP_SPAN||Math.max(g.y1,y1)-Math.min(g.y0,y0)>GROUP_SPAN)continue;
+        for(const n of g.plots){const d=Math.max(n.col-x1,x0-n.col-(n.w||1),n.row-y1,y0-n.row-(n.h||1),0);if(d<=2&&d<gap){gap=d;best=g;}}
+      }
+      if(!best)groups.push(best={piece,x0,x1,y0,y1,plots:[]});
+      best.plots.push(b);best.x0=Math.min(best.x0,x0);best.x1=Math.max(best.x1,x1);best.y0=Math.min(best.y0,y0);best.y1=Math.max(best.y1,y1);
+      of[plotKey(b)]=groups.indexOf(best);
+    }
+    return of;
+  }
   function plotPlace(b){
     const shares=window.cityPlotDemand(b).shares||{};let best=null;
     for(const id of Object.keys(shares).sort())if(shares[id]>0&&(best===null||shares[id]>shares[best]))best=id;
@@ -117,18 +151,28 @@
     const fronts=window.cityBuildingFronts?window.cityBuildingFronts():{};
     if(valid())return roofPlanCache;
     const roofs=window.cityBuildingRoofs||{},climate=window.cityClimate(),lean=climate.roofs||[],avoid=climate.roofsAvoid||[],tally={};
+    // A group's look is the one most of its plots can have, a look of the
+    // climate counting half as much again, like a place's roof below.
+    const groups=plotGroups(),looks={},leaning=new Set(lean.map(m=>ROOF_LOOKS[m]||'sheet'));
     for(const b of BUILDINGS){
+      const all=buildingShortlist(b,fronts[plotKey(b)]).all,g=groups[plotKey(b)],l=looks[g]||(looks[g]={});
+      for(const look of new Set(all.map(window.cityRoofLook).filter(Boolean)))l[look]=(l[look]||0)+1;
       const place=plotPlace(b);if(place===null)continue;
-      const kinds=new Set(buildingShortlist(b,fronts[plotKey(b)]).all.map(id=>roofs[id]).filter(Boolean));
+      const kinds=new Set(all.map(id=>roofs[id]).filter(Boolean));
       const t=tally[place]||(tally[place]={});
       for(const k of kinds)t[k]=(t[k]||0)+1;
+    }
+    const groupLooks={};
+    for(const g of Object.keys(looks)){
+      const weight=k=>looks[g][k]*(leaning.has(k)?1.5:1);
+      groupLooks[g]=Object.keys(looks[g]).sort().reduce((best,k)=>best===null||weight(k)>weight(best)?k:best,null);
     }
     const places={};
     for(const place of Object.keys(tally)){
       const weight=k=>tally[place][k]*(lean.includes(k.split(' ')[0])?1.5:1);
       places[place]=Object.keys(tally[place]).sort().reduce((best,k)=>best===null||weight(k)>weight(best)?k:best,null);
     }
-    roofPlanCache={revision,buildings:BUILDINGS,places,lean,avoid,fronts};
+    roofPlanCache={revision,buildings:BUILDINGS,places,lean,avoid,fronts,groups,groupLooks};
     return roofPlanCache;
   }
   // The shortlist narrowed by roof: the climate's roofs where the plot has
@@ -147,6 +191,9 @@
     const leaning=plan.lean.length?all.filter(id=>roofs[id]&&plan.lean.includes(roofs[id].split(' ')[0])):[];
     let pool=leaning.length?leaning:all;
     if(!leaning.length){const kept=all.filter(id=>!roofAvoided(plan,roofs[id],family(id)));if(kept.length)pool=kept;}
+    // Then the look of the plot's group, and the place's roof among those.
+    const look=plan.groupLooks[plan.groups[plotKey(b)]],alike=look?pool.filter(id=>window.cityRoofLook(id)===look):[];
+    if(alike.length)pool=alike;
     const placed=want?pool.filter(id=>roofs[id]===want):[];
     return placed.length?placed:pool;
   }
@@ -164,12 +211,44 @@
     }
     return out;
   }
+  // The main buildings of the plots up to two tiles away that come before
+  // this one on the map (row by row, as for the variety rule): a plot keeps
+  // its building's distance from them (cityBuildingsCrowd,
+  // maps/city-lot-details.js).
+  function earlierBuildings(b){
+    const fronts=roofPlan().fronts,out=[];
+    for(const n of BUILDINGS){
+      if(!(n.row<b.row||n.row===b.row&&n.col<b.col))continue;
+      const gx=Math.max(n.col-b.col-(b.w||1),b.col-n.col-(n.w||1)),gy=Math.max(n.row-b.row-(b.h||1),b.row-n.row-(n.h||1));
+      if(gx>2||gy>2)continue;
+      const front=fronts[plotKey(n)],c=buildingChoice(n,front);
+      out.push(spotRect(c.id,buildingSpot(n,front,c.id,c.rotate)));
+    }
+    return out;
+  }
   function buildingChoice(b,front){
     const revision=window.citySceneryRevision(),key=[b.col,b.row,b.w||1,b.h||1,front].join(',');
     if(choiceRevision!==revision){choiceCache.clear();choiceRevision=revision;}
     if(choiceCache.has(key))return choiceCache.get(key);
     const listed=buildingShortlist(b,front),{target,rotate,context,demand,policy,wanted,family,artworkFallback}=listed;
-    const all=roofOrder(b,listed.all,family);
+    let all=roofOrder(b,listed.all,family);
+    // A building that would stand too close to an earlier neighbour's is
+    // passed over. Where every building of the list would, the plot takes a
+    // smaller one of its use: the biggest that keep the distance, and what
+    // is within 78% of them, as the list itself is made (owner, 2026-12-29:
+    // "some buildings are still too close").
+    let crowded=[],smaller=false; // for checks: what the distance passed over
+    if(window.cityBuildingsCrowd){
+      const next=earlierBuildings(b),crowds=id=>{const r=spotRect(id,buildingSpot(b,front,id,rotate));return next.some(o=>window.cityBuildingsCrowd(r,o));};
+      if(next.length&&all.some(crowds)){
+        const apart=all.filter(id=>!crowds(id));
+        if(apart.length){crowded=all.filter(crowds);all=apart;}
+        else{
+          const room=listed.eligible.filter(id=>!crowds(id));
+          if(room.length){const best=Math.max(...room.map(occupiedArea)),kept=room.filter(id=>occupiedArea(id)>=best*.78),authored=kept.filter(id=>wholeBuildings[id]);crowded=all;smaller=true;all=roofOrder(b,authored.length?authored:kept,family);}
+        }
+      }
+    }
     // Fixed physical size per sprite. Only complete buildings that already
     // fit the lot are candidates; neither roof dimensions nor corners change.
     const seed=citySeed(),theme=seedTheme;
@@ -186,13 +265,16 @@
     if(fresh)id=all.filter(v=>!beside.has(v)).pop();
     for(let i=0;i<all.length;i++){at-=weights[i];if(weights[i]&&at<=0){id=all[i];break;}}
     const actual=family(id)||'commercial',plotPurpose=policy.compatible(wanted(id),actual)?wanted(id):actual;
-    const result={id,rotate,target,purpose:plotPurpose,theme:plotPurpose.startsWith('residential')?'residential':plotPurpose,demand,artworkFallback,referenceDensity:context.referenceDensity};
+    const result={id,rotate,target,list:all,crowded,smaller,purpose:plotPurpose,theme:plotPurpose.startsWith('residential')?'residential':plotPurpose,demand,artworkFallback,referenceDensity:context.referenceDensity};
     choiceCache.set(key,result);return result;
   }
   window.cityBuildingTextureChoice=buildingChoice;
   // For checks: the plot's shortlist before the roof rule, and the roofs in force.
+  // A choice also says which list it drew from and what the distance rule
+  // passed over (`list`, `crowded`, `smaller`).
   window.cityBuildingShortlist=(b,front)=>buildingShortlist(b,front).all.slice();
-  window.cityRoofPlan=()=>{const p=roofPlan();return {places:{...p.places},lean:p.lean.slice(),avoid:JSON.parse(JSON.stringify(p.avoid))};};
+  window.cityRoofPlan=()=>{const p=roofPlan();return {places:{...p.places},lean:p.lean.slice(),avoid:JSON.parse(JSON.stringify(p.avoid)),groups:{...p.groups},groupLooks:{...p.groupLooks}};};
+  window.cityBuildingSpot=(b,front,id)=>spotRect(id,buildingSpot(b,front,id,false)); // where that model would stand on the plot
   window.cityBuildingFamily=id=>window.citySceneryPolicy.family(id,native[id])||null;
   window.cityPlotPlace=plotPlace;
   const buildingSizes=new Map();
@@ -549,16 +631,22 @@
     g.appendChild(grass);grassOverlay(g,grass,'grass-field');
   }
   window.cityFootwayMask=pavementMask;
-  window.cityBuildingPlacement=function(b,front){
-    const choice=buildingChoice(b,front),size=buildingSize(choice.id),angle=0;
-    const worldW=(choice.rotate?size.h:size.w)*TILE,worldH=(choice.rotate?size.w:size.h)*TILE;
+  // Where a building of this model stands on plot b: against the plot's front.
+  function buildingSpot(b,front,id,rotate){
+    const size=buildingSize(id),worldW=(rotate?size.h:size.w)*TILE,worldH=(rotate?size.w:size.h)*TILE;
     const lot={x:b.col*TILE,y:b.row*TILE,w:(b.w||1)*TILE,h:(b.h||1)*TILE},margin=TILE*.10;
     let cx=lot.x+lot.w/2,cy=lot.y+lot.h/2;
     if(front===0||front===undefined)cy=lot.y+lot.h-margin-worldH/2;
     if(front===90)cx=lot.x+margin+worldW/2;
     if(front===180)cy=lot.y+margin+worldH/2;
     if(front===270)cx=lot.x+lot.w-margin-worldW/2;
-    return {...choice,angle,front:front===undefined?0:front,cx,cy,iw:size.w*TILE,ih:size.h*TILE,worldW,worldH,lot};
+    return {cx,cy,iw:size.w*TILE,ih:size.h*TILE,worldW,worldH,lot};
+  }
+  // As a rectangle with its height, for cityBuildingsCrowd.
+  const spotRect=(id,s)=>({x:s.cx-s.worldW/2,y:s.cy-s.worldH/2,w:s.worldW,h:s.worldH,tall:window.cityBuildingTall(id,s.ih),house:window.citySingleHouse(id)});
+  window.cityBuildingPlacement=function(b,front){
+    const choice=buildingChoice(b,front);
+    return {...choice,angle:0,front:front===undefined?0:front,...buildingSpot(b,front,choice.id,choice.rotate)};
   };
   window.cityBuildingEntrance=function(p){
     const whole=wholeBuildings[p.id];
@@ -681,9 +769,23 @@
     let patioBlocked=false;
     if(p.theme==='residential'){const patio=window.cityLotGroundArea(p,window.cityLotSurface(b,front));
       if(patio.w>0&&patio.h>0){if(!housingFlats(p)&&driveKeeps.some(a=>overlaps(a,patio)))patioBlocked=true;else taken.push(patio);}}
+    // The plots up to two tiles away and the buildings on them: a further
+    // building keeps its distance from both (cityBuildingsCrowd,
+    // maps/city-lot-details.js).
+    const fronts=window.cityBuildingAccessPlan().fronts,plots=[],near=[];
+    for(const n of BUILDINGS){
+      if(n===b)continue;
+      const gx=Math.max(n.col-b.col-(b.w||1),b.col-n.col-(n.w||1)),gy=Math.max(n.row-b.row-(b.h||1),b.row-n.row-(n.h||1));
+      if(gx>2||gy>2)continue;
+      const q=window.cityBuildingPlacement(n,fronts[[n.col,n.row,n.w||1,n.h||1].join(',')]);
+      plots.push(q.lot);
+      near.push(spotRect(q.id,q));
+    }
     let links=[];
     const connect=annexes=>(links=window.citySiteAnnexLinks?window.citySiteAnnexLinks(p,window.cityLotSurface(b,front),annexes):[]);
-    objects.push(...window.cityLotFillerPlan(b,p,{reserved:taken,seed:':lot:'+key,random:suffix=>randomAfter(citySeed(),suffix),buildingIds,buildingSize,connect}));
+    // Whether every row of garages among these further buildings has a way out for its cars.
+    const wayOut=annexes=>!window.citySiteAnnexLinks||window.citySiteAnnexLinks(p,window.cityLotSurface(b,front),annexes,true);
+    objects.push(...window.cityLotFillerPlan(b,p,{reserved:taken,seed:':lot:'+key,random:suffix=>randomAfter(citySeed(),suffix),buildingIds,buildingSize,connect,wayOut,plots,near}));
     const occupiedBuildingTiles=(p.worldW*p.worldH*window.cityBuildingOccupiedFraction(p.id)+objects.filter(o=>native[o.id].category==='building').reduce((n,o)=>n+o.w*o.h*window.cityBuildingOccupiedFraction(o.id),0))/(TILE*TILE);
     const demandPerBuildingTile=p.demand.activity/occupiedBuildingTiles,relativeIntensity=p.referenceDensity?demandPerBuildingTile/p.referenceDensity:0;
     // Gardens, parking, sheds and lawns are excluded from occupied capacity.

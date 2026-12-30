@@ -42,6 +42,7 @@ const FREE_MAPS = [];
 // ahead of the planner on the map before.
 const FREE_MAP_LIBRARY = [
   { id: "5501", tiles: 72, buses: 5, afterLevel: 3 },
+  { id: "9501", tiles: 96, buses: 9, afterLevel: 4 },
   { id: "16501", tiles: 128, buses: 16, afterLevel: 5 },
 ];
 // The web demo has no free play: its course stops before any free map opens,
@@ -59,7 +60,7 @@ function freePlayMapRequested() {
 }
 
 // Bump when publishing map payloads, including starting-traffic snapshots.
-const MAP_ASSET_VERSION = 'junction-20261226a';
+const MAP_ASSET_VERSION = 'merge-20261227c';
 // The game plays the course (owner, 2026-11-23: levels are ordered map lists,
 // played in turn): every map is loaded, in catalogue order, and
 // maps/course.js then puts them in course order. Level 1 starts on map 1004,
@@ -79,13 +80,17 @@ MAP_LIBRARY.forEach(function(mapFiles, levelIndex) {
     document.write('<script src="' + src + '?v=' + MAP_ASSET_VERSION + '"><\/script>');
     return;
   }
+  // Of a place with stand-ins only this run's map is loaded, and a map not
+  // in the course yet is not (maps/course-pool.js).
   mapFiles.forEach(function(src) {
+    if (typeof GoodServiceCoursePool !== "undefined" && !GoodServiceCoursePool.loads(src.match(/map-(\d+)\.js$/)[1])) return;
     document.write('<script src="' + src + '?v=' + MAP_ASSET_VERSION + '"><\/script>');
   });
 });
 if (freePlayMapRequested()) document.write('<script src="maps/free/map-' + freePlayMapRequested() + '.js?v=' + MAP_ASSET_VERSION + '"><\/script>');
-else if (!tierModeRequested()) document.write('<script src="maps/course.js?v=order-20261213e"><\/script>');
-// Tier mode's first run opened Level 1 on map 1004, as the course does.
+else if (!tierModeRequested()) document.write('<script src="maps/course.js?v=pace-20261230a"><\/script><script src="maps/course-pace.js?v=pace-20261230b"><\/script>');
+// Tier mode's first run opens Level 1 on map 1004, the course's first map
+// until 2026-12-29 (now 1005): the tools' checks of the tips are written on it.
 function firstRunMapFile(levelIndex, mapFiles) {
   if (levelIndex !== 0) return null;
   let tips = true;
@@ -99,48 +104,48 @@ function tierModeRequested() {
   if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return false;
   try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
 }
-document.write('<script src="maps/bus-visual-experiments.js?v=shadow-edge-20261227a"><\/script>');
-document.write('<script src="maps/bus-follow.js?v=merge-20261225pr"><\/script>');
+document.write('<script src="maps/bus-visual-experiments.js?v=keys-boardpan-20261230a"><\/script>');
+document.write('<script src="maps/bus-follow.js?v=keys-boardpan-20261230a"><\/script>');
 document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
-document.write('<script src="maps/route-undo.js?v=fpmerge-20261226b"><\/script>');
-document.write('<script src="maps/lesson-traps.js?v=trap5002-20261223a"><\/script>');
+document.write('<script src="maps/route-undo.js?v=redo-20261230a"><\/script>');
+document.write('<script src="maps/lesson-traps.js?v=loops23-20261224b"><\/script>');
 document.write('<script src="maps/lesson-debrief.js?v=lessons-20261208a"><\/script>');
-document.write('<script src="maps/hint-ladder.js?v=livescore-20261224a"><\/script>');
+document.write('<script src="maps/hint-ladder.js?v=pace-20261230b"><\/script>');
 document.write('<script src="maps/rule-checks-lib.js?v=rules-20261207a"><\/script>');
 document.write('<script src="maps/rule-checks.js?v=rules-20261207a"><\/script>');
-document.write('<script src="maps/route-notes.js?v=lessons-20261208a"><\/script>');
-document.write('<script src="maps/rag-phrases.js?v=rags-20261226tico"><\/script>');
-document.write('<script src="maps/theme-tunes.js?v=themes-20261226tico"><\/script>');
+document.write('<script src="maps/route-notes.js?v=tipsoff-20261218a"><\/script>');
+document.write('<script src="maps/rag-phrases.js?v=rags-20261230rialto"><\/script>');
+document.write('<script src="maps/theme-tunes.js?v=themes-20261229first"><\/script>');
 document.write('<script src="maps/crowd-recordings.js?v=crowd-20261214b"><\/script>');
-document.write('<script src="maps/game-audio.js?v=audio-20261226major"><\/script>');
+document.write('<script src="maps/game-audio.js?v=audio-20261230rialto"><\/script>');
 document.write('<script src="maps/citaro-bus-data.js?v=arms-20261022a"><\/script>');
 document.write('<script src="maps/vehicle-outlines.js?v=20261227a"><\/script>');
 // Where planted trees stand at the kerb, for the cars (tools/kerb-trees.cjs).
-document.write('<script src="maps/kerb-trees.js?v=kerbtrees-20261223a"><\/script>');
-document.write('<script src="maps/map-bake-data.js?v=bake-20261223a"><\/script>');
-document.write('<script src="maps/map-bake.js?v=oneview-20261223a"><\/script>');
+document.write('<script src="maps/kerb-trees.js?v=order-20261230a"><\/script>');
+document.write('<script src="maps/map-bake-data.js?v=order-20261230a"><\/script>');
+document.write('<script src="maps/map-bake.js?v=order-20261230a"><\/script>');
 document.write('<script src="maps/vehicle-shadows.js?v=edge-20261227a"><\/script>');
 document.write('<script src="maps/citaro-bus-tints.js?v=tints-20261108a"><\/script>');
 document.write('<script src="maps/citaro-bus.js?v=oneview-20261223a"><\/script>');
-document.write('<script src="maps/city-native-assets.js?v=bends-20261223a"><\/script>');
+document.write('<script src="maps/city-native-assets.js?v=scale-20261226a"><\/script>');
 document.write('<script src="maps/city-entrance-assets.js?v=props-20261022b"><\/script>');
-document.write('<script src="maps/city-whole-building-assets.js?v=review-20261206a"><\/script>');
+document.write('<script src="maps/city-whole-building-assets.js?v=order-20261230a"><\/script>');
 document.write('<script src="maps/city-climate.js?v=wide-20261214d"><\/script>');
 document.write('<script src="maps/city-surface-policy.js?v=city-20261020a"><\/script>');
 document.write('<script src="maps/city-building-calibration.js?v=roofs-20261201a"><\/script>');
-document.write('<script src="maps/city-building-views.js?v=roofs-20261201a"><\/script>');
+document.write('<script src="maps/city-building-views.js?v=scale-20261226a"><\/script>');
 document.write('<script src="maps/city-building-areas.js?v=roofs-20261201a"><\/script>');
-document.write('<script src="maps/city-scenery.js?v=noside-20261123a"><\/script>');
+document.write('<script src="maps/city-scenery.js?v=order-20261230a"><\/script>');
 document.write('<script src="maps/city-prop-views.js?v=stop-20261214c"><\/script>');
-document.write('<script src="maps/city-building-roofs.js?v=merge-20261202a"><\/script>');
-document.write('<script src="maps/city-building-facades.js?v=light-20261209b"><\/script>');
-document.write('<script src="maps/city-textures.js?v=oneview-20261223a"><\/script>');
+document.write('<script src="maps/city-building-roofs.js?v=order-20261230a"><\/script>');
+document.write('<script src="maps/city-building-facades.js?v=order-20261230a"><\/script>');
+document.write('<script src="maps/city-textures.js?v=order-20261230a"><\/script>');
 document.write('<script src="maps/city-traffic-signals.js?v=mast-20261223a"><\/script>');
-document.write('<script src="maps/city-lot-details.js?v=light-20261209b"><\/script>');
+document.write('<script src="maps/city-lot-details.js?v=order-20261230a"><\/script>');
 document.write('<script src="maps/city-street-art.js?v=bends-20261223a"><\/script>');
 document.write('<script src="maps/city-ground-wear.js?v=wear-20261214a"><\/script>');
 document.write('<script src="maps/city-building-access.js?v=housing-20261201a"><\/script>');
-document.write('<script src="maps/city-driveways.js?v=nostandin-20261223a"><\/script>');
+document.write('<script src="maps/city-driveways.js?v=order-20261230a"><\/script>');
 document.write('<script src="maps/city-wide-pavements.js?v=wide-20261214d"><\/script>');
 document.write('<script src="maps/city-lot-fences.js?v=light-20261209b"><\/script>');
 document.write('<script src="maps/city-light.js?v=mast-20261223a"><\/script>');
@@ -160,7 +165,7 @@ window.addEventListener("load", function() {
     ".clock-badge{z-index:30!important;}" +
     ".solution-history-card{position:relative;background:#0E1A24;border:1px solid var(--border);border-radius:6px;padding:2px;}" +
     ".solution-history-card svg{display:block;width:62px;height:35px;}" +
-    "#timetableContent{font-family:var(--mono);font-size:10px;}" +
+    "#timetableContent{font-family:var(--mono);font-size:12px;}" +
     ".tt-route{margin:0 0 14px;}" +
     ".tt-route-head{font-weight:700;margin:12px 0 6px;display:flex;align-items:center;gap:8px;}" +
     ".tt-roundel{flex:0 0 22px;width:22px;height:22px;}" +
@@ -187,7 +192,7 @@ window.addEventListener("load", function() {
     // The second part: a little air and a hairline, not a new table.
     // (!important: maps/ui-skin.css sets the cells' padding and rule colour.)
     ".tt-table .tt-part+.tt-part tr:first-child td{padding-top:16px!important;border-top:1px solid var(--border)!important;}" +
-    ".tt-note{color:var(--muted);font-size:9px;margin:3px 0 0;}" +
+    ".tt-note{color:var(--muted);font-size:12px;line-height:1.45;margin:3px 0 0;}" +
     ".tt-improving{color:var(--accent,var(--text));}";
   document.head.appendChild(routeStyle);
 
@@ -210,7 +215,7 @@ window.addEventListener("load", function() {
   timetableBtn.className = "icon-btn";
   timetableBtn.id = "timetableBtn";
   timetableBtn.setAttribute("aria-label", "Detailed timetables");
-  timetableBtn.title = "Detailed timetables";
+  timetableBtn.title = "Detailed timetables (T)";
   timetableBtn.textContent = "▦";
   if (odBtn) odBtn.insertAdjacentElement("afterend", timetableBtn);
 
@@ -263,6 +268,7 @@ window.addEventListener("load", function() {
       label.setAttribute("paint-order", "stroke");
       label.setAttribute("pointer-events", "none");
       label.textContent = ids.names[place] || ids.places[place] || place;
+      label.dataset.place = place;  // its departure board (maps/timetable-overlay.js)
       svgEl.appendChild(label);
     });
   }
@@ -438,7 +444,7 @@ window.addEventListener("load", function() {
     }
     const active = routes.filter(function(r) { return r.buses > 0; });
     ttMarkRoutes = []; ttHits = [];
-    let html = "<p class='tt-note'>Times show departures in minutes past the hour. Arrivals at timing stops are shown in grey." +
+    let html = "<p class='tt-note'>Each column (T1, T2\u2026) is one trip around the route: its departures, in minutes past the hour. Arrivals at timing stops are shown in grey." +
       "<span class='tt-key-dot'></span>where a bus is<span class='tt-key-ring'></span>where the timetable puts it." +
       (timetableStillImproving() ? " <span class='tt-improving'>The search is still improving this timetable.</span>" : "") + "</p>";
     contexts.forEach(function(rc, i) {
@@ -770,9 +776,40 @@ window.addEventListener("load", function() {
     if (["odBtn", "infoBtn", "settingsBtn"].includes(e.target && e.target.id)) timetablePanel.classList.add("hidden");
   });
 
+  // The stops where the shown timetable makes a bus wait a minute or more for
+  // another. Not the score's platform conflicts: those ask a minute's
+  // clearance of a stop for one bus, and a stop holds two, so they also name
+  // stops where nobody waits (owner, 2026-12-27). A bus waits when both places
+  // are taken as it arrives, or when the bus in front leaves after its own time.
+  function stopsWhereBusesQueue(contexts) {
+    const byStop = {}, out = [];
+    (contexts || []).forEach(function(rc) {
+      if (rc.frequency < 1) return;
+      stopsOn(rc.route).forEach(function(stop) {
+        dispatchTimesAtStop(rc, stop).forEach(function(phase, trip) {
+          const dwell = eventDwellTime(rc, stop, trip);
+          (byStop[stop] || (byStop[stop] = [])).push({ arrival: mod(phase - dwell, 60), dwell: dwell });
+        });
+      });
+    });
+    Object.keys(byStop).forEach(function(stop) {
+      const visits = byStop[stop].sort(function(a, b) { return a.arrival - b.arrival; }), n = visits.length;
+      const left = []; // when each bus leaves, in order: none passes another
+      let worst = 0;
+      // The second hour counts, with the first one's last buses still there.
+      for (let k = 0; k < 2 * n; k++) {
+        const v = visits[k % n], arrival = v.arrival + (k >= n ? 60 : 0), due = arrival + v.dwell;
+        const free = k >= 2 ? Math.max(arrival, left[k - 2]) : arrival;
+        left.push(Math.max(due, free + BASE_DWELL, k ? left[k - 1] : 0));
+        if (k >= n) worst = Math.max(worst, free - arrival, left[k] - due);
+      }
+      if (worst >= 1 - 1e-9) out.push({ stop: stop, wait: worst });
+    });
+    return out.sort(function(a, b) { return b.wait - a.wait || String(a.stop).localeCompare(String(b.stop)); });
+  }
   if (typeof platformConflictMessage === "function") {
     platformConflictMessage = function(result) {
-      const conflicts = (result && result.platformConflicts) || [];
+      const conflicts = stopsWhereBusesQueue(result && result.contexts);
       if (!conflicts.length) return "";
       // In the player's words: which stops, not how often or by how many
       // minutes (GUI review, 2026-12-25). The delay is in the score. A stop
@@ -783,7 +820,7 @@ window.addEventListener("load", function() {
         const name = stopPlaceLabel(c.stop, among);
         if (stops.indexOf(name) < 0) stops.push(name);
       });
-      return "Buses queue for the stop at " +
+      return "Buses queue at " +
         (stops.length > 1 ? stops.slice(0, -1).join(", ") + " and " : "") + stops[stops.length - 1] + ".";
     };
   }

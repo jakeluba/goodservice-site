@@ -40,10 +40,18 @@
   }
   return {sites,plots:Object.fromEntries(plots.map(p=>[p.key,p])),totalActivity:Object.values(sites).reduce((a,s)=>a+s.activity,0)};
  }
- function purpose(intensity,roll){
-  if(intensity>=1.25)return roll<.55?'residential-dense':roll<.93?'commercial':'civic';
-  if(intensity>=.85)return roll<.48?'residential':roll<.76?'commercial':roll<.90?'civic':'industrial';
-  return roll<.68?'residential':roll<.92?'industrial':'civic';
+ // A plot's use, from how busy it is and two rolls. `own` is the plot's own
+ // dice and decides only whether it is civic: schools and clinics stand
+ // among everything. `roll` is the zone's (zoneRolls, below) and runs from
+ // housing through shops to industry in every band, so that one stretch of
+ // the map gets one kind of use. The shares of each use are what they were
+ // when one roll decided all: busy 55% dense housing, 38% commercial, 7%
+ // civic; middling 48% housing, 28% commercial, 14% civic, 10% industrial;
+ // quiet 68% housing, 24% industrial, 8% civic.
+ function purpose(intensity,roll,own){
+  if(intensity>=1.25)return own<.07?'civic':roll<.55/.93?'residential-dense':'commercial';
+  if(intensity>=.85)return own<.14?'civic':roll<.48/.86?'residential':roll<.76/.86?'commercial':'industrial';
+  return own<.08?'civic':roll<.68/.92?'residential':'industrial';
  }
  // Reviewed roof/façade types from the formerly unclassified reference crops.
  // Keep future unreviewed sprites unclassified rather than guessing their use.
@@ -63,8 +71,15 @@
   'ref-medium-04':'commercial','ref-medium-05':'industrial','ref-medium-06':'commercial',
   'ref-roof-large-01':'residential','ref-roof-large-02':'residential',
   'ref-roof-large-03':'residential','ref-roof-large-04':'commercial',
-  'ref-roof-large-05':'industrial','ref-roof-large-06':'commercial'
+  'ref-roof-large-05':'industrial','ref-roof-large-06':'commercial',
+  // Single houses whose names put them with the flats.
+  'ref-res-wide-04':'residential','brick-apartments':'residential'
  };
+ // The detached single houses: the house series and those of the older
+ // pictures that show one (read by eye, 2026-12-29). Such a house stands in a
+ // garden (cityBuildingsCrowd, maps/city-lot-details.js).
+ const SINGLE_HOUSES=new Set(['ref-res-mixed-02','ref-res-mixed-03','ref-res-mixed-04','ref-res-standard-06','ref-res-standard-07','ref-res-wide-04','row-houses','brick-apartments','townhouse']);
+ window.citySingleHouse=id=>/^(house|whole-house)-/.test(id)||SINGLE_HOUSES.has(id);
  function family(id,info){
   if(reviewedFamilies[id])return reviewedFamilies[id];
   if(/apartment|residence|ref-courtyard|ref-res-wide|residential-block/.test(id))return 'residential-dense';
@@ -98,7 +113,24 @@
  };
  window.citySceneryRevision=()=>window.citySceneryContext().revision;
  window.cityPlotDemand=b=>window.citySceneryContext().plots[identity(b)]||{activity:0,area:area(b),source:'unassigned'};
- window.cityPlotPurpose=(b,intensity)=>purpose(intensity,random(window.citySceneryContext().seed+':purpose:'+identity(b)));
+ // Zoning (owner, 2026-12-29). A plot's use was one roll of the dice per
+ // plot, so a warehouse stood between houses. The zone's roll follows a slow
+ // field over the map (value noise, ZONE tiles between its points), with a
+ // little of the plot's own dice left in it for the odd shop among houses.
+ // The rolls are then ranked over the map's plots, so they stay evenly
+ // spread and the city keeps its shares of each use.
+ const ZONE=18,OWN_DICE=.1;
+ function zoneRolls(ctx){
+  if(ctx.zoneRolls)return ctx.zoneRolls;
+  const Z=ZONE,O=OWN_DICE;
+  const at=(i,j)=>random(ctx.seed+':zone:'+i+','+j),ease=t=>t*t*(3-2*t);
+  const field=(x,y)=>{const i=Math.floor(x/Z),j=Math.floor(y/Z),u=ease(x/Z-i),v=ease(y/Z-j);
+   return (at(i,j)*(1-u)+at(i+1,j)*u)*(1-v)+(at(i,j+1)*(1-u)+at(i+1,j+1)*u)*v;};
+  const plots=BUILDINGS.map(b=>{const key=identity(b);return {key,v:field(b.col+(b.w||1)/2,b.row+(b.h||1)/2)*(1-O)+random(ctx.seed+':zone-own:'+key)*O};});
+  plots.sort((a,b)=>a.v-b.v||(a.key<b.key?-1:1));
+  return ctx.zoneRolls=Object.fromEntries(plots.map((p,i)=>[p.key,(i+.5)/plots.length]));
+ }
+ window.cityPlotPurpose=(b,intensity)=>{const ctx=window.citySceneryContext(),roll=zoneRolls(ctx)[identity(b)];return purpose(intensity,roll===undefined?.5:roll,random(ctx.seed+':purpose:'+identity(b)));};
  // The same stage is used by old maps and newly exported cities. Planners
  // reserve gates/driveways first, then pack lots, surfaces and vegetation.
  window.cityScenePlan=function(){

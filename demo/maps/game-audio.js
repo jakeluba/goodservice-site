@@ -158,8 +158,9 @@
   function note(name) { played.push(name); playedTotal++; if (played.length > KEEP) played.splice(0, played.length - KEEP); }
   function ready() { return !!(ctx && ctx.state === "running" && enabled()); }
   function now() { return ctx ? ctx.currentTime : 0; }
-  // The music's key: the climate's, and in free play the DJ's move (djShift).
-  function hz(midi) { return 440 * Math.pow(2, (midi + climate.key + djShift - 69) / 12); }
+  // The music's key: the climate's, and in free play the DJ's move (djShift)
+  // and a form's part in another key (djMod: a trio, a contrast).
+  function hz(midi) { return 440 * Math.pow(2, (midi + climate.key + djShift + djMod - 69) / 12); }
 
   // ---- Tension -------------------------------------------------------------
   // It follows the waiting crowd (moodTarget, from watch()) over MOOD_TAU_S.
@@ -445,7 +446,7 @@
   function engineDetune(oct) { return DETUNE_CENTS * Math.pow(2, -oct); }
   // The climate's key only: an engine's note is set, not glided, so the DJ's
   // key changes (djShift) would make every engine jump.
-  function engineFreq(st) { return hz(engineRoot() + (st.size || 0) + engineNote(st)) / Math.pow(2, djShift / 12); }
+  function engineFreq(st) { return hz(engineRoot() + (st.size || 0) + engineNote(st)) / Math.pow(2, (djShift + djMod) / 12); }
   // ---- The engine synthesiser ----
   // One AudioWorklet renders every engine (owner, 2026-12-11: "when a lot
   // of car sounds overlapping I hear tiny random ticks ... like rain"). As
@@ -1436,6 +1437,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // band repeating one bar: owner, 2026-12-14, "the music tends to stuck in a
   // short loop").
   let theme = null, themeBar = 0, themeVariant = "plain", lastTenseAt = -1e9, barErrors = 0, wasTense = false;
+  let stepErrors = 0, lastStepError = null;  // a step that threw (it is skipped; for the checks)
   const RAG_CALM_S = 90;
   function themeOn() { return !!theme && part("theme"); }
   function themeNow() { return themeOn() && level() < 0.3; }
@@ -1464,8 +1466,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // 0: opening notes, 1: half phrases, 2: whole.
   function themeStage() {
     if (revealed || themePick() > 0) return 2;
-    // Free play: by the track's bar (the DJ set, below).
-    if (dj) return dj.bar < 24 ? 0 : dj.bar < 48 ? 1 : 2;
+    // Free play: by the form's part (the build's first parts; the DJ set, below).
+    if (dj) return dj.block && dj.block.stage != null ? dj.block.stage : 2;
     return calmS < revealS() / 2 ? 0 : 1;
   }
   function courseRank(id) {
@@ -1510,7 +1512,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // bar lends the band its chord and its first two beats of tune. A waltz's
   // bar is the band's bar in 3/4, all three beats, at the band's beat.
   function buildTheme(r) {
-    const lead = r.lead || 0, L = r.bar || 8, harmony = [], cells = [], comp = [];
+    const lead = r.lead || 0, L = r.bar || 8, harmony = [], cells = [], comp = [], bassCells = [];
     // scale: band steps a tune step lasts; span: the tune steps a band bar holds.
     const waltz = !!r.waltz && L === 12, scale = waltz ? 1 : 2, span = waltz ? 12 : 8;
     const inBar = function(b) { const lo = (b + lead) * L; return function(n) { return n[0] >= lo && n[0] < lo + L; }; };
@@ -1519,12 +1521,13 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       harmony.push(chordOfBar(bass, ch, r.tuneHarmony ? r.melody.filter(inBar(b)).filter(function(n) { return r.tuneHarmony === "all" || n[0] % 4 === 0; }) : null));
       cells.push(r.melody.filter(inBar(b)).filter(function(n) { return n[0] - lo < span; }).map(function(n) { return [n[0] - lo, n[1], n[2]]; }));
       comp.push(ch.map(function(c) { return (c[0] - lo) * scale; }));
+      bassCells.push(bass.filter(function(n) { return n[0] - lo < span; }).map(function(n) { return [(n[0] - lo) * scale, n[1], Math.max(1, n[2]) * scale]; }));
     }
     // A bar without its own chord keeps the one before (the first, the first found).
     const first = harmony.find(Boolean) || CHORDS[0];
     for (let b = 0; b < 8; b++) if (!harmony[b]) harmony[b] = b ? harmony[b - 1] : first;
     const top = Math.max.apply(null, r.melody.map(function(n) { return n[1]; }));
-    return { rag: r, harmony: harmony, cells: cells, comp: comp, octave: top + djShift > 86 ? -12 : 0, waltz: waltz, scale: scale };
+    return { rag: r, harmony: harmony, cells: cells, comp: comp, bassCells: bassCells, octave: top + djShift + djMod > 86 ? -12 : 0, waltz: waltz, scale: scale };
   }
   // A tune's name, composer and year (a traditional tune has none).
   function tuneName(r) { return r.title + " (" + (r.composer || "Scott Joplin") + (r.year ? ", " + r.year : "") + ")"; }
@@ -1574,7 +1577,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   }
   function readTheme() {
     const r = themeTune();
-    theme = r ? buildTheme(settled && minorTune(r) ? majorTune(r) : r) : null;
+    theme = r ? buildTheme((settled || djMajor) && minorTune(r) ? majorTune(r) : r) : null;
+    themeMain = theme;
     themeBar = 0;
   }
   // Passed or not: a minor theme changes mode with it, at the same bar.
@@ -1589,15 +1593,15 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // randomly played, but there's some continuity. Maybe we could give the DJ
   // some extra powers to alter the music further."
   // On a free-play map the band plays the whole catalogue as a set, a tune a
-  // track of DJ_TRACK_BARS bars (about four and a half minutes; owner, the
-  // same day: "we could stick to one track longer than around 3 mins. I
-  // don't want it to be too busy"):
-  // - a track: the tune's opening notes (24 bars), half of each phrase (24),
-  //   then the whole strain; from DJ_BREAK_AT a breakdown (a glide, the
-  //   strain's first bar looped as the filter opens), the drop (the tune in
-  //   full, the rag section), and the last DJ_OUTRO_BARS an outro without the
-  //   melody, its first note thrown into the echo, the filter closing; the
-  //   next track comes in on the beat, the filter open again;
+  // track of four and a quarter to five and a half minutes (owner, the same
+  // day: "we could stick to one track longer than around 3 mins. I don't
+  // want it to be too busy"):
+  // - a track has a form of its tune's genre (Free play: the track's form,
+  //   below; docs/DJ_FORMS.md): a classic rag's strains and trio, a stomp's
+  //   solos and breaks, the head arrangement's drop first and last, a waltz
+  //   chain, a dub version..., or the build every track once had (the tune by
+  //   stages, a breakdown, the drop, an outro); the next track comes in on
+  //   the beat, the filter open again;
   // - the order (owner, the same day: "some treated like a main theme and
   //   some very rarely chosen, so there's always some surprise. The main
   //   theme could last around a real time hour"; then, "time to 45 min and a
@@ -1606,8 +1610,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   //   count; kept for the map; an "hour" below), back every third track on
   //   average but not regularly (owner: "every 3 tracks on average, but not
   //   regularly": gaps of 2, 3 and 4 tracks, each three in a seeded order)
-  //   and different each time (another key, a tempo up or down, every other
-  //   return cut to its last half); between, a medium rotation of
+  //   and different each time (another form, another key, a tempo up or
+  //   down, every other return from its middle part on); between, a medium rotation of
   //   DJ_MEDIUM tunes of the map's climate close to the main theme (the hour
   //   before's main theme among them), each about twice an hour, chosen by
   //   the set's energy (DJ_WAVE: warm up, build, peak, cool down; a tune's
@@ -1627,12 +1631,12 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   //   the engines keep the city's key), the tempo (the climate's, 5 % down
   //   to 5 % up with the track's energy, eased a bpm a bar), the filter (a
   //   low-pass on the music: opened through the breakdown, closed through
-  //   the outro), the loop and the drop, and the echo throw.
+  //   the outro, dipped in a dub version), the loop and the drop, and the
+  //   echo throw.
   // A set does not stop: a rest (hush) is a glide here.
   // Trouble still wins: from 0.3 the drift, the track's tune unfinished; the
   // DJ's moves wait for a calm section's end. A pass (ahead of the planner,
   // maps/free-play-rival.js) is a pass's: the sting, then the drop.
-  const DJ_TRACK_BARS = 96, DJ_BREAK_AT = 60, DJ_OUTRO_BARS = 8;
   const DJ_WAVE = [0.2, 0.4, 0.6, 0.8, 0.95, 0.65, 0.35];
   function freePlay() { try { return typeof isFreePlay === "function" && !!isFreePlay(); } catch (e) { return false; } }
   function djOpen() { return ctx ? Math.min(18000, ctx.sampleRate / 2 - 200) : 18000; }
@@ -1721,7 +1725,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   }
   // The set's state: era (the hour), eraS (its seconds played), t (its
   // tracks), n (all tracks), seen (each tune's last track n), guests, mainN.
-  function djFresh() { return { era: 0, eraS: 0, t: 0, n: 0, seen: {}, guests: 0, lastGuest: -9, mainN: 0, prev: null }; }
+  function djFresh() { return { era: 0, eraS: 0, t: 0, n: 0, seen: {}, guests: 0, lastGuest: -9, mainN: 0, prev: null, form: null, mainForm: null }; }
   // The next track: { id, kind: "main" | "medium" | "rare" | "guest" }, the state moved on.
   function djNext(st, mapId, clim) {
     if (st.eraS >= DJ_ERA_S) { st.era++; st.eraS = 0; st.t = 0; st.guests = 0; st.lastGuest = -9; st.mainN = 0; }
@@ -1729,7 +1733,10 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     const rnd = seeded(djHash(mapId, st.era + 1, st.t + 1)), main = djMain(mapId, clim, st.era), next = djMain(mapId, clim, st.era + 1);
     const prev = st.prev && byId(st.prev), ago = function(id) { return id in st.seen ? st.n - st.seen[id] : 1e6; };
     let id, kind;
-    if (djMainAt(mapId, 0, st.n) && st.prev !== main) { id = main; kind = "main"; }
+    // The main theme every two to four tracks, and twice an era at the least:
+    // whole pieces are long (owner, 2026-12-29), so past the era's middle
+    // one heard only once comes back next.
+    if ((djMainAt(mapId, 0, st.n) || st.mainN < 2 && st.eraS >= DJ_ERA_S / 2) && st.prev !== main) { id = main; kind = "main"; }
     else if (next !== main && st.eraS >= DJ_ERA_S - DJ_GUEST_S && st.guests < 1 && st.prev !== next) { id = next; kind = "guest"; }
     else if (rnd() < DJ_RARE * DJ_MAIN_EVERY / (DJ_MAIN_EVERY - 1)) {
       const med = djMediumFor(mapId, clim, st.era);
@@ -1750,7 +1757,9 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       kind = "medium";
     }
     if (kind === "guest") { st.guests++; st.lastGuest = st.t; }
-    const out = { id: id, kind: kind, era: st.era, ret: kind === "main" ? st.mainN : -1 };
+    const form = djFormFor(st, mapId, id, kind, clim);
+    st.form = form; if (kind === "main") st.mainForm = form;
+    const out = { id: id, kind: kind, era: st.era, ret: kind === "main" ? st.mainN : -1, form: form };
     if (kind === "main") st.mainN++;
     st.seen[id] = st.n; st.n++; st.t++; st.prev = id;
     return out;
@@ -1758,14 +1767,622 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // For the checks: the first tracks of a fresh set, three minutes each.
   function djPlan(mapId, tracks, clim) {
     const st = djFresh(), out = [];
-    for (let i = 0; i < tracks; i++) { out.push(djNext(st, String(mapId), clim || climateId)); st.eraS += DJ_TRACK_S; }
+    for (let i = 0; i < tracks; i++) {
+      const x = djNext(st, String(mapId), clim || climateId), r = rags().find(function(t) { return t.id === x.id; });
+      const f = r ? djExpand(x.form, r, djBpm(r, x.ret, clim || climateId)) : null, from = f ? djStartPart(f, x.ret).at : 0;
+      // Its playing time: a short edit's from where it starts.
+      x.edit = from > 0;
+      x.secs = f ? Math.round(f.parts.reduce(function(a, p) { return a + (p.at >= from ? p.secs : 0); }, 0)) : DJ_TRACK_S;
+      x.parts = f ? f.parts.map(function(p) { return p.k; }) : [];
+      out.push(x); st.eraS += x.secs;
+    }
     return out;
+  }
+  // ---- Free play: the track's form ----------------------------------------------
+  // Owner, 2026-12-27: every track had one shape (the tune coming in, the
+  // breakdown at bar 60, the drop, the outro), "heavy, predictable"; wanted
+  // "different order/share/length of the tune sections. For example the
+  // drop could occur at the start and then at the end with solos in
+  // between, like some Brazilian songs do", "even more of them. But not
+  // randomly, maybe do some research first". So a track has a form, taken
+  // from how its tune's genre is played (docs/DJ_FORMS.md, with the
+  // research): a list of parts, each eight bars unless it says otherwise.
+  // - intro (how: tail, the tune's last four bars; vamp, its first chord,
+  //   rhythm only; bass, the bass alone; fanfare, four marcato bars; free,
+  //   pad and arpeggio, slower);
+  // - the parts that play the piece's next section as written, eight bars a
+  //   section (DJ_SEC_PARTS): head (the tune at half speed, in its voice),
+  //   drop (as written: the rag section), trio (in the subdominant, softer,
+  //   on the organ), contrast (a minor tune in its major, a major one in the
+  //   subdominant, the band thinner), shout (the full band, melodica and
+  //   organ in octaves);
+  // - band: the band's own sections (arc, walk, ride, glide), over the
+  //   section just heard, its melody cut or out, so it covers none; stage:
+  //   the tune's head coming in by stages;
+  // - the repeats, the section just heard again (DJ_REPEAT_PARTS): vari (a
+  //   variation by the listener's ear; busy: more of it), trade (four bars
+  //   each, a, b, or a voice and the drums, a line over its chords), brk
+  //   (the break strain: the band's hits answered by the drums), version
+  //   (the dub: bass and drums, parts dropped two bars at a time, fragments
+  //   into the echo, the filter dipping);
+  // - the endings, the last section's bars: tag (its last two bars three
+  //   times), coda (its last four, slowing), fade (its last two again and
+  //   again, thinning), stinger (one chord), outro (the filter closing, the
+  //   echo throw); loop (the breakdown).
+  // voice: melodica (the default), organ, arp (the triangle). again: the
+  // parts played again, before part againAt, until the piece's every section
+  // has its part and the track lasts DJ_FORM_MIN_S (djExpand). tempo: the
+  // part's tempo against the track's (ease: bpm a bar towards it); accel: the
+  // form gathers that much speed over its length. No solos (owner,
+  // 2026-12-29, after hearing each part alone: the variations and trading
+  // fours stay, the solos and the walking bass go).
+  const DJ_FORM_MIN_S = 240, DJ_FORM_MAX_S = 480;
+  const DJ_VOICES = ["melodica", "organ", "arp", "bass"];
+  const DJ_FORMS = {
+    classic: { name: "Classic rag", big: true, againAt: 6, again: [["vari", { busy: 1 }], ["head"]],
+      parts: [["intro", { how: "tail" }], ["head"], ["vari"], ["vari", { voice: "organ" }], ["vari", { voice: "arp" }], ["head"], ["trio"], ["trio", { voice: "melodica" }], ["drop"], ["drop"], ["shout"], ["stinger"]] },
+    march: { name: "March", big: true, againAt: 5, again: [["vari", { voice: "melodica" }]],
+      parts: [["intro", { how: "fanfare" }], ["head"], ["head", { voice: "organ" }], ["vari", { voice: "organ" }], ["vari", { voice: "arp" }], ["trio"], ["trio", { voice: "arp" }], ["brk"], ["shout", { mod: 5 }], ["brk"], ["shout", { mod: 5 }], ["stinger"]] },
+    stomp: { name: "Stomp", big: true, againAt: 8, again: [["head", { voice: "arp" }], ["trade", { a: "arp", b: "drums" }]],
+      parts: [["intro", { how: "vamp" }], ["head"], ["drop"], ["head", { voice: "organ" }], ["trade", { a: "melodica", b: "drums" }], ["head", { voice: "arp" }], ["trade", { a: "organ", b: "drums" }], ["shout"], ["drop"], ["tag"], ["stinger"]] },
+    headsolos: { name: "Drops around the strains", againAt: 6, again: [["head", { voice: "organ" }], ["trade", { a: "organ", b: "drums" }]],
+      parts: [["drop"], ["drop"], ["head", { voice: "arp" }], ["head"], ["head", { voice: "organ" }], ["trade", { a: "melodica", b: "arp" }], ["head"], ["drop"], ["drop"], ["tag"]] },
+    stride: { name: "Stride", big: true, againAt: 5, again: [["vari", { voice: "organ", busy: 1 }], ["head", { voice: "arp" }]],
+      parts: [["intro", { how: "tail" }], ["head"], ["drop"], ["vari", { busy: 1 }], ["shout"], ["trade", { a: "organ", b: "melodica" }], ["trade", { a: "melodica", b: "organ" }], ["drop"], ["shout"], ["tag"], ["stinger"]] },
+    // AABBACCA, then the second time through (the segunda volta), varied.
+    choro: { name: "Choro", againAt: 8, again: [["vari", { voice: "organ" }], ["head", { voice: "arp" }], ["contrast", { voice: "melodica" }]],
+      parts: [["intro", { how: "tail" }], ["drop"], ["vari"], ["head"], ["vari", { voice: "arp" }], ["head"], ["contrast", { voice: "organ" }], ["contrast", { voice: "arp" }], ["drop"], ["stinger"]] },
+    bossa: { name: "Bossa", gentle: true, againAt: 5, again: [["head", { voice: "organ" }], ["vari", { voice: "organ" }], ["head"]],
+      parts: [["intro", { how: "bass" }], ["head"], ["head", { voice: "arp" }], ["vari", { voice: "arp" }], ["head"], ["head"], ["drop"], ["fade"]] },
+    // A chain of waltzes, the first returning at the end.
+    waltz: { name: "Waltz chain", gentle: true, againAt: 7, again: [["head", { voice: "organ" }], ["vari"], ["contrast", { voice: "arp" }], ["head"]],
+      parts: [["intro", { how: "free", n: 8, tempo: 0.9, ease: 3 }], ["head", { ease: 3 }], ["head", { voice: "arp" }], ["contrast", { voice: "organ" }], ["contrast", { voice: "organ" }], ["vari", { voice: "arp" }], ["vari"], ["head"], ["coda"], ["stinger", { soft: 1 }]] },
+    // A B A, the middle and the return again when long enough (A B A B A).
+    ternary: { name: "Ternary", gentle: true, againAt: 6, again: [["contrast", { voice: "melodica" }], ["head", { voice: "organ" }]],
+      parts: [["intro", { how: "free", tempo: 0.92, ease: 3 }], ["head", { ease: 3 }], ["vari", { voice: "arp" }], ["contrast", { voice: "organ" }], ["contrast", { voice: "arp" }], ["head"], ["vari"], ["coda"]] },
+    // ABACA, another episode and return when long enough.
+    rondo: { name: "Rondo", gentle: true, againAt: 5, again: [["vari", { voice: "arp" }], ["head", { voice: "organ" }]],
+      parts: [["head"], ["vari", { voice: "organ" }], ["head"], ["contrast", { voice: "arp" }], ["contrast", { voice: "organ" }], ["head"], ["drop"], ["coda"]] },
+    tarantella: { name: "Tarantella", big: true, accel: 0.16, againAt: 5, again: [["head", { voice: "arp" }], ["vari", { voice: "organ", busy: 1 }]],
+      parts: [["intro", { how: "vamp" }], ["head"], ["head", { voice: "organ" }], ["vari", { voice: "arp" }], ["contrast"], ["head"], ["drop"], ["drop"], ["stinger"]] },
+    // Entrée, adagio, two variations, coda.
+    grandpas: { name: "Grand pas", big: true, againAt: 6, again: [["vari", { voice: "organ" }]],
+      parts: [["intro", { how: "fanfare" }], ["head"], ["head", { voice: "organ", tempo: 0.8, ease: 3 }], ["head", { voice: "arp", tempo: 0.8 }], ["vari", { tempo: 1, ease: 3 }], ["vari", { voice: "arp" }], ["drop", { tempo: 1.08, ease: 3 }], ["drop", { tempo: 1.08 }], ["shout", { tempo: 1.08 }], ["stinger"]] },
+    // Round and round, the lead passed on.
+    fiddle: { name: "Fiddle tune", againAt: 7, again: [["head", { voice: "organ" }], ["vari", { busy: 1 }], ["head", { voice: "arp" }]],
+      parts: [["intro", { how: "vamp", n: 2 }], ["head"], ["vari"], ["head", { voice: "organ" }], ["vari", { voice: "arp" }], ["vari", { busy: 1 }], ["head", { voice: "arp" }], ["tag"], ["stinger"]] },
+    dub: { name: "Dub version", againAt: 7, again: [["version"], ["head", { voice: "arp" }]],
+      parts: [["head"], ["drop"], ["version"], ["version"], ["version"], ["head", { voice: "organ" }], ["version"], ["drop"], ["outro"]] },
+    build: { name: "Build", big: true, againAt: 6, again: [["band", { n: 8 }]],
+      parts: [["band", { n: 24, stage: 0 }], ["band", { n: 24, stage: 1 }], ["band", { n: 12 }], ["loop"], ["drop"], ["band", { n: 20 }], ["outro"]] }
+  };
+  // Each tune's genre (docs/DJ_FORMS.md) and each genre's forms, weighted.
+  const DJ_GENRE = {
+    entertainer: "rag", elite: "rag", pineapple: "rag", harlem: "rag", stlouis: "rag", possum: "rag", strenuous: "rag", maple: "rag",
+    solace: "rag", sunflower: "rag", winners: "rag", peacherine: "rag", something: "rag", breeze: "rag", searchlight: "rag",
+    sugarcane: "rag", rialto: "rag", redapple: "fiddle", soldiersjoy: "fiddle", blitz: "march", troldhaugen: "march",
+    odeon: "choro", ticotico: "choro", brejeiro: "choro", tango: "tango", carolina: "stride", jellyroll: "jazz", neworleans: "jazz",
+    rhapsody: "rhapsody", mist: "character", bethena: "waltz", styrienne: "waltz", brahms: "waltz", gymnopedie: "character",
+    napoli: "tarantella", bayadere: "ballet", kuhlau: "rondo", glueck: "character", fremden: "character", mountaineer: "character",
+    oldfrench: "character", arabesque: "character", reunion: "rondo", gnossienne: "character", arietta: "character"
+  };
+  const DJ_GENRE_FORMS = {
+    rag: [["classic", 3], ["stomp", 2], ["headsolos", 1], ["dub", 1], ["build", 1]],
+    march: [["march", 4], ["classic", 1], ["build", 1]],
+    fiddle: [["fiddle", 4], ["headsolos", 1], ["stomp", 1]],
+    choro: [["choro", 3], ["headsolos", 2], ["bossa", 1]],
+    tango: [["ternary", 2], ["bossa", 2], ["headsolos", 1]],
+    stride: [["stride", 3], ["stomp", 1], ["headsolos", 1]],
+    jazz: [["stomp", 3], ["headsolos", 2], ["stride", 1], ["dub", 1]],
+    rhapsody: [["headsolos", 2], ["ternary", 1], ["build", 1]],
+    waltz: [["waltz", 3], ["ternary", 1], ["rondo", 1]],
+    character: [["ternary", 3], ["rondo", 1], ["bossa", 1]],
+    rondo: [["rondo", 3], ["ternary", 1], ["bossa", 1]],
+    tarantella: [["tarantella", 3], ["grandpas", 1], ["rondo", 1]],
+    ballet: [["grandpas", 3], ["tarantella", 1], ["ternary", 1]]
+  };
+  // The track's form: weighted by its genre, the set's energy (the big forms
+  // at its peak, the gentle ones in its troughs), the dub only where the
+  // arrangement is urban dub; never the last track's form, nor a main
+  // theme's last; seeded by the map and the track.
+  function djFormFor(st, mapId, id, kind, clim) {
+    const list = DJ_GENRE_FORMS[DJ_GENRE[id]] || DJ_GENRE_FORMS.rag, target = DJ_WAVE[st.n % DJ_WAVE.length];
+    const rnd = seeded(djHash(mapId, st.era + 31, st.n + 7));
+    const w = list.map(function(x) {
+      const f = DJ_FORMS[x[0]];
+      if (x[0] === st.form || (kind === "main" && x[0] === st.mainForm) || (x[0] === "dub" && clim !== "temperate")) return 0;
+      return x[1] * (f.big ? 0.5 + target : f.gentle ? 1.5 - target : 1);
+    });
+    const sum = w.reduce(function(a, b) { return a + b; }, 0);
+    const names = list.map(function(x) { return x[0]; });
+    // Every weight nil (the genre's forms used up by the two rules): the
+    // last track's form is still not played again, the dub still only here.
+    const may = names.filter(function(f) { return f !== "dub" || clim === "temperate"; });
+    if (!(sum > 0)) return may.find(function(f) { return f !== st.form && f !== st.mainForm; }) || may.find(function(f) { return f !== st.form; }) || may[0] || "build";
+    let r = rnd() * sum;
+    for (let i = 0; i < list.length; i++) { r -= w[i]; if (r < 0 && w[i] > 0) return list[i][0]; }
+    return list[list.length - 1][0];
+  }
+  // A track's tempo: the climate's (clim's, for the plan), 5 % down to 5 % up with the tune's
+  // energy; a main theme's return a little up or down.
+  function djBpm(r, ret, clim) { return Math.round((CLIMATE[clim] || climate).bpm * (0.95 + 0.1 * (energies()[r.id] || 0.5)) * (ret > 0 ? [1, 1.04, 0.96][ret % 3] : 1)); }
+  // The parts laid out in bars: { k, at, len, ... }, the form's group
+  // played again until the track is long enough.
+  function djExpand(name, r, bpm) {
+    const f = DJ_FORMS[name] || DJ_FORMS.build, waltz = !!r.waltz && r.bar === 12;
+    const barS0 = (waltz ? 3 : 4) * 60 / bpm, drop = Math.max(2, Math.round(r.steps / 16));
+    const lenOf = function(p) { return p.n || (p.k === "drop" ? drop : p.k === "tag" ? 6 : p.k === "coda" ? 4 : p.k === "stinger" ? 1 : p.k === "loop" || p.k === "mix" ? 4 : p.k === "intro" ? 4 : 8); };
+    // In bars, each part's tempo with the form's gathering speed (accel), and
+    // its seconds.
+    const layout = function(ps) {
+      const total = ps.reduce(function(a, p) { return a + lenOf(p); }, 0);
+      let at = 0;
+      return ps.map(function(p, i) {
+        const b = Object.assign({}, p, { i: i, at: at, len: lenOf(p) });
+        if (f.accel) b.tempo = (p.tempo || 1) * (1 + f.accel * at / total);
+        b.secs = b.len * barS0 / (b.tempo || 1);
+        at += b.len;
+        return b;
+      });
+    };
+    const secs = function(ps) { return layout(ps).reduce(function(a, p) { return a + p.secs; }, 0); };
+    let parts = f.parts.map(function(x) { return Object.assign({ k: x[0] }, x[1] || {}); });
+    // The sections a part plays as written (the band's stages bringing the
+    // tune in play its head's fragments), and the piece's count.
+    const P = window.GOOD_SERVICE_RAG_PIECES && GOOD_SERVICE_RAG_PIECES[r.id], n = P ? P.sections.length : 1;
+    const covers = function(p) { return DJ_SEC_PARTS.indexOf(p.k) < 0 || p.stage != null ? 0 : p.k === "drop" ? 1 : Math.ceil(lenOf(p) / 8); };
+    const covered = function(ps) { return ps.reduce(function(a, p) { return a + covers(p); }, 0); };
+    // The mix into the next track (owner, 2026-12-29: "Blend, no gap"): the
+    // band's groove on, the melody out, the filter closing, the next tune's
+    // tempo eased in (djApply); the outro is one already.
+    if (parts[parts.length - 1].k !== "outro") parts.push({ k: "mix" });
+    // The form's group again, before part againAt, each round's voices moved
+    // on by one; with a part that plays a section in it.
+    let where = Math.min(f.againAt, parts.length - 1), round = 0;
+    const again = function() {
+      round++;
+      const grp = (f.again || [["head"]]).map(function(x) {
+        const extra = Object.assign({ k: x[0], again: round }, x[1] || {});
+        if (extra.k !== "band" && extra.k !== "trade") extra.voice = DJ_VOICES[(DJ_VOICES.indexOf(extra.voice || "melodica") + round) % 3];
+        return extra;
+      });
+      if (!grp.some(covers)) grp.push({ k: "head", again: round, voice: DJ_VOICES[round % 3] });
+      return grp;
+    };
+    // The whole piece: every section has its part.
+    while (covered(parts) < n && round < 80) again().forEach(function(p) { parts.splice(where++, 0, p); });
+    // Too long: the middle's repeats out (a variation, trading fours, a
+    // version; the last first), then the parts past the piece's end; never
+    // one of the piece's own sections, however long the piece.
+    for (let i = parts.length - 2; i > 0 && secs(parts) > DJ_FORM_MAX_S; i--) if (["vari", "trade", "version"].indexOf(parts[i].k) >= 0 || parts[i].k === "band" && parts[i].again) parts.splice(i, 1);
+    // (The build's stages bringing the tune in: eight bars each at the least.)
+    parts.forEach(function(p) { if (p.stage != null && secs(parts) > DJ_FORM_MAX_S) p.n = 8; });
+    // (The band's own sections, which cover none: eight bars each too.)
+    parts.forEach(function(p) { if (p.k === "band" && p.stage == null && (p.n || 8) > 8 && secs(parts) > DJ_FORM_MAX_S) p.n = 8; });
+    // (Still too long: those sections out, the first first, the breakdown
+    // coming straight after the tune's entrance.)
+    for (let i = 1; i < parts.length - 1 && secs(parts) > DJ_FORM_MAX_S; ) { if (parts[i].k === "band" && parts[i].stage == null) parts.splice(i, 1); else i++; }
+    for (let i = parts.length - 2; i > 0 && secs(parts) > DJ_FORM_MAX_S; i--) if (covers(parts[i]) && covered(parts) - covers(parts[i]) >= n) parts.splice(i, 1);
+    // Too short: the group again, round the piece from the head, never past
+    // DJ_FORM_MAX_S.
+    for (let k = 0; k < 12 && secs(parts) < DJ_FORM_MIN_S; k++) {
+      const grp = again();
+      if (secs(parts.concat(grp)) > DJ_FORM_MAX_S) break;
+      grp.forEach(function(p) { parts.splice(where++, 0, p); });
+    }
+    // Each part's section: the next for one that plays them, the one just
+    // heard for a repeat and an ending, the head for an intro and a stage.
+    let next = 0;
+    parts.forEach(function(p) {
+      if (covers(p)) { p.sec = next; next += covers(p); }
+      else p.sec = p.k === "intro" || p.stage != null ? 0 : Math.max(0, next - 1);
+    });
+    parts = layout(parts);
+    const last = parts[parts.length - 1];
+    // need: the piece's sections alone, in seconds (a track is longer than
+    // DJ_FORM_MAX_S only for them).
+    return { name: name, title: f.name, parts: parts, total: last.at + last.len, pieced: !!P, n: n, need: n * 8 * barS0, secs: parts.reduce(function(a, p) { return a + p.secs; }, 0) };
+  }
+  // Where a track starts: at its first bar (a main theme's return once began
+  // at its middle, a short edit; the piece is played whole now).
+  function djStartPart(form) { return form.parts[0]; }
+  function djBlockAt(bar) {
+    const ps = dj.form.parts;
+    for (let i = 0; i < ps.length; i++) if (bar < ps[i].at + ps[i].len) return ps[i];
+    return ps[ps.length - 1];
+  }
+  // The parts' levels: [pad, drums, bass, keys, melody] and the keys' style.
+  const DJ_LEVELS = {
+    head: [0.2, 0.8, 1, 0.8, 1], vari: [0.2, 0.8, 1, 0.7, 1], solo: [0.15, 0.75, 1, 0.6, 1], trade: [0.1, 0.85, 1, 0.6, 1],
+    trio: [0.5, 0.45, 0.8, 0.6, 0.85, "organ"], contrast: [0.6, 0.35, 0.75, 0.5, 0.85], brk: [0, 1, 0.9, 1, 0, "skank"],
+    shout: [0, 1, 1, 1, 1], version: [0, 1, 1, 0.6, 0.6, "skank"], tag: [0.2, 0.85, 1, 0.8, 1], coda: [0.6, 0.3, 0.8, 0.6, 0.9],
+    fade: [0.3, 0.8, 1, 0.8, 0.9], stinger: [0, 1, 1, 1, 1], mix: [0.3, 0.8, 1, 0.45, 0],
+    tail: [0.3, 0.6, 1, 0.8, 0.8], vamp: [0.2, 0.8, 1, 0.8, 0], bass: [0, 0, 1, 0, 0], fanfare: [0, 1, 0.8, 1, 0, "skank"], free: [1, 0, 0.4, 0.6, 0, "arp"]
+  };
+  // The band's section a part plays in (the DJ's own: theirs; the rest a
+  // ride, its levels set by the part).
+  function djSectionFor(b, at) {
+    if (b.k === "band") return pick(settled ? SETTLED_NEXT : ["arc", "walk", "ride", "glide"]);
+    if (b.k === "loop") { dj.loop = true; djSweep("rise", at); return "glide"; }
+    if (b.k === "drop") return part("rag") ? "rag" : "ride";
+    if (b.k === "outro") { dj.outro = true; dj.loop = false; djSweep("close", at); djThrow(at); return "walk"; }
+    return "ride";
+  }
+  // A part begins (its section started): its length, levels, key, tempo, filter.
+  function djApply(b, at) {
+    section.dj = b;
+    const left = Math.max(1, b.at + b.len - dj.bar);
+    if (section.name !== "rag") section.len = Math.min(left, b.k === "band" ? section.len : 8);
+    const lv = DJ_LEVELS[b.k === "intro" ? b.how : b.k];
+    if (lv) { Object.assign(section, { pad: lv[0], drums: lv[1], bass: lv[2], keys: lv[3], melody: lv[4] }); section.keyStyle = lv[5] || null; }
+    if (b.k === "contrast") section.keyStyle = b.voice === "organ" ? "arp" : "organ";
+    section.change = DJ_FORMS[dj.form.name].name + ", " + djPartName(b);
+    // The key: a trio and a major tune's contrast in the subdominant (and a
+    // march's last strains with it), a minor tune's contrast in its major.
+    const minor = minorTune(themeTune()), mod = b.k === "trio" || (b.k === "contrast" && !minor) ? 5 : b.mod || 0, major = b.k === "contrast" && minor;
+    if (mod !== djMod || major !== djMajor) { djMod = mod; djMajor = major; readTheme(); }
+    dj.bpmTarget = Math.round(dj.bpmBase * (b.tempo || 1)); dj.ease = b.ease || 1;
+    if (b.k === "version") djSweep("dip", at);
+    else if (b.k === "mix") djSweep("mix", at);
+    else if (b.k !== "band" && b.k !== "loop" && b.k !== "outro") djSweep("open", at);
+    djSolo = { prev: null, dir: 1 };
+    // The mix (and the outro): the next track chosen now, on a copy of the
+    // set with its clock at the track's end, so its tempo comes in over
+    // these bars. djTrack plays this choice (dj.ahead), not a second one:
+    // the era's clock crosses its marks during the mix (review, 2026-12-29).
+    if (b.k === "mix" || b.k === "outro") {
+      if (!dj.ahead || dj.ahead.n !== dj.st.n) {
+        const st = JSON.parse(JSON.stringify(dj.st)), eraS = st.eraS + Math.max(0, dj.form.total - dj.bar) * barS();
+        st.eraS = eraS;
+        dj.ahead = { n: dj.st.n, pick: djNext(st, dj.map, climateId), st: st, eraS: eraS };
+      }
+      const look = dj.ahead.pick, nr = rags().find(function(x) { return x.id === look.id; });
+      if (nr) { dj.bpmTarget = djBpm(nr, look.ret); dj.ease = Math.max(1, Math.ceil(Math.abs(dj.bpmTarget - dj.bpm) / b.len)); }
+    }
+  }
+  function djPartName(b) {
+    const v = b.voice && b.voice !== "melodica" ? " (" + (b.voice === "arp" ? "arpeggio" : b.voice) + ")" : "";
+    const names = { intro: "intro: " + b.how, head: (b.sec > 0 ? "the next strain" : "the tune") + v, drop: "the drop", vari: "a variation" + v,
+      trade: "trading fours: " + b.a + " and " + b.b, trio: "the trio" + v, contrast: "the middle" + v, brk: "the break strain", shout: "the shout chorus" + (b.mod ? " (the trio)" : ""),
+      version: "the version", tag: "the tag", coda: "the coda", fade: "the fade", stinger: "the stinger", mix: "the mix into the next track", band: b.stage === 0 ? "the tune coming in" : b.stage === 1 ? "half of each phrase" : "the band",
+      loop: "the breakdown", outro: "the outro" };
+    return names[b.k] || b.k;
+  }
+  // The tune's bar a part plays now.
+  function djThemeBar(b) {
+    const k = dj.bar - b.at;
+    const seq = b.k === "tag" || b.k === "fade" ? [6, 7] : b.k === "coda" || b.k === "mix" ? [4, 5, 6, 7] : b.k === "stinger" ? [7] :
+      b.k === "intro" ? (b.how === "tail" ? [4, 5, 6, 7] : b.how === "fanfare" ? [0, 0, 6, 6] : b.how === "bass" ? [0, 1, 2, 3] : [0]) : null;
+    return seq ? seq[k % seq.length] : k % 8;
+  }
+  let djMod = 0, djMajor = false, djSolo = { prev: null, dir: 1 };
+  // The tune's other strains (owner, 2026-12-29: "Please don't let the DJ to
+  // create his own melodic lines. Please use existing ones. You've only used
+  // a fragment of each tunes notes so far"): the whole piece, eight bars a
+  // section (maps/rag-pieces.js, from the same MIDI as the phrase; loaded for
+  // free play only), each section with its own harmony. A tune with no piece
+  // (one written out by hand) plays its phrase.
+  const DJ_PIECES_SRC = "maps/rag-pieces.js?v=pieces-20261230rialto";
+  // A track plays the whole piece in its order (owner, 2026-12-29: "It's
+  // more important to keep the composition in tact than to match the target
+  // tune length"): its sections from the head on, each once, eight bars a
+  // section (djExpand numbers them, b.sec). The parts that play a section as
+  // written (DJ_SEC_PARTS) take the next one; a variation, trading fours,
+  // the break strain and the version play the one just heard again, as
+  // players vary a repeat; the intro plays the head's bars, the endings the
+  // last section's. Past the piece's end it comes round from the head.
+  const DJ_SEC_PARTS = ["head", "trio", "contrast", "shout", "drop"], DJ_REPEAT_PARTS = ["vari", "trade", "brk", "version"];
+  let djPiecesAsked = false, djStrainCache = { key: null, list: [] }, themeMain = null;
+  function djPiecesLoad() {
+    if (djPiecesAsked || window.GOOD_SERVICE_RAG_PIECES) return;
+    djPiecesAsked = true;
+    try { const el = document.createElement("script"); el.src = DJ_PIECES_SRC; el.async = true; (document.head || document.body).appendChild(el); } catch (e) {}
+  }
+  // The strains other than the head, as themes, in the key and mode the
+  // tune plays now; each in the head's octave unless it climbs too high.
+  function djStrains() {
+    const r = dj && dj.tune, all = window.GOOD_SERVICE_RAG_PIECES, P = r && all && all[r.id];
+    if (!P || !themeMain) return [];
+    const major = (settled || djMajor) && minorTune(r), key = r.id + "|" + major + "|" + djShift + "|" + djMod + "|" + themeMain.octave;
+    if (djStrainCache.key === key) return djStrainCache.list;
+    // From the section after the head on, round to the one before it
+    // (review of #629: a head in the piece's middle went back first).
+    const list = [], n = P.sections.length;
+    for (let o = 1; o < n; o++) {
+      const i = (P.head + o) % n, sec = P.sections[i];
+      const t = Object.assign({}, r, { melody: sec.melody, bass: sec.bass, chords: sec.chords });
+      const th = buildTheme(major ? majorTune(t) : t), top = Math.max.apply(null, sec.melody.map(function(n) { return n[1]; }));
+      th.octave = top + djShift + djMod + themeMain.octave > 93 ? themeMain.octave - 12 : themeMain.octave;
+      th.strain = i;
+      list.push(th);
+    }
+    djStrainCache = { key: key, list: list };
+    return list;
+  }
+  // The section a part plays now, counted from the head (0).
+  function djSecAt(b) {
+    if (b.sec == null) return 0;
+    return DJ_SEC_PARTS.indexOf(b.k) >= 0 && b.k !== "drop" && b.stage == null ? b.sec + Math.floor((dj.bar - b.at) / 8) : b.sec;
+  }
+  // The strain a part plays at the current bar, or null (the head).
+  function djStrainTheme(b) {
+    const list = djStrains(), j = djSecAt(b) % (list.length + 1);
+    return j === 0 || !list.length ? null : list[j - 1];
+  }
+  // The listener's ear (owner, 2026-12-28: "at many points it's painfully
+  // obvious what the next note will be. Human brain doesn't like it. The
+  // rate of surprises must be balanced throughout the song"). A line's
+  // listener learns its intervals as it goes (statistical learning of
+  // melody, as in Pearce's IDyOM, simplified): the chance of an interval
+  // after the last one, two and three, from the line so far (djEarP). Each new note is chosen
+  // from what is right for the music there (chord tones on the beats, the
+  // scale between, a leap filled by a step back) by how far it keeps the
+  // ear's running surprise (information content, -log2 of the chance) from
+  // the style's aim (DJ_EAR_STYLE): a line grown predictable takes a turn,
+  // one that surprised settles. Never more than the style's run of obvious
+  // notes (a chance of 0.5 or more). One ear for the melody's lines, one for the bass's, from
+  // each track's start.
+  const DJ_EAR_A = 25;
+  // Not the same everywhere (owner, 2026-12-28: "don't apply it everywhere at
+  // the same intensity. It depends on the style and vibe too"): per genre,
+  // the running surprise aimed at (bits), how readily an obvious note is left
+  // out (rest, times each place's own chance) and how many obvious notes may
+  // run (run). The march and the tarantella stay even and rarely skip;
+  // ragtime and stride are busy but take turns and leave a note out now and
+  // then; choro and fiddle tunes keep their runs but turn more; tango and
+  // jazz leave room; the character pieces (Satie, the mist) are the
+  // sparsest; the waltzes, the ballet and the rondos sit between. A dub form
+  // thins any genre: half again the rests.
+  // Not too strict ("it would be interesting to hear more jazzy ragtime"):
+  // a track (one in three) leans towards jazz by a random part of the way.
+  const DJ_EAR_STYLE = {
+    rag: { bits: 2.3, rest: 0.7, run: 4 }, stride: { bits: 2.3, rest: 0.6, run: 4 }, march: { bits: 1.9, rest: 0.4, run: 4 },
+    tarantella: { bits: 2.1, rest: 0.4, run: 4 }, fiddle: { bits: 2.5, rest: 0.7, run: 3 }, choro: { bits: 2.5, rest: 0.7, run: 3 },
+    tango: { bits: 2.4, rest: 1.1, run: 3 }, jazz: { bits: 2.6, rest: 1.1, run: 3 }, rhapsody: { bits: 2.6, rest: 0.9, run: 3 },
+    waltz: { bits: 2.2, rest: 0.9, run: 3 }, ballet: { bits: 2.3, rest: 0.8, run: 3 }, rondo: { bits: 2.2, rest: 0.7, run: 3 },
+    character: { bits: 2.3, rest: 1.4, run: 2 }
+  };
+  let djStyle = DJ_EAR_STYLE.rag;
+  function djStyleFor(id, form, lean) {
+    const g = DJ_EAR_STYLE[DJ_GENRE[id]] || DJ_EAR_STYLE.rag, j = DJ_EAR_STYLE.jazz;
+    const t = lean != null ? lean : Math.random() < 1 / 3 ? 0.3 + 0.7 * Math.random() : 0;
+    const st = { bits: g.bits + t * (j.bits - g.bits), rest: g.rest + t * (j.rest - g.rest), run: t >= 0.5 ? j.run : g.run, lean: t, genre: DJ_GENRE[id] || "rag" };
+    if (form === "dub") st.rest *= 1.5;
+    return st;
+  }
+  function djEarNew() { return { iv: [], counts: [new Map(), new Map(), new Map(), new Map()], ema: djStyle.bits, run: 0, last: null }; }
+  let djEar = djEarNew(), djEarBass = djEarNew();
+  // The chance from the shortest context up: an order's counts, trusted by
+  // how often its context has come (tot / (tot + 0.5)), else the order below.
+  function djEarP(ear, d) {
+    d = Math.max(-12, Math.min(12, d));
+    const iv = ear.iv, n = iv.length;
+    let p = 1 / DJ_EAR_A;
+    for (let o = 0; o <= 3 && o <= n; o++) {
+      const m = ear.counts[o].get(iv.slice(n - o).join(",")), tot = m ? m.tot : 0;
+      if (!tot) break;
+      const lam = tot / (tot + 0.5);
+      p = lam * (m.c[d] || 0) / tot + (1 - lam) * p;
+    }
+    return p;
+  }
+  // The ear hears a note (chosen or the tune's own).
+  function djHear(ear, m) {
+    if (ear.last != null) {
+      const d = Math.max(-12, Math.min(12, m - ear.last)), p = djEarP(ear, d), n = ear.iv.length;
+      ear.ema = 0.75 * ear.ema + 0.25 * -Math.log2(p);
+      ear.run = p >= 0.5 ? ear.run + 1 : 0;
+      for (let o = 0; o <= 3 && o <= n; o++) {
+        const k = ear.iv.slice(n - o).join(","); let c = ear.counts[o].get(k);
+        if (!c) ear.counts[o].set(k, c = { tot: 0, c: {} });
+        c.tot++; c.c[d] = (c.c[d] || 0) + 1;
+      }
+      ear.iv.push(d); if (ear.iv.length > 64) ear.iv.shift();
+    }
+    ear.last = m;
+    return m;
+  }
+  // A note left out (owner, 2026-12-28: "Often a good and aesthetic trick is
+  // just to skip a note. Minimalism is aesthetic"): where the note the ear
+  // expects most is obvious, the line rests there instead of playing it or
+  // anything else, with the chance rest. The ear hears nothing: its run of
+  // obvious notes ends, and the expectation is left hanging.
+  function djSkip(ear, cands, rest) {
+    rest = Math.min(0.85, rest * djStyle.rest);
+    if (!(rest > 0) || ear.last == null) return false;
+    const top = cands.reduce(function(b, c) { return Math.max(b, djEarP(ear, c[0] - ear.last)); }, 0);
+    if (top < 0.5 || Math.random() >= rest) return false;
+    ear.run = 0; ear.ema = 0.75 * ear.ema + 0.25 * djStyle.bits;
+    return true;
+  }
+  // A note from the candidates [[midi, weight], ...] (the music's own
+  // weights), by the ear; heard.
+  function djPick(ear, cands) {
+    if (ear.last == null) return djHear(ear, cands[0][0]);
+    const ws = cands.map(function(c) {
+      const p = djEarP(ear, c[0] - ear.last), ic = -Math.log2(p), ema = 0.75 * ear.ema + 0.25 * ic;
+      if (p >= 0.5 && ear.run >= djStyle.run) return 0;
+      return c[1] * Math.exp(-Math.pow(ema - djStyle.bits, 2) / 0.5);
+    });
+    const sum = ws.reduce(function(a, b) { return a + b; }, 0);
+    let r = Math.random() * sum, pick = cands[0][0];
+    if (sum > 0) for (let i = 0; i < cands.length; i++) { r -= ws[i]; if (r <= 0 && ws[i] > 0) { pick = cands[i][0]; break; } }
+    else pick = cands[cands.length - 1][0];
+    return djHear(ear, pick);
+  }
+  // How right an interval is for a line (smaller ones more, as in most
+  // melodies), a leap's turn back weighted up.
+  function djStepWeight(d, lastD) {
+    const a = Math.abs(d);
+    let w = a === 0 ? 0.5 : a <= 2 ? 1 : a <= 4 ? 0.6 : a <= 7 ? 0.3 : 0.1;
+    if (a === 6) w *= 0.3;
+    if (Math.abs(lastD) >= 5 && a <= 2 && a > 0 && Math.sign(d) === -Math.sign(lastD)) w *= 1.6;
+    return w;
+  }
+  function djLastD(ear) { return ear.iv.length ? ear.iv[ear.iv.length - 1] : 0; }
+  // The tune's own scale: its pitch classes, from its melody.
+  function djScale() {
+    const count = {}, mel = theme ? theme.rag.melody : [];
+    mel.forEach(function(n) { const pc = ((n[1] % 12) + 12) % 12; count[pc] = (count[pc] || 0) + 1; });
+    const pcs = Object.keys(count).map(Number).filter(function(p) { return count[p] >= Math.max(1, mel.length * 0.02); });
+    return pcs.length >= 5 ? pcs : [0, 2, 4, 5, 7, 9, 11].map(function(p) { return (p + 2) % 12; });
+  }
+  function djStepScale(m, dir, pcs) {
+    for (let d = 1; d <= 3; d++) { const x = m + dir * d; if (pcs.indexOf(((x % 12) + 12) % 12) >= 0) return x; }
+    return m + dir * 2;
+  }
+  // The tune's bar as notes: [band step, midi, length in band steps].
+  function djThemeLine(i) {
+    const cell = theme.cells[((i % 8) + 8) % 8] || [];
+    return cell.map(function(n) { return [n[0] * theme.scale, n[1] + theme.octave, Math.max(1, n[2]) * theme.scale]; }).filter(function(n) { return n[0] < barLen; });
+  }
+  // A variation (choro, fiddle): passing notes between the tune's notes a
+  // third or more apart, neighbour notes beside the rest, now and then a
+  // grace note before a strong beat; busy, more of them.
+  function djVariation(i, busy) {
+    const line = djThemeLine(i), next = djThemeLine(i + 1), pcs = djScale(), out = [], p = busy ? 0.8 : 0.5;
+    const inScale = function(m) { return pcs.indexOf(((m % 12) + 12) % 12) >= 0; };
+    line.forEach(function(n, j) {
+      const t2 = j + 1 < line.length ? line[j + 1][0] : barLen + (next.length ? next[0][0] : 0), to = j + 1 < line.length ? line[j + 1][1] : next.length ? next[0][1] : n[1];
+      const gap = t2 - n[0];
+      // A grace note before a strong beat: from above or below, by the ear.
+      if (n[0] % 8 === 0 && n[0] >= 2 && Math.random() < (busy ? 0.25 : 0.12) && !out.some(function(o) { return o[0] >= n[0] - 1; }))
+        { const gc = [[djStepScale(n[1], 1, pcs), 1], [djStepScale(n[1], -1, pcs), 1], [n[1] - 1, 0.4]]; if (!djSkip(djEar, gc, 0.5)) out.push([n[0] - 1, djPick(djEar, gc), 1]); }
+      // The tune's own note, in a run the ear already finds obvious, off the
+      // bar's first beat: left out now and then (a dense bar has no gap to
+      // ornament, and a rest is the lighter change).
+      if (n[0] > 0 && djEar.last != null && djEar.run >= djStyle.run && djEarP(djEar, n[1] - djEar.last) >= 0.5 && Math.random() < Math.min(0.85, 0.85 * djStyle.rest)) {
+        // A note held over it is cut short there: the rest is heard.
+        const held = out[out.length - 1];
+        if (held && held[0] + held[2] > n[0]) held[2] = Math.max(1, n[0] - held[0]);
+        djEar.run = 0; djEar.ema = 0.75 * djEar.ema + 0.25 * djStyle.bits; return;
+      }
+      djHear(djEar, n[1]);
+      if (gap >= 4 && Math.random() < p) {
+        // What fills the gap: a passing note towards the next, a neighbour
+        // away from it, a leap to another note of the scale, the next note
+        // early (an anticipation), the same note struck again.
+        const mid = n[0] + Math.max(2, Math.round(gap / 4) * 2), dir = to > n[1] ? 1 : to < n[1] ? -1 : (Math.random() < 0.5 ? 1 : -1), lastD = djLastD(djEar);
+        // Only an ornament the bar plays: the ear hears only what sounds
+        // (review of #620).
+        if (mid >= barLen) { out.push(n); return; }
+        const cands = [];
+        for (let d = -7; d <= 7; d++) { const m = n[1] + d; if (d !== 0 && !inScale(m)) continue; cands.push([m, djStepWeight(d, lastD) * (m === to ? 0.6 : 1) * (Math.sign(d) === dir ? 1.2 : 1)]); }
+        // Left out, the tune's note sounds alone for its own length.
+        if (djSkip(djEar, cands, 0.4)) { out.push(n); return; }
+        const m2 = djPick(djEar, cands);
+        out.push([n[0], n[1], mid - n[0]]);
+        out.push([mid, m2, busy && gap >= 8 ? 2 : Math.max(1, Math.min(gap - (mid - n[0]), 4))]);
+        const t3 = n[0] + Math.round(gap * 0.75 / 2) * 2;
+        if (busy && gap >= 8 && t3 > mid && t3 < barLen && Math.random() < 0.7) {
+          const lastD2 = djLastD(djEar), c2 = [];
+          for (let d = -5; d <= 5; d++) { const m = m2 + d; if (d !== 0 && !inScale(m)) continue; c2.push([m, djStepWeight(d, lastD2) * (Math.abs(to - m) <= 2 ? 1.5 : 1)]); }
+          out.push([t3, djPick(djEar, c2), 2]);
+        }
+      } else out.push(n);
+    });
+    return out.sort(function(a, b) { return a[0] - b[0]; });
+  }
+  // A line over the tune's chords (trading fours): the rhythm of another bar of the tune,
+  // chord tones on the beats and the tune's scale between, moving on in one
+  // direction and turning at the ends of its range; the second bar of each
+  // pair breathes at its end, the last bar lands on the chord's root.
+  function djImprovise(i, k) {
+    const ch = theme.harmony[((i % 8) + 8) % 8], pcs = djScale(), chordPcs = ch.notes.map(function(x) { return ((x % 12) + 12) % 12; });
+    const mel = theme.rag.melody.map(function(n) { return n[1] + theme.octave; }), lo = Math.min.apply(null, mel), hi = Math.max.apply(null, mel) + 3;
+    const isChord = function(m) { return chordPcs.indexOf(((m % 12) + 12) % 12) >= 0; }, inScale = function(m) { return pcs.indexOf(((m % 12) + 12) % 12) >= 0; };
+    if (djEar.last == null) djHear(djEar, djSolo.prev == null ? Math.round((lo + hi) / 2) : djSolo.prev);
+    // The phrase's end: home on a chord tone near where the line is.
+    if (k % 8 === 7) {
+      const at = djEar.last, c = [];
+      for (let m = at - 5; m <= at + 5; m++) if (isChord(m) && m >= lo - 2 && m <= hi) c.push([m, (m % 12 === ch.notes[0] % 12 ? 2 : 1) * djStepWeight(m - at, djLastD(djEar))]);
+      const m = c.length ? djPick(djEar, c) : djHear(djEar, at);
+      djSolo.prev = m; return [[0, m, barLen - 2]];
+    }
+    let src = djThemeLine(i + 3 + (k >> 3));
+    if (src.length < 2) src = barLen === 12 ? [[0, 0, 4], [4, 0, 4], [8, 0, 4]] : [[0, 0, 4], [4, 0, 2], [6, 0, 2], [8, 0, 4], [12, 0, 4]];
+    const out = [];
+    src.forEach(function(n, j) {
+      if (k % 2 === 1 && n[0] >= barLen - 4) return;
+      // On a beat a chord tone, between them the scale (a chromatic
+      // neighbour now and then), within a seventh, in the range.
+      const at = djEar.last, lastD = djLastD(djEar), beat = n[0] % 4 === 0, c = [];
+      for (let d = -9; d <= 9; d++) {
+        const m = at + d; if (m > hi || m < lo - 2) continue;
+        const w = beat ? (isChord(m) ? 1 : 0) : (inScale(m) ? 1 : Math.abs(d) === 1 ? 0.15 : 0);
+        if (w > 0) c.push([m, w * djStepWeight(d, lastD)]);
+      }
+      // A rest: an obvious note off the bar's first beat, now and then.
+      if (n[0] > 0 && c.length && djSkip(djEar, c, beat ? 0.2 : 0.35)) return;
+      const m = c.length ? djPick(djEar, c) : djHear(djEar, Math.max(lo, Math.min(hi, at)));
+      const t2 = j + 1 < src.length ? src[j + 1][0] : barLen;
+      out.push([n[0], m, Math.max(1, Math.min(6, t2 - n[0]))]);
+    });
+    djSolo.prev = djEar.last;
+    return out;
+  }
+  // Past the piece's end (a tune with no piece, written out by hand, has
+  // only its head), a part that plays a section as written plays its melody
+  // one eight bars in three, the band going on, so a phrase is not heard
+  // through the track (owner, 2026-12-29). A drop always plays.
+  function djWrapRests(b) {
+    if (DJ_SEC_PARTS.indexOf(b.k) < 0 || b.k === "drop" || b.stage != null) return false;
+    const over = djSecAt(b) - (djStrains().length + 1);
+    return over >= 0 && over % 3 !== 2;
+  }
+  // Each bar of a part: its melody (plan.dj.line), the bass's own line, what
+  // is muted, a break, the drums' fill.
+  function djPlanBar(b) {
+    const k = dj.bar - b.at, i = plan.theme == null ? djThemeBar(b) : plan.theme, d = { line: [], bassLine: null, mute: {}, brk: false, hit: false };
+    const voice = b.voice || "melodica", tl = function(v, lvl, echo) { return djThemeLine(i).map(function(n) { return n.concat([v, lvl == null ? 1 : lvl, echo]); }); };
+    plan.dj = d;
+    if (b.k === "head" || b.k === "trio" || b.k === "contrast" || b.k === "tag" || b.k === "coda" || b.k === "fade") d.line = tl(b.k === "trio" && !b.voice ? "organ" : voice);
+    else if (b.k === "shout") d.line = tl("melodica").concat(djThemeLine(i).map(function(n) { return [n[0], n[1] - 12, n[2], "organ", 0.7]; }));
+    else if (b.k === "intro" && b.how === "tail") d.line = tl("organ", 0.8);
+    else if (b.k === "vari") d.line = djVariation(i, !!b.busy).map(function(n) { return n.concat([voice, 1, null]); });
+    else if (b.k === "trade") {
+      const v = (k % 8) < 4 ? b.a : b.b;
+      if (v === "drums") { d.mute = { bass: 1, keys: 1 }; d.fill = true; }
+      else d.line = djImprovise(i, k).map(function(n) { return n.concat([v, 1, null]); });
+    } else if (b.k === "brk") {
+      if (k % 4 < 2) { plan.k = "x.......x......."; plan.s = "x.......x......."; plan.skankSteps = [0, 8]; }
+      else { d.mute = { bass: 1, keys: 1 }; d.fill = true; }
+    } else if (b.k === "intro" && b.how === "fanfare") { plan.k = "x...x...x...x..."; plan.s = "....x.......x..x"; plan.skankSteps = [0, 8]; }
+    else if (b.k === "version") {
+      const pat = [{}, { keys: 1 }, { drums: 1 }, { keys: 1, drums: 1 }, { bass: 1 }][Math.floor(Math.random() * 5)];
+      if (k % 2 === 0) dj.verMute = k % 8 === 0 ? {} : pat;
+      d.mute = dj.verMute || {};
+      if (k % 4 === 0) d.line = djThemeLine(i).slice(0, 2).map(function(n) { return n.concat(["melodica", 1, 0.9]); });
+      else if (k % 4 === 2 && Math.random() < 0.5) d.line = djThemeLine(i).slice(0, 1).map(function(n) { return n.concat(["organ", 0.8, 0.95]); });
+    }
+    if (djWrapRests(b)) d.line = [];
+    if (barLen === 12) { plan.k = plan.k.slice(0, 12); plan.s = plan.s.slice(0, 12); }
+    if (d.fill) { plan.k = mutate("x.....x...x.....", 0.15, 0).slice(0, barLen); plan.s = mutate("....x..x..x.x.xx", 0.2, 0).slice(0, barLen); plan.h = "x.x.x.x.x.x.x.x.".slice(0, barLen); }
+    if (b.k === "fade") { const f = Math.pow(0.72, Math.floor(k / 2)), lv = DJ_LEVELS.fade; section.pad = lv[0] * f; section.keys = lv[3] * f; section.melody = lv[4] * f; }
+  }
+  // A part's note in its voice.
+  function djVoice(n, at) {
+    const v = n[3], lvl = (n[4] == null ? 1 : n[4]) * (v === "bass" ? section.bass : section.melody), e = n[5];
+    if (!(lvl > 0)) return;
+    if (v === "organ") tone("sine", hz(n[1]), at, n[2] * stepS * 1.05, 0.02 * lvl * BAND, { voice: "organ", bright: 1800, attack: 0.03, wobble: 9, echo: e == null ? 0.3 : e, pan: -0.15 });
+    else if (v === "arp") tone("triangle", hz(n[1] + (n[1] + djShift + djMod < 80 ? 12 : 0)), at, Math.min(0.5, n[2] * stepS) + 0.15, 0.022 * lvl * BAND, { bright: 2600, echo: e == null ? 0.5 : e, pan: 0.15, attack: 0.004 });
+    else if (v === "bass") tone("sawtooth", hz(n[1]), at, n[2] * stepS * 1.1, 0.07 * lvl * BAND, { voice: "bass", bright: 700, detune: 4, wobble: 2, echo: 0, attack: 0.01, pan: -0.05 });
+    else tone("square", hz(n[1]), at, n[2] * stepS * 1.1, 0.022 * lvl * BAND, { voice: "melodica", bright: 1900, attack: 0.045, wobble: 11, detune: 5, echo: e == null ? 0.5 : e, pan: 0.3 });
+  }
+  // The stinger: one chord by the whole band (soft: the organ alone).
+  function djStinger(at, soft) {
+    const v = voicing(), root = chord.notes[0];
+    if (!soft && part("drums")) { kick(at, 0.16 * BAND, drumBus); snare(at, 0.05 * BAND); }
+    if (part("keys")) v.forEach(function(m) { tone("sine", hz(m), at, soft ? 1.6 : 0.7, 0.012 * BAND, { voice: "organ", bright: 1800, attack: 0.02, wobble: 9, echo: 0.3, pan: -0.25 }); });
+    if (part("bass")) { let r = root; while (r > 45) r -= 12; while (r < 34) r += 12; tone("sawtooth", hz(r), at, soft ? 1.4 : 0.6, 0.07 * BAND, { voice: "bass", bright: 700, detune: 4, wobble: 2, echo: 0, attack: 0.01, pan: -0.05 }); }
+    if (part("melody") && !soft) tone("square", hz(root + 24 > 86 ? root + 12 : root + 24), at, 0.6, 0.022 * BAND, { voice: "melodica", bright: 1900, attack: 0.03, wobble: 9, detune: 5, echo: 0.4, pan: 0.3 });
   }
   const DJ_SAVED = "goodService.freeSet.";
   // A free-play map opened: its set, from the track after the one last started.
   function djStart() {
-    dj = null; djShift = 0;
+    dj = null; djShift = 0; djMod = 0; djMajor = false;
     if (!freePlay() || !rags().length) return;
+    djPiecesLoad();
     let id = null; try { id = String(currentMapId()); } catch (e) {}
     let saved = null; try { saved = JSON.parse(localStorage.getItem(DJ_SAVED + id) || "null"); } catch (e) {}
     const st = djFresh(), v = saved && typeof saved === "object" && saved.st && typeof saved.st === "object" ? saved.st : null;
@@ -1778,6 +2395,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       ["era", "eraS", "t", "n", "guests", "lastGuest", "mainN"].forEach(function(k) { st[k] = v[k]; });
       Object.keys(v.seen).forEach(function(k) { st.seen[k] = v.seen[k]; });
       st.prev = ids.indexOf(v.prev) >= 0 ? v.prev : null;
+      st.form = DJ_FORMS[v.form] ? v.form : null; st.mainForm = DJ_FORMS[v.mainForm] ? v.mainForm : null;
     }
     dj = { map: id, st: st, key: saved && saved.key >= 0 && saved.key < 12 ? saved.key : null, played: 0, bpm: null };
     djTrack();
@@ -1787,15 +2405,31 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   }
   // The next track of the set.
   function djTrack() {
-    const pick = djNext(dj.st, dj.map, climateId), list = rags(), r = list.find(function(x) { return x.id === pick.id; }) || list[0];
+    // The choice made at the mix, where it was made for this set (the
+    // clock put right by what the mix really took), else chosen now.
+    const ahead = dj.ahead && dj.ahead.n === dj.st.n ? dj.ahead : null;
+    dj.ahead = null;
+    if (ahead) { const eraS = dj.st.eraS; dj.st = ahead.st; dj.st.eraS = Math.max(0, dj.st.eraS + eraS - ahead.eraS); }
+    const pick = ahead ? ahead.pick : djNext(dj.st, dj.map, climateId), list = rags(), r = list.find(function(x) { return x.id === pick.id; }) || list[0];
     djShift = djShiftFor(r, dj.key);
     dj.key = (tuneKey(r) + djShift + 12) % 12;
     dj.tune = r; dj.kind = pick.kind; dj.ret = pick.ret; dj.dropped = false; dj.loop = false; dj.outro = false; dj.played++;
-    // A main theme's return is not the last one again: a tempo up or down,
-    // and every other return its last half only (a short edit).
-    dj.bar = pick.ret > 0 && pick.ret % 2 === 1 ? DJ_TRACK_BARS / 2 - 8 : 0;
-    dj.bpmTarget = Math.round(climate.bpm * (0.95 + 0.1 * (energies()[r.id] || 0.5)) * (pick.ret > 0 ? [1, 1.04, 0.96][pick.ret % 3] : 1));
+    djMod = 0; djMajor = false; dj.block = null; dj.verMute = null; djSolo = { prev: null, dir: 1 };
+    // Its form (Free play: the track's form, above).
+    dj.form = djExpand(dj.forced || pick.form, r, djBpm(r, pick.ret)); dj.forced = null;
+    // The ear: the style of the tune's genre and form, fresh for the track.
+    djStyle = djStyleFor(r.id, dj.form.name); djEar = djEarNew(); djEarBass = djEarNew();
+    // A main theme's return is not the last one again: another form, a
+    // tempo up or down, and every other return from its middle part on (a
+    // short edit).
+    dj.bar = djStartPart(dj.form, pick.ret).at;
+    dj.bpmBase = djBpm(r, pick.ret);
+    dj.bpmTarget = Math.round(dj.bpmBase * (djStartPart(dj.form, pick.ret).tempo || 1)); dj.ease = 1;
+    // No gap (owner, 2026-12-29): the tempo eased in over four bars, from
+    // the mix (a slowed or quickened ending too); only the set's first track
+    // starts at its own.
     if (!dj.bpm) { dj.bpm = dj.bpmTarget; retime(); }
+    else dj.ease = Math.max(dj.ease || 1, Math.ceil(Math.abs(dj.bpm - dj.bpmTarget) / 4));
     revealed = false; revealing = false;
     djSave();
   }
@@ -1803,34 +2437,38 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   function djBar() {
     dj.bar++; dj.st.eraS += barS();
     if (dj.bar % 8 === 0) djSave();
-    if (dj.bpm !== dj.bpmTarget) { dj.bpm += dj.bpm < dj.bpmTarget ? 1 : -1; retime(); }
+    if (dj.bpm !== dj.bpmTarget) { const d = dj.bpmTarget - dj.bpm; dj.bpm += Math.sign(d) * Math.min(Math.abs(d), dj.ease || 1); retime(); }
   }
-  // At a calm section's end: the DJ's next move, the section it asks for, or null.
+  // At a calm section's end: the section of the form's part now due (the
+  // next track first, past the form's end); djApply sets it up once begun.
+  let djPending = null;
   function djCue(at) {
-    if (dj.outro && dj.bar >= DJ_TRACK_BARS) {
+    if (dj.bar >= dj.form.total) {
       djTrack(); readTheme(); djSweep("open", at);
       note("dj-track-" + dj.tune.id);
-      return "walk";
     }
-    if (!dj.outro && dj.bar >= DJ_TRACK_BARS - DJ_OUTRO_BARS) {
-      dj.outro = true; dj.loop = false; djSweep("close", at); djThrow(at);
-      return "walk";
-    }
-    if (dj.loop) { djSweep("open", at); return part("rag") ? "rag" : "ride"; }
-    if (!dj.dropped && dj.bar >= DJ_BREAK_AT && dj.bar <= DJ_TRACK_BARS - DJ_OUTRO_BARS - 4 && themeOn()) {
-      dj.loop = true; djSweep("rise", at);
-      return "glide";
-    }
-    return null;
+    // The pieces came after the track's form was laid out (they load with
+    // the set): laid out again for the whole piece, early on.
+    if (!dj.form.pieced && dj.bar < 24 && window.GOOD_SERVICE_RAG_PIECES && GOOD_SERVICE_RAG_PIECES[dj.tune.id]) dj.form = djExpand(dj.form.name, dj.tune, dj.bpmBase);
+    const b = djBlockAt(dj.bar);
+    dj.block = b; djPending = b;
+    if (b.k !== "loop") dj.loop = false;
+    if (b.k !== "outro") dj.outro = false;
+    return djSectionFor(b, at);
   }
   // The filter: "rise" from 350 Hz to open over four bars (the breakdown),
-  // "close" from four bars on to 700 Hz by the eighth (the outro), "open" at once.
+  // "close" from four bars on to 700 Hz by the eighth (the outro), "dip"
+  // (the dub version, below), "open" at once.
   function djSweep(how, at) {
     if (!djFilter || !ctx) return;
     const f = djFilter.frequency, t = Math.max(now(), at || 0), b = barS(), open = djOpen();
     f.cancelScheduledValues(0); f.setValueAtTime(f.value, now());
     if (how === "rise") { f.setValueAtTime(350, t); f.exponentialRampToValueAtTime(open, t + 4 * b); }
     else if (how === "close") { f.setValueAtTime(open, t + 4 * b); f.exponentialRampToValueAtTime(700, t + 8 * b); }
+    // The dub's dip: down to 900 Hz over two bars, open again over two.
+    // The mix: down to 1400 Hz over its four bars (the next track opens it).
+    else if (how === "mix") { f.setValueAtTime(open, t); f.exponentialRampToValueAtTime(1400, t + 4 * b); }
+    else if (how === "dip") { f.setValueAtTime(open, t); f.exponentialRampToValueAtTime(900, t + 2 * b); f.exponentialRampToValueAtTime(open, t + 4 * b); }
     else f.setValueAtTime(open, t);
   }
   // The echo throw: the tune's first note, held a bar, into the long echo.
@@ -1844,11 +2482,11 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   function djText() {
     if (!dj || !dj.tune) return "";
     const NAMES = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
-    const what = dj.outro ? "outro" : dj.loop ? "breakdown (a bar looped, the filter opening)" : dj.dropped ? "after the drop" : themeStage() === 0 ? "intro, the opening notes" : themeStage() === 1 ? "half of each phrase" : "the whole strain";
+    const b = dj.block, what = DJ_FORMS[dj.form.name].name + " form, part " + (b ? b.i + 1 : 1) + " of " + dj.form.parts.length + ": " + (b ? djPartName(b) : "starting");
     const main = rags().find(function(r) { return r.id === djMain(dj.map, climateId, dj.st.era); });
-    const KIND = { main: dj.ret > 0 ? "the main theme again (return " + dj.ret + (dj.ret % 2 ? ", its last half" : "") + ")" : "the main theme", medium: "in rotation", rare: "a rare one", guest: "a guest: the next hour's main theme" };
+    const KIND = { main: dj.ret > 0 ? "the main theme again (return " + dj.ret + (dj.ret % 2 ? ", from its middle" : "") + ")" : "the main theme", medium: "in rotation", rare: "a rare one", guest: "a guest: the next hour's main theme" };
     return "DJ set, main theme " + (dj.st.era + 1) + " (" + Math.floor(dj.st.eraS / 60) + " of " + DJ_ERA_S / 60 + " min: " + (main ? main.title : "?") + "), track " + dj.st.t + ", " + KIND[dj.kind] + ": " + tuneName(dj.tune) +
-      " in " + NAMES[dj.key] + " (" + (djShift > 0 ? "+" : "") + djShift + "), " + dj.bpm + (dj.bpm !== dj.bpmTarget ? " to " + dj.bpmTarget : "") + " bpm, bar " + Math.min(dj.bar, DJ_TRACK_BARS) + " of " + DJ_TRACK_BARS + ", " + what;
+      " in " + NAMES[dj.key] + " (" + (djShift > 0 ? "+" : "") + djShift + "), " + dj.bpm + (dj.bpm !== dj.bpmTarget ? " to " + dj.bpmTarget : "") + " bpm, bar " + Math.min(dj.bar, dj.form.total) + " of " + dj.form.total + ", " + what;
   }
   // The credit under the Music volume (owner, 2026-12-21, after a review:
   // "credit the composers proudly ... make its age part of the
@@ -1873,14 +2511,16 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     section = Object.assign({ name: name, home: !!home }, SECTIONS[name]); sectionBar = 0;
     if (name === "rag") {
       const list = rags();
-      ragNow = theme ? theme.rag : list[ragIndex++ % list.length];
+      // A free-play drop plays its strain as written (djStrainTheme).
+      const st = dj && dj.block && themeMain ? djStrainTheme(dj.block) : null;
+      ragNow = st ? st.rag : theme ? (dj && themeMain ? themeMain.rag : theme.rag) : list[ragIndex++ % list.length];
       themeBar = 0;  // the band's harmony starts the strain again after it
       // Its first chord from the start, before the left hand comes in (a pickup bar has none).
       if (ragNow.chords.length) chord = { name: "rag", mood: 0, notes: ragNow.chords[0][1].slice() };
       section.len = ragNow.steps / 16;
       // Keep the tune in the melodica's range.
       const top = Math.max.apply(null, ragNow.melody.map(function(n) { return n[1]; }));
-      section.octave = top + djShift > 86 ? -12 : 0;
+      section.octave = top + djShift + djMod > 86 ? -12 : 0;
       lastRagAt = now();
       if (dj) { dj.dropped = true; dj.loop = false; }
       note("rag-" + ragNow.id);
@@ -2006,7 +2646,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       // A bad bar must not stall the band: it is counted (barErrors, for the
       // checks) and a new section starts, so no bar repeats on and on.
       if (barPos === 0) try { bar(at); } catch (e) { barErrors++; try { startSection("drift"); section.barIndex = sectionBar++; plan = varyBar(0); barLen = 16; } catch (e2) {} }
-      if (at >= t - 0.02 && ready() && musicVolume() > 0) try { step(barPos, at); } catch (e) {}
+      if (at >= t - 0.02 && ready() && musicVolume() > 0) try { step(barPos, at); } catch (e) { stepErrors++; lastStepError = String(e && e.message || e); }
       nextStep++;
       if (++barPos >= barLen) barPos = 0;
     }
@@ -2049,8 +2689,9 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     // The long arrangement gives way at its next block to trouble, a
     // homecoming or a reveal (they would otherwise wait up to 32 bars).
     if (section.name === "arc" && sectionBar > 0 && sectionBar < section.len && sectionBar % 4 === 0 &&
-        (tense > 0.3 || homeDue || revealing || settled || (wasTense && themeOn() && tense < 0.3) ||
-         (dj && tense < 0.3 && ((!dj.dropped && dj.bar >= DJ_BREAK_AT) || dj.bar >= DJ_TRACK_BARS - DJ_OUTRO_BARS)))) sectionBar = section.len;
+        (tense > 0.3 || homeDue || revealing || settled || (wasTense && themeOn() && tense < 0.3))) sectionBar = section.len;
+    // A form's part gives way to trouble within two bars.
+    if (dj && section.dj && section.name !== "rag" && sectionBar > 0 && sectionBar < section.len && sectionBar % 2 === 0 && tense > 0.3) sectionBar = section.len;
     if (sectionBar >= section.len) {
       const ragDue = !dj && part("rag") && rags().length && tense < 0.3 && (revealed || !themeOn()) && ["arc", "walk", "ride", "glide"].indexOf(section.name) >= 0 &&
         now() - lastRagAt >= RAG_GAP_S && now() - lastTenseAt >= RAG_CALM_S && Math.random() < RAG_CHANCE;
@@ -2060,10 +2701,21 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       const ar = arrangement(), next = settled ? SETTLED_NEXT : ar && ar.next && ar.next[section.name] || section.next;
       // Free play: the DJ's move, at a calm end (a homecoming first).
       if (dj && tense < 0.3 && !nextSection && !home) nextSection = djCue(at);
+      // In trouble the set goes on (owner, 2026-12-27: "I've opened a free
+      // play city, but there seem to be one tune all the time"): the DJ's
+      // moves wait for calm, so a city in trouble for long, as a big free
+      // map is while its network is built, kept one track, bars past its
+      // end. A track past its end gives way to the next at a section's end,
+      // its tune unfinished in the drift as the last one's was; the filter
+      // opened again, should the outro have begun to close it.
+      if (dj && tense >= 0.3 && dj.bar >= dj.form.total) { djTrack(); readTheme(); djSweep("open", at); note("dj-track-" + dj.tune.id); }
       // A set does not stop: in free play a rest is a glide.
       const name = nextSection || (tense > 0.3 ? "drift" : home ? "glide" : ragDue ? "rag" : pick(next));
       startSection(dj && name === "hush" ? "glide" : name, home);
       if (dj && dj.loop && section.name === "glide") { section.loop = true; section.change = "the breakdown"; }
+      // The form's part, set up in the section it plays in.
+      if (dj && djPending && name === nextSection) djApply(djPending, at);
+      djPending = null;
       if (home) {
         // Coming home: the whole strain, from its first bar, every bar of it
         // (once revealed; before, the band comes home to what it has heard).
@@ -2089,6 +2741,12 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     if (fragment && themeBar % 8 === 7) themeBar++;
     // The breakdown loops the strain's first bar.
     if (section.loop) themeBar = 0;
+    // A form's part plays its own bar of the tune (a tag its last two, an
+    // intro its tail...).
+    const djPart = dj && section.dj && ["band", "loop", "outro", "drop"].indexOf(section.dj.k) < 0 ? section.dj : null;
+    // A part with another strain plays it, with its harmony (djStrains).
+    if (dj && themeMain) theme = section.dj && !fragment && djStrainTheme(section.dj) || themeMain;
+    if (djPart && !fragment) themeBar = djThemeBar(djPart);
     plan.theme = themeNow() || fragment ? themeBar % 8 : null;
     plan.fragment = fragment;
     themeBar++;
@@ -2101,6 +2759,9 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       if (plan.fragment) themeVariant = "plain";
       else if (section.barIndex % 4 === 0 && !section.home) themeVariant = pick(["plain", "plain", "sparse", "motif"]);
     } else if (section.barIndex % 2 === 0 && at >= chordHeldUntil) setChord(nextChord(level()), 0.5, at);
+    plan.dj = null;
+    plan.headRest = !!(dj && themeMain && section.dj && !fragment && djWrapRests(section.dj));
+    if (djPart && !fragment && plan.theme !== null) djPlanBar(djPart);
   }
   function step(s, at) {
     // Swing: the second eighth of each beat (r.beat steps; four, unless a
@@ -2112,10 +2773,19 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     const loose = function() { return (Math.random() * 2 - 1) * 0.35 * stepS * tense; };
     const off = function(x) { return Math.max(0, rel + swing + x); };
     if (section.name === "rag") { ragStep(section.barIndex * 16 + s, s, off, loose, tense); return; }
-    const lastBar = section.barIndex === section.len - 1;
+    // A form's part (Free play: the track's form): a stinger is one chord;
+    // a break stops the band but for its first beat; some parts mute a part.
+    const dd = plan && plan.dj;
+    if (dd && section.dj.k === "stinger") { if (s === 0) djStinger(off(0), !!section.dj.soft); return; }
+    if (dd && dd.brk) {
+      if (dd.hit && s === 0) djStinger(off(0), false);
+      if (part("melody")) dd.line.forEach(function(n) { if (n[0] === s) djVoice(n, off(loose())); });
+      return;
+    }
+    const lastBar = section.barIndex === section.len - 1, keyStyleNow = keyStyle;
     const nextHasDrums = !lastBar || ["walk", "ride"].indexOf(nextSection || "") >= 0 || section.drums > 0;
     // Drums.
-    if (section.drums > 0 && part("drums")) {
+    if (section.drums > 0 && part("drums") && !(dd && dd.mute.drums)) {
       const ar = arrangement(), lv = section.drums * (ar && plan.style === "band" ? ar.drums : 1), drop = function() { return Math.random() < 0.35 * tense; };
       if (plan.k[s] === "x" && !drop()) kick(off(loose()), 0.16 * lv * BAND, drumBus);
       if (lastBar && s >= barLen - 4 && nextHasDrums) snare(off(loose()), (0.025 + 0.012 * (s - barLen + 4)) * BAND);
@@ -2134,14 +2804,16 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       tone("sawtooth", hz(bassMidi("R")), off(0), 6 * stepS, 0.05 * BAND,
         { voice: "bass", bright: 600, detune: 4, wobble: 2, echo: 0, attack: 0.02, pan: -0.05 });
     // Bass.
-    if (section.bass > 0 && part("bass")) plan.bass.forEach(function(n) {
+    // A form's bass line (a bass solo, the baixaria under a variation).
+    if (dd && dd.bassLine && section.bass > 0 && part("bass")) dd.bassLine.forEach(function(n) { if (n[0] === s) djVoice([n[0], n[1], n[2], "bass", 1], off(0)); });
+    if (section.bass > 0 && part("bass") && !(dd && (dd.mute.bass || dd.bassLine))) plan.bass.forEach(function(n) {
       if (n[0] !== s || (s !== 0 && bassMisses())) return;
       tone("sawtooth", hz(bassMidi(n[1])), off(0), n[2] * stepS * 1.1, 0.07 * section.bass * BAND,
         { voice: "bass", bright: 700, detune: 4, wobble: 2, echo: 0, attack: 0.01, pan: -0.05 });
     });
     // Keys.
-    if (section.keys > 0 && part("keys") && !plan.keysRest) {
-      const v = voicing(), lv = section.keys;
+    if (section.keys > 0 && part("keys") && !plan.keysRest && !(dd && dd.mute.keys)) {
+      const v = voicing(), lv = section.keys, keyStyle = section.keyStyle || keyStyleNow;
       // The climate's arrangement (when the band's own groove plays): its keys' echo, its arpeggio's pace.
       const kar = plan.style === "band" ? arrangement() : null, ke = function(e) { return kar ? kar.keyEcho : e; }, arpEvery = kar && kar.arpEvery || 2;
       // In 3/4 every style plays the waltz's chords where the plan puts them
@@ -2160,6 +2832,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
         if (Math.random() >= 0.25) tone("triangle", hz(m), off(loose()), 0.3 * arpEvery / 2, 0.02 * lv * BAND, { bright: 2400, echo: ke(0.45), pan: -0.35 });
       } else if (keyStyle === "organ" && (s === 0 || s === 8)) v.forEach(function(m) { tone("sine", hz(m), off(0), barS() * 0.45, 0.012 * lv * BAND, { voice: "organ", bright: 1800, attack: 0.08, wobble: 9, echo: ke(0.2), pan: -0.25 }); });
     }
+    // A form's part: its own line, in its voices.
+    if (dd) { if (part("melody")) dd.line.forEach(function(n) { if (n[0] === s) djVoice(n, off(loose())); }); return; }
     // Melodica: the call over two bars, the answer over the next two.
     if (section.melody > 0 && motif && part("melody")) {
       // Call (bars 0-1), space, answer (bars 4-5), space.
@@ -2168,6 +2842,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
       const whole = (section.home || section.loop) && plan.theme !== null && themeStage() === 2;
       if (!whole && (phraseBar % 4 >= 2 || (section.melody < 1 && phraseBar >= 4 && section.name !== "arc"))) return;
       // The theme: the tune of the rag's bar now sounding, at half speed.
+      if (dj && plan.headRest) return;
       if (plan.theme !== null && themeVariant !== "motif") {
         // Unfinished: the phrase's first bar only, its opening notes, never its last.
         let cell = theme.cells[plan.theme];
@@ -2757,6 +3432,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   }
 
   const api = {
+    toggleSound: toggleSound,
     played: played,
     total: function() { return playedTotal; },
     since: function(n) { return played.slice(Math.max(0, played.length - (playedTotal - n))); },
@@ -2856,9 +3532,70 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     // plan for a map (the first tracks of a fresh set, three minutes each),
     // a jump to a bar of the track, and to a time in the hour.
     dj: function() { return dj ? { map: dj.map, era: dj.st.era, eraS: dj.st.eraS, t: dj.st.t, n: dj.st.n, kind: dj.kind, ret: dj.ret, main: djMain(dj.map, climateId, dj.st.era), medium: djMediumFor(dj.map, climateId, dj.st.era), tune: dj.tune && dj.tune.id, key: dj.key, shift: djShift, bpm: dj.bpm, bpmTarget: dj.bpmTarget, bar: dj.bar,
-      dropped: dj.dropped, loop: dj.loop, outro: dj.outro, played: dj.played, filter: djFilter ? djFilter.frequency.value : null, section: section && section.name, text: djText() } : null; },
+      dropped: dj.dropped, loop: dj.loop, outro: dj.outro, played: dj.played, filter: djFilter ? djFilter.frequency.value : null, section: section && section.name, text: djText(),
+      form: dj.form.name, total: dj.form.total, parts: dj.form.parts.map(function(p) { return p.k; }), part: dj.block ? dj.block.i : null, partKind: dj.block ? dj.block.k : null,
+      partBars: section && section.dj ? section.dj.at : null, mod: djMod, major: djMajor } : null; },
+    // For the checks and the listening tool: the current track (or the tune
+    // tuneId) played in another form, from its start.
+    // lean: how far towards jazz (0 to 1; omitted, the track's own chance).
+    djForce: function(name, tuneId, lean) {
+      if (!dj || !DJ_FORMS[name]) return false;
+      const r = tuneId && rags().find(function(t) { return t.id === tuneId; });
+      if (r) { dj.tune = r; dj.bpmBase = djBpm(r, -1); dj.bpmTarget = dj.bpmBase; djMod = 0; djMajor = false; readTheme(); }
+      dj.form = djExpand(name, dj.tune, dj.bpmBase); djStyle = djStyleFor(dj.tune.id, name, lean); djEar = djEarNew(); djEarBass = djEarNew(); dj.bar = -1; dj.ahead = null; dj.block = null; if (section) sectionBar = section.len; return true; },
+    djStyle: function() { return Object.assign({}, djStyle); },
+    djForms: function() { return Object.keys(DJ_FORMS); },
+    // For the checks: what each bar of the current form plays, worked out
+    // without playing it (the part, the strain or null for the head, the
+    // tune's bar, the melody's line and the bass's) and put back as it was.
+    djScore: function() {
+      if (!dj || !dj.form || !themeMain) return null;
+      const keep = { bar: dj.bar, theme: theme, plan: plan, barLen: barLen, section: section, sec: section && Object.assign({}, section), verMute: dj.verMute, solo: djSolo, ear: djEar, earBass: djEarBass };
+      if (!section) section = {};
+      const out = [];
+      djSolo = { prev: null, dir: 1 }; djEar = djEarNew(); djEarBass = djEarNew();
+      barLen = themeMain.waltz ? 12 : 16;
+      try {
+        for (let bar = 0; bar < dj.form.total; bar++) {
+          dj.bar = bar;
+          const b = djBlockAt(bar), plays = ["band", "loop", "outro", "drop"].indexOf(b.k) < 0;
+          theme = djStrainTheme(b) || themeMain;
+          plan = { k: "", s: "", h: "", theme: null };
+          const row = { bar: bar, k: b.k, part: b.i, sec: djSecAt(b), strain: theme === themeMain ? null : theme.strain, rest: djWrapRests(b), secs: b.secs / b.len };
+          if (!plays) { out.push(row); continue; }
+          const i = djThemeBar(b);
+          plan.theme = i;
+          djPlanBar(b);
+          out.push(Object.assign(row, { i: i, cell: djThemeLine(i).map(function(n) { return [n[0], n[1]]; }),
+            line: plan.dj.line.map(function(n) { return [n[0], n[1]]; }) }));
+        }
+      } finally {
+        dj.bar = keep.bar; theme = keep.theme; plan = keep.plan; barLen = keep.barLen; dj.verMute = keep.verMute; djSolo = keep.solo; djEar = keep.ear; djEarBass = keep.earBass;
+        if (keep.section && keep.sec) Object.assign(keep.section, keep.sec);
+        section = keep.section;
+      }
+      return out;
+    },
+    djPieces: function() { return !!window.GOOD_SERVICE_RAG_PIECES; },
+    // For the checks: the current form's piece alone, in seconds.
+    djFormNeed: function() { return dj && dj.form ? dj.form.need : null; },
+    // For the checks: a form's playing time for a tune at a tempo (ret: a
+    // main theme's return, the edit's).
+    djFormSecs: function(name, tuneId, bpm, ret, full) {
+      const r = rags().find(function(t) { return t.id === tuneId; }); if (!r || !DJ_FORMS[name]) return null;
+      const f = djExpand(name, r, bpm);
+      return full ? { secs: f.secs, need: f.need } : f.secs;
+    },
+    // For the checks: the form chosen for a tune with this last form and
+    // last main form (the rules' worst case).
+    djFormChoice: function(id, kind, last, lastMain, clim, n) { return djFormFor({ era: 0, n: n || 0, form: last || null, mainForm: lastMain || null }, "5501", id, kind, clim || "temperate"); },
+    djGenreForms: function(id) { return (DJ_GENRE_FORMS[DJ_GENRE[id]] || DJ_GENRE_FORMS.rag).map(function(x) { return x[0]; }); },
+    djPartAt: function(i) { return dj && dj.form.parts[i] ? dj.form.parts[i].at : null; },
+    // For the checks: the track chosen at the mix, to play next.
+    djAhead: function() { return dj && dj.ahead ? { id: dj.ahead.pick.id, ret: dj.ahead.pick.ret, bpm: dj.bpmTarget } : null; },
     djPlan: function(mapId, tracks, clim) { return djPlan(mapId, tracks || 60, clim); },
-    djJump: function(barNo, eraS) { if (dj) { dj.bar = Math.max(0, barNo | 0); if (Number.isFinite(eraS)) dj.st.eraS = eraS; } },
+    // now: the section ends at once (its next bar is barNo + 1).
+    djJump: function(barNo, eraS, now) { if (dj) { dj.bar = Math.max(0, barNo | 0); if (Number.isFinite(eraS)) dj.st.eraS = eraS; if (now && section) sectionBar = section.len; } },
     // The next section is a rag (for listening and the browser check).
     rag: function() { if (rags().length) { nextSection = "rag"; sectionBar = section ? section.len : 0; } },
     rev: function(pan, metres) { if (ready()) rev(pan || 0, metres); },
@@ -2935,6 +3672,7 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     // For checks: bars that failed, and a long calm as if no rag had played
     // for a while (so the rag's due test runs at the next section's end).
     barErrors: function() { return barErrors; },
+    stepErrors: function() { return { n: stepErrors, last: lastStepError }; },
     // For checks: the last door closing (still dwelling, boarders not yet on, ms before it may leave).
     doorClose: function() { return lastDoorClose; },
     longCalm: function() { lastRagAt = -1e9; lastTenseAt = -1e9; },
@@ -2984,10 +3722,14 @@ registerProcessor("good-service-engines", GoodServiceEngines);
   // serves). And the mood: every waiting passenger's wait beyond that
   // headway, in headways, summed over the map (a stop no bus serves adds
   // nothing, so the empty map before the first route is calm).
-  // A wait counts from when the first bus went out (the game's
-  // passengerServiceStartMs), and while buses are still to place a share of
-  // the waiting go on hoping and have waited no time, as the happiness share
-  // counts them (owner, 2026-12-26; with no bus out, everyone).
+  // A wait runs on the passenger's trip clock, as the happiness share counts
+  // it (maps/passenger-happiness.js clockMinutes; owner, 2026-12-27: slow,
+  // 1 / (spare buses + 1), until they hear of a timetable that gets them
+  // there, full speed after). With no bus out nobody has waited, and while
+  // buses are still to place a share of the waiting go on hoping and have
+  // waited no time (owner, 2026-12-26). On a map the share cannot judge (no
+  // yardsticks) a wait counts from when the first bus went out
+  // (passengerServiceStartMs).
   const UNSERVED_WAIT_MIN = 10;
   function serviceStartMinutes() {
     let ms; try { ms = passengerServiceStartMs(); } catch (e) { return -Infinity; }
@@ -3010,6 +3752,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     // 2026-12-26), as the happiness share and the stop cue count them.
     let hope = null;
     try { hope = window.GoodServiceHappiness && GoodServiceHappiness.hopeFor ? GoodServiceHappiness.hopeFor() : null; } catch (e) {}
+    let clock = null; const msPerMin = PAD_SECONDS_PER_MIN * 1000;
+    try { if (window.GoodServiceHappiness && GoodServiceHappiness.clockMinutes && GoodServiceHappiness.available()) clock = GoodServiceHappiness.clockMinutes; } catch (e) {}
     let overdue = 0;
     try {
       for (const stop in WAITING_TRAVELERS) {
@@ -3021,7 +3765,8 @@ registerProcessor("good-service-engines", GoodServiceEngines);
           let since = firstSeen.get(k);
           if (since === undefined) since = nowMin;
           nextSeen.set(k, since);
-          const w = hope && hope(p.id, stop) ? 0 : Math.max(0, nowMin - Math.max(since, startMin)), rc = plannedContext(p, stop), h = rc && rc.frequency > 0 ? 60 / rc.frequency : headway[stop];
+          const w = hope && hope(p.id, stop) || startMin === Infinity ? 0
+            : clock ? clock(p.id, since * msPerMin, nowMin * msPerMin) : Math.max(0, nowMin - Math.max(since, startMin)), rc = plannedContext(p, stop), h = rc && rc.frequency > 0 ? 60 / rc.frequency : headway[stop];
           if (w > longest) longest = w;
           if (h > 0) { served = true; const x = w / h; each[p.id] = x; if (x > worst) worst = x; if (x > 1) overdue += x - 1; }
           else each[p.id] = w / UNSERVED_WAIT_MIN;
@@ -3072,6 +3817,25 @@ registerProcessor("good-service-engines", GoodServiceEngines);
     else { preview[which] = null; if (window.GoodServiceProgress) GoodServiceProgress.saveSetting(VOLUMES[which], v); }
     applyVolume();
     apply();
+  }
+  // The M key (maps/shortcuts.js): both volumes to 0, and back to what they
+  // were. Kept with the settings, so M brings them back after a reload too.
+  // Returns whether the sound is on now.
+  const BEFORE_OFF = "audioBeforeOff";
+  function toggleSound() {
+    const P = window.GoodServiceProgress;
+    let to = { music: 0, effects: 0 };
+    if (enabled()) { if (P) P.saveSetting(BEFORE_OFF, { music: musicVolume(), effects: effectsVolume() }); }
+    else {
+      const was = P && P.setting(BEFORE_OFF);
+      to = was && (was.music > 0 || was.effects > 0) ? was : { music: DEFAULT_VOLUME, effects: DEFAULT_VOLUME };
+    }
+    setVolume("music", to.music, true); setVolume("effects", to.effects, true);
+    // apply() leaves a slider in use alone; this is not the slider's doing.
+    const range = document.activeElement;
+    if (range && range.id === "audioMusicVolumeInput") range.value = String(Math.round(musicVolume() * 100));
+    if (range && range.id === "audioEffectsVolumeInput") range.value = String(Math.round(effectsVolume() * 100));
+    return enabled();
   }
   function volumeRow(which, name, desc) {
     const row = document.createElement("div"), text = document.createElement("div"), label = document.createElement("label"), about = document.createElement("span"), range = document.createElement("input");

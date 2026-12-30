@@ -41,6 +41,9 @@
     chosen = asked === "1" || asked === "0" ? asked : stored === "1" || stored === "0" ? stored : null;
   } catch (e) { chosen = null; }
   window.simWorkerStatus = "off";
+  // Each change of simulationWorkerStatus after "starting", for what waits on
+  // it (the save's restore goes where the simulation runs: maps/sim-save.js).
+  function announce() { try { window.dispatchEvent(new Event("goodservice-simworker")); } catch (e) {} }
   // ?simstats=1: a line of figures at the top of the screen, once a second,
   // for a phone test (no console there): frames a second, the city's game
   // seconds a second, and the worker's state and its step (mean and slowest
@@ -80,8 +83,8 @@
     if (!choice.on) return;
     window.simWorkerStatus = "starting";
     let worker;
-    try { worker = new Worker("maps/sim-worker.js?v=fallback-20261226c"); }
-    catch (err) { window.simWorkerStatus = "failed: " + err; console.error("Simulation worker: cannot start; the simulation stays in the page.", err); return; }
+    try { worker = new Worker("maps/sim-worker.js?v=save-20261229a"); }
+    catch (err) { window.simWorkerStatus = "failed: " + err; announce(); console.error("Simulation worker: cannot start; the simulation stays in the page.", err); return; }
     const handlers = [];
     const link = { send: function (m) { worker.postMessage(m); }, onMessage: function (h) { handlers.push(h); } };
     worker.onmessage = function (e) {
@@ -90,6 +93,7 @@
         if (typeof flushSimulationStep === "function") flushSimulationStep();
         GoodServiceSimRemote.attachPage(link).start();
         window.simWorkerStatus = "running";
+        announce();
         return;
       }
       if (m && m.t === "stats") {
@@ -104,6 +108,7 @@
       if (m && m.t === "failed") {
         if (window.simWorkerStatus === "running") { fallBack(m.error); return; }
         window.simWorkerStatus = "failed: " + m.error;
+        announce();
         console.error("Simulation worker: failed while loading; the simulation stays in the page.\n" + m.error);
         worker.terminate();
         return;
@@ -118,12 +123,14 @@
       try { worker.terminate(); } catch (e) {}
       if (window.SIMULATION_REMOTE && typeof window.SIMULATION_REMOTE.detach === "function") window.SIMULATION_REMOTE.detach();
       window.simWorkerStatus = "fell back: " + String(reason).split("\n")[0].slice(0, 200);
+      announce();
       console.warn("Simulation worker: it failed while running; the simulation went back to the page.\n" + reason);
     }
     worker.onerror = function (e) {
       if (e && e.preventDefault) e.preventDefault();
       if (window.simWorkerStatus === "running") { fallBack(e && e.message); return; }
       window.simWorkerStatus = "failed: " + (e && e.message);
+      announce();
       console.error("Simulation worker: an error; the simulation stays in the page.", e);
     };
     // For checks only: make the running worker fail ("throw": an uncaught

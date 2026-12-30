@@ -2,8 +2,13 @@
 //
 // A waiting passenger is late when their projected trip, the time since it
 // began plus what the live timetable plans from their stop, passes the
-// yardstick for their origin and destination by more than SLACK minutes, or
-// when no bus is planned for them at all. A bus's wait is the departure
+// yardstick for their origin and destination by more than SLACK minutes. One
+// with no bus planned is judged by their clock alone, the rest of their trip
+// taken as at least nothing: late once the trip so far passes the yardstick
+// by SLACK (owner, 2026-12-27: "I would change this: A passenger with no bus
+// planned counts as late whatever their clock says"; "it's not true that they
+// always count as late"). A pair with no yardstick is never late, plan or
+// none. A bus's wait is the departure
 // boards' forecast (maps/timetable-overlay.js), so a late bus still counts as
 // coming. The yardsticks are maps/happiness-yardsticks.js.
 //
@@ -13,11 +18,26 @@
 // whose own draw is at or over it still hopes a bus will come their way.
 // With no bus out nobody is judged: no one is sampled, no car trip counted,
 // and the meter holds where it stands (the neutral start on a map just
-// opened). With every bus out everyone is judged in full. A trip that began
-// before the first bus went out is timed from then (the game's
-// passengerServiceStartMs). It replaced waiting for a network to reach every
+// opened). With every bus out everyone is judged in full. It replaced waiting for a network to reach every
 // place (2026-12-23), after which the first bus often started the meter
 // falling with buses still to place.
+//
+// The trip clock (owner, 2026-12-27: "Full clock speed from when they hear a
+// bus will take them", and before that "1 ÷ (free buses + 1)";
+// tripMinutes()). Until the passenger hears of a timetable that gets them
+// there, their clock runs at 1 / (S + 1), S the buses not yet given a route
+// at that moment (fleet().S): a quarter as fast with 3 spare, at full speed
+// with none. From then on it runs at full speed. They hear when the game
+// would have them act on it: at once for a timetable already out when the
+// trip began, else the news delay (the game's newsDelayMs) after the
+// timetable change that gave them a plan, each edit starting that wait
+// again, as it does a pending look. The moment is noted once a passenger
+// (heardAt) and kept: a later timetable, or one that takes their plan away
+// again, does not slow the clock back down, so an edit can neither wipe the
+// clock nor buy time by breaking a service. The slow clock runs from the
+// trip's start, before the first bus out too (it replaced timing from the
+// first bus out, passengerServiceStartMs): with no bus out it runs at
+// 1 / (fleet + 1), though nobody is judged then.
 // Nor is a passenger
 // judged from a stop they are about to leave: one who has yet to hear of a
 // timetable change that gives their trip a better stop (the game's news
@@ -86,13 +106,37 @@
   // badge").
   let lateAtStop = new Map();
   let lastShare = null, smoothShare = START, smoothAt = null;
-
+  // passenger id -> the game clock (ms) when they heard of a timetable that
+  // gets them there; kept for the map visit (tripMinutes).
+  let heardAt = new Map();
+  // The slow clock, shared by everyone yet to hear: from each change in the
+  // spare buses on, {ms, spare, at}, at its minutes then; it advances at
+  // 1 / (spare + 1) a minute (slowMinutes). Noted at every update() (the
+  // game's, every 150 ms), so a change counts from the update that saw it.
+  let slow = [], lastNoteMs = -Infinity;
   // The game clock when the passengers began to judge, null before that.
   function serviceStartMs() { return typeof passengerServiceStartMs === "function" ? passengerServiceStartMs() : -Infinity; }
   // A passenger who has yet to hear of a timetable change that gives their
   // trip a better stop (the game's PENDING_STOP_LOOKS, newsDelayMs) is not
   // judged from the stop they are about to leave.
   function awaitsNews(t) { return typeof PENDING_STOP_LOOKS !== "undefined" && PENDING_STOP_LOOKS.has(t.id); }
+  // When a waiting passenger with a plan from their stop heard of it, by now:
+  // - on from a ride and never seen waiting before (they boarded as they
+  //   arrived): at the trip's start;
+  // - set off since the last timetable change: at the start if the arrival
+  //   process gave them a plan then, else now, a plan first appearing (the
+  //   change's own timetable arriving after them);
+  // - otherwise the news delay after the last change, null while that is
+  //   still to come.
+  //   Never before planMs, when given: the first update since that change to
+  //   find a plan from their stop (its timetable can come after the delay).
+  function hearingMs(t, nowMs, planMs) {
+    if (Number.isFinite(t.transferSince)) return t.spawnedAt;
+    const change = typeof TIMETABLE_CHANGES !== "undefined" && TIMETABLE_CHANGES ? TIMETABLE_CHANGES.atMs : -Infinity;
+    if (!(t.spawnedAt < change)) return planless.has(t.id) || t.targetEventId === null || t.targetEventId === undefined ? nowMs : t.spawnedAt;
+    const at = Math.max(change + (typeof newsDelayMs === "function" ? newsDelayMs(t) : 0), Number.isFinite(planMs) ? planMs : -Infinity);
+    return at <= nowMs ? at : null;
+  }
   // The weight: buses out / the level's fleet, the chance that a bus still to
   // place will not come a waiting passenger's way (owner, 2026-12-26: "Until
   // there are some buses unallocated there's a chance that one of them will
@@ -113,6 +157,82 @@
   // A passenger's own draw, fixed and spread evenly over consecutive ids
   // (the golden ratio), so close to 1 - weight() of any crowd still hope.
   function draw(id) { const x = Number(id) * 0.6180339887498949; return x - Math.floor(x); }
+  // Notes the spare buses now on the slow clock.
+  function noteSpare(nowMs) {
+    // The clock went back (a restored state): what came after now never
+    // happened, its notes and hearings included; the history before stands.
+    if (nowMs < lastNoteMs) {
+      slow = slow.filter(function (p, i) { return i === 0 || p.ms <= nowMs; });
+      heardAt.forEach(function (h, id) { if (h > nowMs) heardAt.delete(id); });
+      unheard = new Map();
+    }
+    lastNoteMs = nowMs;
+    const spare = fleet().S, last = slow[slow.length - 1];
+    if (last && last.spare === spare) return;
+    slow.push({ ms: nowMs, spare: spare, at: last ? slowMinutes(nowMs) : 0 });
+  }
+  // Hearing, at every update(): a waiting passenger not yet noted hears at
+  // hearingMs once a plan from their stop exists; one who leaves the stop
+  // first (boards, or walks off after a look) heard by then: at hearingMs if
+  // that has come (a look), else at the last update that saw them waiting. So nothing waits for a sample, and a later
+  // edit cannot push back a hearing that has already happened.
+  let unheard = new Map();  // id -> {t, ms: last seen waiting, planMs, count}, not yet heard
+  // Ids first seen with no plan (no target event): a later replan gives them
+  // one, which is not a plan they set off with. Kept for the visit (the
+  // clock going back can make them unheard again).
+  let planless = new Set();
+  function hasPlan(stop, dest, memo) {
+    const k = stop + "|" + dest;
+    if (memo.has(k)) return memo.get(k);
+    const res = lastFeasibleResult, policy = res && res.eventPolicies && res.eventPolicies[dest];
+    const yes = !!policy && (policy.byStop[stop] || []).some(function (eid) { return Number.isFinite(policy.values[eid]); });
+    memo.set(k, yes);
+    return yes;
+  }
+  function noteHearing(nowMs) {
+    const now = new Map(), memo = new Map();
+    const count = typeof TIMETABLE_CHANGES !== "undefined" && TIMETABLE_CHANGES ? TIMETABLE_CHANGES.count : 0;
+    for (const stop of Object.keys(WAITING_TRAVELERS)) for (const t of WAITING_TRAVELERS[stop] || []) {
+      if (!t || heardAt.has(t.id) || !Number.isFinite(t.spawnedAt) || !t.destPlace) continue;
+      const prev = unheard.get(t.id);
+      // On from a ride, never seen waiting: they boarded as they arrived.
+      if (!prev && Number.isFinite(t.transferSince)) { heardAt.set(t.id, t.spawnedAt); continue; }
+      if (!prev && (t.targetEventId === null || t.targetEventId === undefined)) planless.add(t.id);
+      let planMs = null;
+      if (hasPlan(stop, t.destPlace, memo)) {
+        planMs = prev && prev.count === count && Number.isFinite(prev.planMs) ? prev.planMs : nowMs;
+        const h = hearingMs(t, nowMs, planMs);
+        if (h !== null) { heardAt.set(t.id, Math.min(h, nowMs)); continue; }
+      }
+      now.set(t.id, { t: t, ms: nowMs, planMs: planMs, count: count });
+    }
+    unheard.forEach(function (u, id) {
+      if (now.has(id) || heardAt.has(id)) return;
+      // With no plan from their stop, not before they were last seen there
+      // (a look to walk off comes at the news delay; a bus takes them then).
+      const h = hearingMs(u.t, nowMs, u.planMs);
+      heardAt.set(id, h !== null ? Math.min(nowMs, Math.max(h, Number.isFinite(u.planMs) ? -Infinity : u.ms)) : u.ms);
+    });
+    unheard = now;
+  }
+  // The slow clock's minutes at game clock ms (before its first note, at the
+  // rate of that note).
+  function slowMinutes(ms) {
+    if (!slow.length) return 0;
+    let i = slow.length - 1;
+    while (i > 0 && slow[i].ms > ms) i--;
+    const p = slow[i];
+    return p.at + (ms - p.ms) / (PAD_SECONDS_PER_MIN * 1000) / (p.spare + 1);
+  }
+  // The trip's minutes on its clock at game clock nowMs: the slow clock from
+  // its start until heardAt, full speed from then.
+  function tripMinutes(t, nowMs) { return clockMinutes(t.id, t.spawnedAt, nowMs); }
+  // Minutes on passenger id's clock between game clocks fromMs and toMs.
+  function clockMinutes(id, fromMs, toMs) {
+    if (!(toMs > fromMs)) return 0;
+    const h = heardAt.get(id), at = h === undefined ? toMs : Math.min(toMs, Math.max(h, fromMs));
+    return Math.max(0, slowMinutes(at) - slowMinutes(fromMs)) + Math.max(0, toMs - at) / (PAD_SECONDS_PER_MIN * 1000);
+  }
   function yardsticks() {
     const all = window.GOOD_SERVICE_HAPPINESS_YARDSTICKS;
     return all && mapId != null ? all[String(mapId)] || null : null;
@@ -120,7 +240,7 @@
   function reset() {
     mapId = typeof currentMapId === "function" ? currentMapId() : null;
     startAbs = typeof simClockAbsoluteMinutes === "function" ? simClockAbsoluteMinutes() : 0;
-    nextSample = startAbs; passed = false; seen = new Map(); lateAtStop = new Map(); lastShare = null; smoothShare = START; smoothAt = null;
+    nextSample = startAbs; passed = false; seen = new Map(); heardAt = new Map(); slow = []; lastNoteMs = -Infinity; unheard = new Map(); planless = new Set(); lateAtStop = new Map(); lastShare = null; smoothShare = START; smoothAt = null;
     pairsOnTime = new Set();
   }
   // The projected trip of a passenger waiting at `stop`, or null with no plan:
@@ -138,7 +258,13 @@
       const v = policy.values[eid];
       if (!Number.isFinite(v)) return;
       const ev = policy.events[eid], rc = res.contexts && res.contexts[ev.ci], rid = rc && rc.route && rc.route.id;
-      const c = claims.find(function (c) { return c.routeId === rid && Math.abs(mod(c.sched - ev.phase + 30, 60) - 30) < 0.05; });
+      // The first bus expected on this trip. A round of over an hour puts
+      // two buses on one minute of the hour (five buses, four trips an hour):
+      // the one that has just left is a round away.
+      let c = null;
+      claims.forEach(function (x) {
+        if (x.routeId === rid && Math.abs(mod(x.sched - ev.phase + 30, 60) - 30) < 0.05 && (!c || x.expected < c.expected)) c = x;
+      });
       const wait = c ? Math.max(0, c.expected - nowAbs) : mod(ev.phase - clock, 60.0);
       if (best === null || elapsed + wait + v < best) best = elapsed + wait + v;
     });
@@ -167,8 +293,7 @@
     });
   }
   function sample(now) {
-    const yard = yardsticks(), clock = simClockMinutes(), nowMs = gameClockMs(), msPerMin = PAD_SECONDS_PER_MIN * 1000;
-    const startMs = serviceStartMs();
+    const yard = yardsticks(), clock = simClockMinutes(), nowMs = gameClockMs();
     const atStop = new Map(), w = weight(), allOut = fleet().S <= 0;
     for (const stop of Object.keys(WAITING_TRAVELERS)) {
       for (const t of WAITING_TRAVELERS[stop] || []) {
@@ -177,14 +302,21 @@
         if (!origin || !t.destPlace) continue;
         if (awaitsNews(t)) continue;
         let s = seen.get(t.id);
-        if (!s || s.stop !== stop) { s = { stop: stop, last: now, lastLate: -Infinity }; seen.set(t.id, s); }
-        const proj = projected(stop, t.destPlace, clock, now, (nowMs - Math.max(t.spawnedAt, startMs)) / msPerMin);
+        if (!s || s.stop !== stop) { s = { stop: stop, last: now, lastLate: -Infinity, pair: origin + "|" + t.destPlace }; seen.set(t.id, s); }
+        const plan = projected(stop, t.destPlace, clock, now, 0);
+        const proj = plan === null ? null : plan + tripMinutes(t, nowMs);
         const y = yard[origin + "|" + t.destPlace];
-        const behind = proj === null || (Number.isFinite(y) && proj > y + SLACK);
+        // With no plan, the trip so far on their clock (the rest at least 0):
+        // late once that alone passes the yardstick (owner, 2026-12-27). With
+        // no yardstick for the pair, never late, plan or none (owner: "it's
+        // not true that they always count as late").
+        const behind = Number.isFinite(y) && (proj === null ? tripMinutes(t, nowMs) : proj) > y + SLACK;
         // Late, and no longer hoping for a spare bus.
         const late = behind && draw(t.id) < w;
         s.last = now;
-        if (!behind && Number.isFinite(y)) pairsOnTime.add(origin + "|" + t.destPlace);  // only pairs with a yardstick (review of #516)
+        // Only pairs with a yardstick (review of #516), and someone with a
+        // plan: a plan-less passenger not late yet has not been served.
+        if (!behind && proj !== null && Number.isFinite(y)) pairsOnTime.add(origin + "|" + t.destPlace);
         if (late) {
           s.lastLate = now;
           if (proj !== null || allOut) { if (!atStop.has(stop)) atStop.set(stop, []); atStop.get(stop).push(t.id); }
@@ -221,8 +353,11 @@
     // Whether this map can be judged: it has yardsticks.
     available: function () { if (mapId !== (typeof currentMapId === "function" ? currentMapId() : null)) reset(); return !!yardsticks(); },
     update: function () {
+      if (!api.available()) return;
+      noteSpare(gameClockMs());
+      noteHearing(gameClockMs());
       // No bus out (before the first, or all taken back): nobody judges.
-      if (!api.available() || serviceStartMs() === null || fleet().A <= 0) return;
+      if (serviceStartMs() === null || fleet().A <= 0) return;
       const now = simClockAbsoluteMinutes();
       if (now + 1e-9 >= nextSample) { nextSample = now + SAMPLE; sample(now); }
       smooth(now);
@@ -246,9 +381,40 @@
       const w = (share < 1 ? Math.max(0, (expected - share) / (1 - share)) : 0) * weight();
       if (!(w > 0)) return;
       const now = simClockAbsoluteMinutes();
-      seen.set("car" + (++carTrips), { stop: null, last: now, lastLate: now, w: w });
+      seen.set("car" + (++carTrips), { stop: null, last: now, lastLate: now, w: w, pair: origin + "|" + dest });
     },
     setRule: function (r) { RULE = r; },  // diagnostics only
+    // Everything the meter has judged on this map, for the save of the
+    // simulation (maps/sim-save.js; DECISIONS.md 2026-12-29): a reload puts
+    // back the passengers and their records, so it clears no bad patch.
+    // Plain data (structured clone), copied, never the meter's own objects.
+    saveState: function () {
+      const copy = function (m) { return Array.from(m, function (e) { return [e[0], e[1] && typeof e[1] === "object" ? Object.assign({}, e[1]) : e[1]]; }); };
+      return { mapId: mapId, startAbs: startAbs, nextSample: nextSample, passed: passed, pairsOnTime: Array.from(pairsOnTime),
+        seen: copy(seen), carTrips: carTrips, lateAtStop: copy(lateAtStop), lastShare: lastShare, smoothShare: smoothShare,
+        smoothAt: smoothAt, heardAt: copy(heardAt), slow: slow.slice(), lastNoteMs: lastNoteMs, unheard: copy(unheard),
+        planless: Array.from(planless) };
+    },
+    // A saveState() of this map, put back. False (and nothing changed) for another map.
+    loadState: function (st) {
+      const here = typeof currentMapId === "function" ? currentMapId() : null;
+      if (!st || st.mapId !== here) return false;
+      mapId = st.mapId; startAbs = st.startAbs; nextSample = st.nextSample; passed = !!st.passed;
+      pairsOnTime = new Set(st.pairsOnTime); seen = new Map(st.seen); carTrips = st.carTrips || 0;
+      lateAtStop = new Map(st.lateAtStop); lastShare = st.lastShare; smoothShare = st.smoothShare; smoothAt = st.smoothAt;
+      heardAt = new Map(st.heardAt); slow = (st.slow || []).slice(); lastNoteMs = st.lastNoteMs; unheard = new Map(st.unheard);
+      planless = new Set(st.planless);
+      return true;
+    },
+    // A waiting passenger's trip so far, in minutes on its clock (1 / (spare
+    // buses + 1) until they heard of a timetable that gets them there, full
+    // after), and
+    // the game clock when they heard, null before.
+    tripMinutes: function (t, nowMs) { return tripMinutes(t, Number.isFinite(nowMs) ? nowMs : gameClockMs()); },
+    heardAt: function (id) { return heardAt.has(id) ? heardAt.get(id) : null; },
+    // The minutes on a passenger's clock between two game clocks (ms): what
+    // the crowds' moods time a wait at a stop by (maps/game-audio.js).
+    clockMinutes: function (id, fromMs, toMs) { return clockMinutes(id, fromMs, toMs); },
     // Buses of the level not yet given a route (0 with every bus out).
     spareBuses: function () { return fleet().S; },
     // While buses are spare: a function (id) -> whether that waiting
@@ -275,6 +441,22 @@
       if (!s || s.stop === null) return null;
       return s.lastLate > s.last - WINDOW ? "unhappy" : "happy";
     },
+    // The share's passengers by pair: "origin|dest" -> {n, late}, weighted
+    // as the share counts them, over the same WINDOW to the last sample;
+    // null with no bus out or before the first sample. Display only (the
+    // desire-line map's happiness colours, maps/desire-lines.js).
+    pairShares: function () {
+      if (!api.available() || fleet().A <= 0 || lastShare === null) return null;
+      const out = {}, now = nextSample - SAMPLE;
+      seen.forEach(function (s) {
+        if (!s.pair || s.last <= now - WINDOW) return;
+        const w = s.w === undefined ? 1 : s.w, o = out[s.pair] || (out[s.pair] = { n: 0, late: 0 });
+        o.n += w; if (s.lastLate > now - WINDOW) o.late += w;
+      });
+      return out;
+    },
+    // For checks: the projected trip of someone waiting at `stop` for `dest`.
+    projected: projected,
   };
   window.GoodServiceHappiness = api;
 
@@ -323,6 +505,7 @@
   }
   // Its colour goes from coral at the left to green at the pass line.
   function mix(late) { return Math.round(100 * Math.min(1, position(late) / position(LINE))); }
+  api.mix = mix;  // the meter's colour for a share, for the desire-line map
   api.render = function () {
     const m = ensureMeter();
     if (!m) return;

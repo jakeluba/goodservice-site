@@ -1287,6 +1287,8 @@
         drag = null;
         overlay.classList.remove("route-edit-dragging");
         rebuildOverlay();
+        // A tap on a place's name, which lies over the lines, opened its board.
+        if (window.placeNameTook && window.placeNameTook()) return;
         // A press on a bus, which drives on its route's line, follows the
         // bus (maps/bus-follow.js; it leaves stops and drawing their taps).
         if (window.GoodServiceBusFollow && window.GoodServiceBusFollow.tapAt(event.clientX, event.clientY)) return;

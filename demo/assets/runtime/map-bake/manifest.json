@@ -1,23 +1,23 @@
 {
  "maps": {
   "1004": {
-   "sourceHash": "f04883e067a60f2a30818dc14d305da3ca6b54c759288200207752e9452e0fbd",
-   "megabytes": 0.84,
+   "sourceHash": "81ec2e189fd1ddd3c3fdc5a13beb301d26222ec3363460ed3c791e5dbefd6eca",
+   "megabytes": 0.76,
    "chunks": 4
   },
   "2001": {
-   "sourceHash": "37c39ddb0ed1f57bedf42247e98c831630a951826c552c1b10561baff5329455",
-   "megabytes": 1.71,
+   "sourceHash": "125d0c66074e1a0e4f4bf7ad565d0c56d1cfaf3cee037729eb4371fd290ddb18",
+   "megabytes": 1.78,
    "chunks": 9
   },
   "2003": {
-   "sourceHash": "84acd8f1951b67b0d3da2656b6ae42e991200d8afe1bdfa193e8620c58e75847",
-   "megabytes": 1.75,
+   "sourceHash": "1e9c8696d0eaf99e6e35eadb621ce73f0c73187ad1d0414d6f1e0cc4c595dc1f",
+   "megabytes": 1.67,
    "chunks": 9
   },
   "3004": {
-   "sourceHash": "919cf55d52991f7621bc12c717427d35aba379b424b427f6edc03bef5cac84ba",
-   "megabytes": 2.51,
+   "sourceHash": "e4b9af4d8e6b3ff98068c9ff6bf88347140e121f1b4ea16ef4efa196fee8ce5d",
+   "megabytes": 2.43,
    "chunks": 16
   }
  },

@@ -345,6 +345,7 @@
 
   function start(bs) {
     if (!window.mapCameraFollow) return false;
+    if (!followRestoreDone) followChosen = true;
     if (followed === bs) return true;
     if (followed) stop();
     followed = bs;
@@ -419,14 +420,85 @@
       event.stopImmediatePropagation();
     }, true);
   }
-  document.addEventListener("keydown", function(event) {
-    if (event.key === "Escape" && followed) stop();
-  });
-
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bind);
   else bind();
   // The map svg may be created after load.
   window.addEventListener("load", bind);
+
+  // The followed bus is kept with the network and its city (owner,
+  // 2026-12-29): where it is (its route and place in that route's buses, or
+  // its place off the map) is written while it is followed and when the page
+  // goes, and once the saved city is back the same bus is followed again.
+  // Only on a page that opened with the map's saved network, and only when
+  // its city was put back: a fresh city's buses are not the ones saved.
+  function followKey() {
+    const K = window.GoodServiceNetworkKeep;
+    let lv = null;
+    try { lv = sessionLevelPicks[currentLevelIndex]; } catch (err) { return null; }
+    if (!K || !lv || lv.mapId == null) return null;
+    return { key: K.keyFor(lv) + ".follow", map: (lv.mode === "free" ? "free:" : "course:") + lv.mapId };
+  }
+  function followPlace(bs) {
+    let off = -1;
+    try { off = OFFMAP_BUSES.findIndex(function(o) { return o.bs === bs; }); } catch (err) {}
+    if (off >= 0) return { off: off };
+    const list = routesNow();
+    for (let i = 0; i < list.length; i++) {
+      const j = (list[i].busStates || []).indexOf(bs);
+      if (j >= 0) return { i: i, id: list[i].id === undefined ? null : list[i].id, j: j };
+    }
+    return null;
+  }
+  function busAtPlace(p) {
+    if (!p) return null;
+    if (p.off !== undefined) { try { const o = OFFMAP_BUSES[p.off]; return o ? o.bs : null; } catch (err) { return null; } }
+    const list = routesNow();
+    let r = list[p.i];
+    if (!r || (p.id !== null && r.id !== p.id)) r = p.id !== null ? list.find(function(x) { return x.id === p.id; }) : null;
+    return r && r.busStates ? r.busStates[p.j] || null : null;
+  }
+  let followSaveAt = 0;
+  // Until the saved city is back the saved bus is kept, whatever the page
+  // does meanwhile (going to the background saves; review of #640), unless
+  // the player follows a bus of their own first.
+  let followRestoreDone = false, followChosen = false;
+  function saveFollow() {
+    const k = followKey();
+    if (!k) return;
+    if (!followRestoreDone && !followChosen && window.__networkKeepPending) return;
+    const place = followed ? followPlace(followed) : null;
+    try {
+      if (place) window.localStorage.setItem(k.key, JSON.stringify(Object.assign({ map: k.map }, place)));
+      else window.localStorage.removeItem(k.key);
+    } catch (err) {}
+  }
+  setInterval(function() { if (followed || followSaveAt) { followSaveAt = followed ? 1 : 0; saveFollow(); } }, 5000);
+  window.addEventListener("pagehide", saveFollow);
+  document.addEventListener("visibilitychange", function() { if (document.visibilityState === "hidden") saveFollow(); });
+  // The saved bus stays saved until it is followed again or there is
+  // definitely nothing to follow: not merely until the restore is reported,
+  // as the bus is taken up a frame later and a phone put away meanwhile saved
+  // over it (second review of #640).
+  let followRestoreSeen = false;
+  window.addEventListener("goodservice-simrestored", function(e) {
+    if (followRestoreSeen) return;
+    followRestoreSeen = true;
+    const done = function() { followRestoreDone = true; };
+    if (followChosen) return done();
+    const r = e.detail;
+    if (!window.__networkKeepPending || (r !== "restored" && r !== "sent to the worker")) return done();
+    const k = followKey();
+    let p = null;
+    try { p = JSON.parse(window.localStorage.getItem(k ? k.key : "") || "null"); } catch (err) { p = null; }
+    if (!p || p.map !== k.map) return done();
+    // In the worker the page's copy holds the restored buses once the restore
+    // is reported; a frame later they have been drawn (drawnAt).
+    requestAnimationFrame(function() {
+      const bs = followChosen ? null : busAtPlace(p);
+      done();
+      if (bs) start(bs);
+    });
+  });
 
   window.GoodServiceBusFollow = { start: start, stop: stop, tapAt: tapAt, followed: function() { return followed; }, busAt: busAt,
     // For the browser check: the riders' meter for given counts.

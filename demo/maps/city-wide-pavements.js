@@ -92,9 +92,9 @@
     return cache;
   }
   window.cityWidePavementPlan=plan;
-  // `localStorage.lineDispatchWidePavements = "off"` leaves them bare, for a
+  // `localStorage.goodServiceWidePavements = "off"` leaves them bare, for a
   // before-and-after.
-  window.cityWidePavementsEnabled=function(){try{return localStorage.getItem('lineDispatchWidePavements')!=='off';}catch(e){return true;}};
+  window.cityWidePavementsEnabled=function(){try{return localStorage.getItem('goodServiceWidePavements')!=='off';}catch(e){return true;}};
 
   const R=q=>'M'+(q.x*TILE).toFixed(2)+' '+(q.y*TILE).toFixed(2)+'h'+(q.w*TILE).toFixed(2)+'v'+(q.h*TILE).toFixed(2)+'h'+(-q.w*TILE).toFixed(2)+'Z';
   // Above the pavements, under everything that stands.

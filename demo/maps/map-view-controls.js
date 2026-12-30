@@ -330,7 +330,7 @@ document.write('<script src="maps/route-drag-edit.js?v=fpmerge-20261225a"><\/scr
     // screen px. Each panel counts for the edge it covers least deeply (the
     // top-left score panel is "top", the side rail "right"). Cached; refreshed
     // when the map or a panel resizes.
-    const PANEL_SELECTORS = ["#layoutTopHud", "#layoutRightRail", "#layoutBottomFloat"];
+    const PANEL_SELECTORS = ["#layoutTopHud", "#layoutRightRail", "#layoutRailActions", "#layoutBottomFloat"];
     const FULL_SPAN = 0.9;  // share of the map's side a panel must cover to move its centre
     // How deep such a panel may be before it moves the centre, as a share of
     // the map's width (side panels) or height (top and bottom): a slim column
@@ -356,6 +356,15 @@ document.write('<script src="maps/route-drag-edit.js?v=fpmerge-20261225a"><\/scr
     // and go, and the player pans to see under them. Where one covers the
     // whole map (a phone) there is no free area to centre in, so it is left out.
     const ALIGN_ONLY_SELECTOR = "#mapWrap .info-panel, #mapWrap .developer-panel";
+    // Where a panel is, for placing the map. The rail beside the map is as
+    // tall as its routes and grows with them, so it counts for the whole side it may
+    // come to fill: a map opens with no stop where the rail will be, and does
+    // not move as routes are added (DECISIONS.md 2026-12-27).
+    function panelRect(el, wrap) {
+      const r = el.getBoundingClientRect();
+      if (el.id !== "layoutRightRail" || !(r.height > 0) || getComputedStyle(el).position !== "absolute") return r;
+      return { left:r.left, right:r.right, top:wrap.top, bottom:wrap.bottom, width:r.width, height:wrap.height };
+    }
     function measurePanelInsets() {
       const wrap = mapWrap.getBoundingClientRect();
       const insets = { left:0, top:0, right:0, bottom:0, align:{ left:0, top:0, right:0, bottom:0 },
@@ -363,7 +372,7 @@ document.write('<script src="maps/route-drag-edit.js?v=fpmerge-20261225a"><\/scr
       function measure(el, alignOnly) {
         // Panels may be created after this script; observe each once found.
         if (panelObserver) panelObserver.observe(el);
-        const r = el.getBoundingClientRect();
+        const r = panelRect(el, wrap);
         if (!(r.width > 0) || !(r.height > 0) || r.right <= wrap.left || r.left >= wrap.right ||
             r.bottom <= wrap.top || r.top >= wrap.bottom) return;
         const across = (Math.min(r.right, wrap.right) - Math.max(r.left, wrap.left)) / wrap.width;
@@ -642,6 +651,12 @@ document.write('<script src="maps/route-drag-edit.js?v=fpmerge-20261225a"><\/scr
         openingZoomPending = false;
         const opening = openingView();
         if (opening) { realisticZoom = opening.zoom; detailCenter = opening.center; openedAt = opening.zoom; followCentre = !!opening.aligned; manualReach = null; }
+        const kept = keptView();
+        if (kept) {
+          realisticZoom = clamp(kept.zoom, floorZoom(), REALISTIC_ZOOMS[REALISTIC_ZOOMS.length - 1]);
+          followCentre = !!kept.aligned; manualReach = null; playerZoom = !!kept.player;
+          if (!followCentre) { detailCenter = { x:kept.x, y:kept.y }; manualReach = detailCenter; }
+        }
       }
       let center = detailCenter;
       if (!center || followCentre) {
@@ -742,7 +757,7 @@ document.write('<script src="maps/route-drag-edit.js?v=fpmerge-20261225a"><\/scr
       const wrapRect = mapWrap.getBoundingClientRect();
       const panels = PANEL_SELECTORS.map(function(selector) {
         const el = document.querySelector(selector);
-        return el ? el.getBoundingClientRect() : null;
+        return el ? panelRect(el, wrapRect) : null;
       }).filter(function(r) { return r && r.width > 0 && r.height > 0; });
       const xs = points.map(function(p) { return p.x; }), ys = points.map(function(p) { return p.y; });
       const mid = { x:(Math.min.apply(null, xs) + Math.max.apply(null, xs)) / 2,
@@ -784,6 +799,45 @@ document.write('<script src="maps/route-drag-edit.js?v=fpmerge-20261225a"><\/scr
       }
       return viewAt(floor, true);
     }
+
+    // The view is kept with the network (maps/network-keep.js): a page that
+    // opens with a map's saved network opens at the camera that map was left
+    // at, once (owner, 2026-12-29). Saved a moment after the camera rests.
+    let viewKeyUsed = false, viewSaveTimer = 0;
+    function viewKey() {
+      const K = window.GoodServiceNetworkKeep;
+      let lv = null;
+      try { lv = sessionLevelPicks[currentLevelIndex]; } catch (err) { return null; }
+      if (!K || !lv || lv.mapId == null) return null;
+      return { key:K.keyFor(lv) + ".view", map:(lv.mode === "free" ? "free:" : "course:") + lv.mapId };
+    }
+    function keptView() {
+      if (viewKeyUsed) return null;
+      viewKeyUsed = true;
+      if (!window.__networkKeepPending) return null;
+      const k = viewKey();
+      if (!k) return null;
+      try {
+        const v = JSON.parse(window.localStorage.getItem(k.key) || "null");
+        if (!v || v.map !== k.map || !(v.zoom > 0) || (!v.aligned && !(isFinite(v.x) && isFinite(v.y)))) return null;
+        return v;
+      } catch (err) { return null; }
+    }
+    function saveView() {
+      viewSaveTimer = 0;
+      if (mode !== "detail" || !camera || zoomPreviewing || openingZoomPending) return;
+      const k = viewKey();
+      if (!k) return;
+      const c = boxCenter(camera);
+      try {
+        window.localStorage.setItem(k.key, JSON.stringify({ map:k.map, zoom:realisticZoom, x:c.x, y:c.y, aligned:!!followCentre, player:!!playerZoom }));
+      } catch (err) {}
+    }
+    window.addEventListener("mapcamerachange", function() {
+      if (viewSaveTimer) clearTimeout(viewSaveTimer);
+      viewSaveTimer = setTimeout(saveView, 600);
+    });
+    window.addEventListener("pagehide", function() { if (viewSaveTimer) { clearTimeout(viewSaveTimer); saveView(); } });
 
     function resetCamera() {
       mode = "fit";
@@ -906,7 +960,7 @@ document.write('<script src="maps/route-drag-edit.js?v=fpmerge-20261225a"><\/scr
       });
     });
     function overControls(target) {
-      return target.closest && target.closest("#layoutTopHud, #layoutRightRail, #layoutBottomFloat, .info-panel, #settingsPanel, #odPanel, #infoPanel, #timetablePanel, button, input, select, textarea, [contenteditable]");
+      return target.closest && target.closest("#layoutTopHud, #layoutRightRail, #layoutRailActions, #layoutBottomFloat, .info-panel, #settingsPanel, #odPanel, #infoPanel, #timetablePanel, button, input, select, textarea, [contenteditable]");
     }
     function editingRoute() {
       return document.getElementById("mapRouteEdit")?.classList.contains("route-edit-dragging");
@@ -1048,7 +1102,11 @@ document.write('<script src="maps/route-drag-edit.js?v=fpmerge-20261225a"><\/scr
       if (event.target && event.target.closest && event.target.closest("#mapWrap > svg")) event.preventDefault();
     });
 
-    svg.addEventListener("pointerdown", function(event) {
+    // A press on a kept departure board (maps/timetable-overlay.js) pans the
+    // map whatever lies under the board: a stop, or while drawing a road.
+    window.mapPanFromBoard = function(event) { startPan(event, true); };
+    svg.addEventListener("pointerdown", function(event) { startPan(event, false); });
+    function startPan(event, onBoard) {
       suppressClick = false;
       let drawingNow = false;
       try { drawingNow = !!drawing; } catch (err) {}
@@ -1056,13 +1114,13 @@ document.write('<script src="maps/route-drag-edit.js?v=fpmerge-20261225a"><\/scr
       // A stop click must reach its own handler: its marker spans two road
       // tiles and only that handler knows the canonical starting stop tile.
       // Capturing here retargets the synthetic click to #map instead.
-      if (event.target.closest && event.target.closest(".stop-marker")) return;
+      if (!onBoard && event.target.closest && event.target.closest(".stop-marker")) return;
       // While drawing, a press near a road is a tap that extends the route,
       // so it is not captured. Only if it then moves past the pan threshold
       // does it become a pan, and its click is dropped: a drag that ends far
       // away used to extend the draft to wherever it ended (cold tutorial
       // review, 2026-11-20).
-      const roadTap = drawingNow && (!window.routeDragNearestRoadTile ||
+      const roadTap = !onBoard && drawingNow && (!window.routeDragNearestRoadTile ||
           !!window.routeDragNearestRoadTile(svg,event.clientX,event.clientY,2));
       const ctm = (typeof cachedScreenCTM === "function" ? cachedScreenCTM(svg) : svg.getScreenCTM());
       if (!ctm) return;
@@ -1072,7 +1130,7 @@ document.write('<script src="maps/route-drag-edit.js?v=fpmerge-20261225a"><\/scr
         startY:event.clientY,
         center:boxCenter(camera),
         inverse:ctm.inverse(),
-        drawing:drawingNow && !roadTap,
+        drawing:drawingNow && !roadTap && !onBoard,
         roadTap:roadTap,
         moved:false
       };
@@ -1081,7 +1139,7 @@ document.write('<script src="maps/route-drag-edit.js?v=fpmerge-20261225a"><\/scr
       event.preventDefault();
       try { svg.setPointerCapture(event.pointerId); } catch (err) {}
       updateButton();
-    });
+    }
 
     svg.addEventListener("pointermove", function(event) {
       if (!pan) {

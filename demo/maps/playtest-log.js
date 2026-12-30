@@ -35,6 +35,19 @@
    lessons were met there for the first time: the measure of whether the
    lessons reach a player.
 
+   Course events (2026-12-29; DECISIONS.md "The playtest log keeps the pass
+   and the stuck box"). How hard a map was is tries and minutes until the
+   game's own pass (happy passengers, not a score line), and whether the
+   help was needed. Per map, in order, each with its time:
+   - "pass": the map passed, with the tier shown then. A network kept while
+     the pass holds is marked too (p), so a pass that comes with its network
+     (a map judged by its score line) is not counted a try late.
+   - "stuck": the "Still stuck?" box shown (maps/hint-ladder.js), once a
+     visit; "route", "easier" (with the map given) and "skip": its buttons.
+   At most MAX_EVENTS a map; what came after is only counted. Each map
+   says how many of its networks were stored by an older build (o): those
+   have no pass to go with them.
+
    Bus holds (owner, 2026-12-06; DECISIONS.md "The playtest log keeps who a
    standing bus waits for"). A bus that stands still outside a dwell for
    HOLD_STAGES minutes of game time (2, then 6, then 20) is kept, per map,
@@ -92,7 +105,11 @@
     save(all);
   }
   // ---- Networks ---------------------------------------------------------
-  const SETTLE_MS = 1500, REFRESH_MS = 400, MAX_NETWORKS = 300, MAX_ROUTES = 200;
+  // The caps hold a long session whole: a tester's two hours on one map came
+  // to 361 networks and 117 routes when the caps were 300 and 200 (playtest of
+  // 2026-12-16). A network takes about 70 bytes and a route about a
+  // kilobyte, so a map at both caps is about 0.6 MB of the browser's 5 MB.
+  const SETTLE_MS = 1500, REFRESH_MS = 400, MAX_NETWORKS = 2000, MAX_ROUTES = 400;
   function object(v) { return v && typeof v === "object" && !Array.isArray(v) ? v : {}; }
   // One judged network on the map now loaded:
   //   { status, value (trip time, when scored), missing (unserved places),
@@ -109,6 +126,12 @@
       return [i, Number(r.buses) || 0];
     }).sort(function(a, b) { return a[0] - b[0] || a[1] - b[1]; });
     const e = { r: pairs, s: String(net.status || "") };
+    // How many of this map's networks are older than the pass in the log
+    // (o): none on a map begun since, and on a map with networks stored by
+    // an older build, all of those. The report judges those by their score
+    // and the rest by the game's pass (review of #638).
+    if (!Number.isInteger(m.o)) m.o = seen.length;
+    if (net.passed) e.p = 1;
     if (Number.isFinite(net.value)) e.v = net.value;
     if (Array.isArray(net.missing) && net.missing.length) e.m = net.missing.map(String);
     const last = seen[seen.length - 1];
@@ -137,12 +160,38 @@
   }
   function networkNow(result) {
     return read(function() {
-      return { status: result.status, value: result.status === "ok" ? result.avgTravelTime : null, missing: result.missing,
+      return { status: result.status, value: result.status === "ok" ? result.avgTravelTime : null, missing: result.missing, passed: passedNow(),
         routes: routes.map(function(x) { return { sig: canonicalClosedTilePathSignature(x.route.tileSeq), stops: stopsOn(x.route), buses: x.buses }; }) };
     }, null);
   }
+  // ---- Course events ---------------------------------------------------
+  const MAX_EVENTS = 200;
+  function recordEvent(kind, about) {
+    const all = load(), events = object(all.events), map = mapId(), m = object(events[map]);
+    const list = Array.isArray(m.list) ? m.list : [];
+    if (list.length < MAX_EVENTS) {
+      const e = { e: String(kind || ""), t: Math.round(Date.now() / 1000) };
+      if (about != null && about !== "") e.a = String(about);
+      list.push(e);
+    } else m.dropped = (Number(m.dropped) || 0) + 1;
+    m.list = list;
+    events[map] = m;
+    all.events = events;
+    save(all);
+  }
+  // The game's own pass, once each time it is reached on a map.
+  function passedNow() { return read(function() { return !!levelPassed; }, false); }
+  let passOn = null;
+  function watchPass() {
+    if (!passedNow()) { passOn = null; return; }
+    const map = mapId();
+    if (passOn === map) return;
+    passOn = map;
+    recordEvent("pass", read(function() { return document.getElementById("nextLevelBtn").getAttribute("data-tier") || ""; }, ""));
+  }
   let settling = null;
   function watch() {
+    watchPass();
     const s = onScreen(), now = Date.now();
     if (!s) { settling = null; return; }
     if (!settling || settling.id !== s.id) { settling = { id: s.id, at: now, kept: false }; return; }
@@ -381,10 +430,10 @@
   //   v[0] is the held bus.
   function snapshot() {
     const all = load();
-    return { version: 4, refusals: object(all.refusals), notes: object(all.notes), networks: object(all.networks), holds: object(all.holds) };
+    return { version: 5, refusals: object(all.refusals), notes: object(all.notes), networks: object(all.networks), holds: object(all.holds), events: object(all.events) };
   }
   function clear() { try { localStorage.removeItem(STORE); } catch (e) {} }
 
-  window.GoodServicePlaytestLog = { countRefusal: countRefusal, countNote: countNote, recordNetwork: recordNetwork, sampleHolds: sampleHolds,
+  window.GoodServicePlaytestLog = { countRefusal: countRefusal, countNote: countNote, recordNetwork: recordNetwork, recordEvent: recordEvent, sampleHolds: sampleHolds,
     snapshot: snapshot, clear: clear, STORE: STORE };
 })();

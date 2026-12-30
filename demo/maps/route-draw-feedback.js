@@ -57,7 +57,8 @@
       "@media (prefers-reduced-motion:reduce){#routeDrawFeedback .draw-start.pop,#routeDrawFeedback .draw-pending{animation:none}}",
       "#drawStateLabel{display:none;align-items:center;gap:6px;white-space:nowrap;color:var(--text,#f2efe7);font:600 var(--ui-small-text-size,12px)/1 var(--sans,sans-serif)}",
       "#drawStateLabel.active{display:inline-flex}",
-      "#drawStateLabel::before{content:'';width:8px;height:8px;border:2px solid var(--draw-color,#EAF2F5);border-radius:50%;box-sizing:border-box}",
+      // The route's badge as on the rail: its colour, the number it will get.
+      "#drawStateLabel::before{content:attr(data-route);flex:none;width:22px;height:22px;border-radius:50%;background:var(--draw-color,#EAF2F5);color:#111310;font:700 13px/22px var(--sans,sans-serif);text-align:center}",
       "#drawStateLabel.searching{color:var(--muted,#a1a69c)}",
     ].join("\n");
     document.head.appendChild(style);
@@ -135,15 +136,20 @@
         label = document.createElement("span");
         label.id = "drawStateLabel";
         label.setAttribute("role", "status");
-        cancel.parentNode.insertBefore(label, cancel);
+        // One framed section with the ×, in the route's colour.
+        const section = document.createElement("span");
+        section.id = "drawStateSection";
+        cancel.parentNode.insertBefore(section, cancel);
+        section.append(label, cancel);
       }
     }
     if (label) {
-      label.style.setProperty("--draw-color", color);
+      label.parentNode.style.setProperty("--draw-color", color);
+      label.setAttribute("data-route", typeof routeNumberOf === "function" ? routeNumberOf({ color: color }) : "");
       const name = start ? shortName(stopName(start[0], start[1])) : "";
       label.classList.toggle("active", !!start);
       label.classList.toggle("searching", searching);
-      label.textContent = !start ? "" : closing ? "Closing route…" : searching ? "Finding path…" : "From " + name;
+      label.textContent = !start ? "" : closing ? "Closing route…" : searching ? "Finding path…" : "New route";
       label.title = start ? "Drawing a route from " + name + ". Tap the next stop or road; × cancels." : "";
     }
   }
@@ -186,6 +192,8 @@
       mapWrap.addEventListener("pointerdown", function(e) {
         if (press) clearPress();
         if (!e.isPrimary || e.button !== 0) return;
+        // A press on a place's name opens its board (maps/timetable-overlay.js).
+        if (window.placeNameAt && window.placeNameAt(e.clientX, e.clientY, e.pointerType)) return;
         let tile = null;
         try {
           const marker = e.target && e.target.closest && e.target.closest("#map .stop-marker");

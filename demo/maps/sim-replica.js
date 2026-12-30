@@ -172,13 +172,15 @@
     // An object the reader knows by id (an entry's argument); a shared
     // object's path, or null (an event's argument).
     function objectOf(id) { return objectById.get(id); }
-    function sharedPath(v) { refreshShared(); return shared.get(v) || null; }
-    return { diff: diff, objectOf: objectOf, sharedPath: sharedPath, idFor: idOf };
+    return { diff: diff, objectOf: objectOf, idFor: idOf };
   }
 
   // sharedRoots(): as the writer's. setRoot(name, value): puts a root where
   // the readers look for it (the game's lets, the car module).
-  function createReader(sharedRoots, setRoot) {
+  // options.marker(path): what a shared object becomes where there is no
+  // level data to find it in (the save's copy, maps/sim-save-worker.js).
+  function createReader(sharedRoots, setRoot, options) {
+    const marker = options && options.marker;
     const byId = new Map(), idByObject = new WeakMap();
     let sharedCache = null, sharedFor = null;
     function sharedValue(at) {
@@ -191,7 +193,7 @@
     function dec(e) {
       if (isPrim(e)) return e;
       if (e.u) return undefined;
-      if (e.p) return sharedValue(e.p);
+      if (e.p) return marker ? marker(e.p) : sharedValue(e.p);
       return byId.get(e.r);
     }
     function apply(msg) {

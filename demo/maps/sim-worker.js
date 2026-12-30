@@ -79,7 +79,7 @@ async function init(m) {
   // must be in it. The order is the page's: the car module and its data
   // before the game, the free-play scorer and the simulation's link after.
   const before = ["city-scenery.js", "private-car-data.js"], cars = ["private-car-art.js", "kerb-trees.js", "private-car-traffic.js",
-    "passenger-arrival-process.js"], after = ["free-play-score.js", "sim-replica.js", "sim-remote.js"];
+    "passenger-arrival-process.js"], after = ["free-play-score.js", "sim-replica.js", "sim-restore.js", "sim-remote.js"];
   const load = function (names) { return Promise.all(names.map(function (n) { return text(here(n)); })); };
   const parts = (await load(before)).concat(["self.cityCarSprites = { data: cityCarSpriteData, load: function () { return Promise.resolve(); } };"],
     await load(cars), [inline], await load(after), [BOOT]);

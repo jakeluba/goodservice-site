@@ -29,6 +29,14 @@
     if (typeof window.flushSimulationStep === "function") window.flushSimulationStep();  // a whole step first (game: nextAnimationFrame)
     const built = specs.map(function (s) { return buildRoute(s.tiles); });
     if (!built.length || built.some(function (r) { return !r; })) return false;
+    // options.ids: [{ui, route}] the routes' ids, for a network put back with
+    // the simulation saved with it, which knows its routes by them
+    // (maps/sim-save.js). Free on this page: put back on a map just opened.
+    const ids = options && Array.isArray(options.ids) && options.ids.length === built.length ? options.ids : null;
+    if (ids) {
+      built.forEach(function (route, k) { route.id = ids[k].route; });
+      ROUTE_UID = Math.max(ROUTE_UID, 1 + Math.max.apply(null, ids.map(function (x) { return x.route; })));
+    }
     const undo = window.GoodServiceUndo;
     if (undo) undo.record(undoKind);
     if (undo) undo.quiet(resetAll); else resetAll();
@@ -37,7 +45,8 @@
       const used = new Set(routes.map(function (r) { return r.color; }));
       const color = specs[k].color && !used.has(specs[k].color) ? specs[k].color
         : ROUTE_COLORS.find(function (c) { return !used.has(c); }) || ROUTE_COLORS[0];
-      const entry = { id: nextRouteUiId++, color: color, route: route, buses: 0, visible: true };
+      const entry = { id: ids ? ids[k].ui : nextRouteUiId++, color: color, route: route, buses: 0, visible: true };
+      if (ids) nextRouteUiId = Math.max(nextRouteUiId, entry.id + 1);
       routes.push(entry);
       return { uiId: entry.id, want: specs[k].buses };
     });
@@ -83,10 +92,11 @@
     if (pendingAllocation) clearTimeout(pendingAllocation.timer);
     pendingAllocation = null;
   }
-  // The replacement still giving out buses, if any: {kind, tag}.
+  // The replacement still giving out buses, if any: {kind, tag, wants}; wants
+  // is each route's buses once all are given, by its id (maps/route-undo.js).
   function pending() {
     const p = pendingAllocation;
-    return p && p.level === currentLevelIndex ? { kind: p.kind, tag: p.tag } : null;
+    return p && p.level === currentLevelIndex ? { kind: p.kind, tag: p.tag, wants: new Map(p.routes.map(function (a) { return [a.uiId, a.want]; })) } : null;
   }
 
   window.GoodServiceReplaceNetwork = { replace: replaceNetwork, cancel: cancel, pending: pending };

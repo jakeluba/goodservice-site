@@ -8,7 +8,8 @@
 }
 #mapWrap {
   --shell-inset:12px;
-  /* Shared control size, equal columns; text can use their inner width.
+  /* Shared control size, equal columns (a wide window's route column is
+     wider, see "Two columns a route"); text can use their inner width.
      The slot holds the widest usual value, "20 min" in the route's bold
      text (44.3 px): at 42 px it ran into the route's colour stripe (GUI
      review, 2026-12-25). */
@@ -187,8 +188,11 @@
 }
 
 #layoutRightRail {
-  z-index:43;right:var(--shell-inset);top:var(--shell-inset);bottom:var(--shell-inset);
+  /* As tall as its tools and routes, at most the window (owner, 2026-12-27:
+     an empty panel ran down to the bottom). */
+  z-index:43;right:var(--shell-inset);top:var(--shell-inset);
   width:var(--shell-rail-width);
+  max-height:calc(100dvh / var(--gui-zoom,1) - 2 * var(--shell-inset));
   min-height:0;overflow:hidden;
   flex-direction:row;align-items:stretch;gap:0;padding:0;
   background:rgba(17,19,16,.97);border:1px solid var(--border);
@@ -240,7 +244,7 @@
 }
 
 #layoutRailRoutes {
-  /* A single vertical stack of square cells, beside the tool-icon strip. */
+  /* The routes one under another, beside the tool-icon strip. */
   min-width:0;min-height:0;flex:1 1 auto;
   display:flex;flex-direction:column;align-items:center;
   border-left:1px solid var(--border-soft);
@@ -414,6 +418,67 @@
 #layoutRailRoutes .chip>.count {order:4}
 #layoutRailRoutes .chip>button:nth-of-type(1) {order:5} /* - */
 
+/* Two columns a route (owner, 2026-12-27): the badge and the words on the
+   left, + / count / - on the right, so four routes are in view at once on a
+   desktop. The rail holds the routes alone, centred on the right edge, and
+   scrolls when they are taller than the window; the tools are a panel of
+   their own on the left edge (maps/layout-shell.js moves them there, by
+   --shell-tools-apart). A phone held sideways and a small window keep the
+   tools and a single column of routes in one rail, as above. */
+@media (min-width:761px) and (min-height:621px) {
+  #mapWrap {
+    --shell-tools-apart:1;
+    --shell-route-slot:calc(var(--ui-control-size) + 68px);
+    --shell-rail-width:calc(var(--shell-route-slot) + 12px);
+  }
+  #layoutRightRail {
+    bottom:var(--shell-inset);height:fit-content;margin-block:auto;
+  }
+  #layoutRailRoutes {border-left:0}
+  /* Centred on the left edge, or as far below the score box as it needs
+     (--hud-bottom, --tools-height: maps/layout-shell.js). */
+  #mapWrap>#layoutRailActions {
+    position:absolute;z-index:43;left:var(--shell-inset);
+    top:max(calc(50% - var(--tools-height,0px) / 2),calc(var(--hud-bottom,0px) + 8px));
+    width:calc(var(--shell-column-width) - 8px);
+    background:rgba(17,19,16,.97);border:1px solid var(--border);
+    zoom:var(--gui-zoom);
+  }
+  /* The score box leaves the tools their room below it. */
+  #layoutTopHud {
+    max-height:calc(100dvh / var(--gui-zoom,1) - 2 * var(--shell-inset) - 8px - var(--tools-height,0px));
+    overflow-y:auto;scrollbar-width:thin;
+  }
+  #layoutRailRoutes #routesRow>.chip {
+    display:grid!important;
+    grid-template-columns:minmax(0,1fr) var(--ui-control-size);
+    grid-template-rows:32px 34px auto;column-gap:6px!important;
+    align-items:center!important;justify-items:center!important;
+    margin:0 0 5px!important;padding:8px 0 9px!important;
+  }
+  #layoutRailRoutes .chip-dot {top:8px;height:calc(100% - 16px)!important}
+  #layoutRailRoutes .chip>.chip-route-number {grid-column:1;grid-row:1;margin:0 auto!important}
+  #layoutRailRoutes .chip-freq>div:first-child,
+  #layoutRailRoutes .chip-spare {
+    grid-column:1;width:100%!important;min-width:0!important;max-width:none!important;
+  }
+  #layoutRailRoutes .chip-freq>div:first-child {grid-row:2;margin:0!important}
+  /* Three lines' height with buses or without: + does not move under the
+     pointer as an empty route gets its first bus. */
+  #layoutRailRoutes .chip-spare {
+    grid-row:3;margin:2px 0 0!important;
+    min-height:calc(3.6 * var(--ui-small-text-size))!important;justify-content:flex-start!important;
+  }
+  #layoutRailRoutes .chip>button,
+  #layoutRailRoutes .chip>.count {
+    grid-column:2;margin:0!important;
+    width:var(--ui-control-size)!important;min-width:var(--ui-control-size)!important;max-width:var(--ui-control-size)!important;
+  }
+  #layoutRailRoutes .chip>button:nth-of-type(2) {grid-row:1;align-self:start;margin-top:0!important}
+  #layoutRailRoutes .chip>.count {grid-row:2}
+  #layoutRailRoutes .chip>button:nth-of-type(1) {grid-row:3;align-self:start}
+}
+
 /* Only real actions carry outlined squares, shared with tool buttons. */
 #layoutRailRoutes .chip>button {
   flex:0 0 var(--ui-control-size)!important;
@@ -486,6 +551,17 @@ body.fleet-has-free #layoutRailRoutes .chip>button:nth-of-type(2):not(:disabled)
   align-items:center!important;
 }
 #layoutBottomFloat .remaining-label {font-size:12px!important}
+/* While a route is drawn: one section framed in its colour, with its badge
+   and × Cancel. The start is ringed on the map; naming it here made the bar
+   as long as the name. The level's name gives way; the free buses stay. */
+#layoutBottomFloat #layoutQuickActions>.row:has(#levelLabel):has(+.row #drawStateLabel.active) {display:none!important}
+#layoutBottomFloat #drawStateSection {display:none;align-items:stretch;min-width:0;box-sizing:border-box;border:1px solid var(--draw-color)}
+#layoutBottomFloat #drawStateSection:has(#drawStateLabel.active) {display:inline-flex}
+/* As wide as its longest words, so the bar does not jump as they change. */
+#layoutBottomFloat #drawStateLabel {box-sizing:border-box;min-width:136px;min-height:30px;padding:0 10px 0 6px;font-size:var(--ui-text-size)}
+#layoutBottomFloat #drawStateLabel::before {margin-right:2px}
+#layoutBottomFloat #cancelBtn {border:0!important;border-left:1px solid var(--border-soft)!important}
+#layoutBottomFloat #cancelBtn::after {content:"Cancel";margin-left:6px;font:600 var(--ui-small-text-size)/1 var(--sans);vertical-align:2px}
 #layoutBottomFloat .action-btn {min-height:32px!important;padding:5px 9px!important}
 
 #mapWrap .info-panel {
@@ -519,11 +595,21 @@ body.fleet-has-free #layoutRailRoutes .chip>button:nth-of-type(2):not(:disabled)
   #layoutBottomFloat {gap:5px;padding:4px 7px}
   #layoutBottomFloat #layoutQuickActions {gap:7px!important}
   #layoutBottomFloat #layoutQuickActions>.row {gap:5px!important}
-  #layoutBottomFloat #remainingLabel {display:none!important}
+  /* The free buses stay (owner, 2026-12-27: they vanished in a half-screen
+     window). The bar keeps clear of the rail and wraps when it is full; a
+     large fleet's pictograms wrap too, every bus countable. */
+  #layoutBottomFloat {
+    max-width:calc(100% - 2 * var(--shell-rail-width) - 4 * var(--shell-inset));
+    flex-wrap:wrap;justify-content:center;
+  }
+  #layoutBottomFloat #layoutQuickActions,
+  #layoutBottomFloat #layoutQuickActions>.row {flex-wrap:wrap!important}
+  #layoutBottomFloat .fleet-icons {flex-wrap:wrap}
 }
 
 /* Keep the same bottom controls clear of the rail on narrow screens. */
 @media (max-width:760px) {
+  #layoutBottomFloat #cancelBtn::after {display:none}
   #layoutBottomFloat {
     left:var(--shell-inset);transform:none;
     max-width:calc(100% - var(--shell-rail-width) - 3 * var(--shell-inset));
@@ -557,9 +643,25 @@ body.fleet-has-free #layoutRailRoutes .chip>button:nth-of-type(2):not(:disabled)
     flex:0 0 auto;
   }
   #layoutBottomFloat {min-height:44px;gap:6px;flex-wrap:nowrap;justify-content:space-between}
-  #layoutBottomFloat #remainingLabel {display:flex!important}
   #layoutBottomFloat #layoutQuickActions {flex:1;justify-content:space-between}
   #layoutBottomFloat .action-btn {min-height:44px!important;min-width:44px}
+  /* The draft section does not wrap the bar: the bar's height moves the
+     map's resting centre, and a wrapped row moved the map under the finger on
+     a press (DECISIONS.md 2026-12-27). Where the bar wraps, the label counts
+     as 80 px (contain), then takes what room its line has, ending in an
+     ellipsis on the narrowest phones. The caption "buses free" makes room for
+     it ("returning" stays), and so does all of "all buses out"; the
+     pictograms never shrink, every bus countable (UI_STYLE_GUIDE.md section
+     9), so a large fleet takes a line of its own. The section is as tall as
+     the bar (its margins), so × does not make the bar taller either. */
+  #layoutBottomFloat #layoutQuickActions>.row:has(#drawStateLabel.active) {flex:1 1 auto}
+  #layoutBottomFloat #drawStateSection {align-items:center;flex:1 1 auto;max-width:176px;border:0;box-shadow:inset 0 0 0 1px var(--draw-color);margin:-5px -8px -5px auto}
+  #layoutBottomFloat #cancelBtn {background:transparent!important}
+  #layoutBottomFloat #drawStateSection #drawStateLabel.active {display:block;flex:1 1 80px;min-width:80px;padding:0 6px;contain:inline-size;overflow:hidden;text-overflow:ellipsis;line-height:30px}
+  #layoutBottomFloat #drawStateLabel::before {display:inline-block;margin-right:6px}
+  #layoutBottomFloat .row:has(#drawStateLabel.active) .fleet-icons {flex-shrink:0}
+  #layoutBottomFloat .row:has(#drawStateLabel.active) .fleet-icons.fleet-free::after,
+  #layoutBottomFloat .row:has(#drawStateLabel.active) .fleet-icons.fleet-empty {display:none!important}
   #layoutRightRail {flex:0 1 auto;flex-direction:column;min-height:0}
   #layoutRailActions {
     order:2;flex:0 0 auto;flex-direction:row;gap:0;padding:6px;
@@ -715,3 +817,18 @@ body.fleet-has-free #layoutRailRoutes .chip>button:nth-of-type(2):not(:disabled)
   #layoutTopHud.has-notes #lessonDebrief,#layoutTopHud.has-notes #routeNote {grid-row:4!important}
   #layoutTopHud.has-notes #hintLadder {grid-row:5!important}
 }
+
+/* The narrowest phones: "New route" whole beside five free buses. */
+@media (orientation:portrait) and (max-width:359px) {
+  #layoutBottomFloat #drawStateSection #drawStateLabel.active {padding:0 2px 0 4px;font-size:var(--ui-small-text-size)}
+  #layoutBottomFloat #drawStateLabel::before {margin-right:4px}
+}
+
+/* Spare time over a quarter of the wait between buses, in the colour of a
+   problem (DECISIONS.md 2026-12-30). */
+#layoutRailRoutes .chip-spare.chip-spare-high,
+#layoutRailRoutes .chip-spare.chip-spare-high .route-time-value,
+#layoutRailRoutes .chip-spare.chip-spare-high .route-time-kind {color:var(--bad)!important}
+/* Buses but no timetable: "too few buses" in the colour of a problem
+   (DECISIONS.md 2026-12-30). */
+#layoutRailRoutes .route-no-timetable {color:var(--bad)!important}

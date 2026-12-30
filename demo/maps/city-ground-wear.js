@@ -152,7 +152,7 @@
     path(g,lines(w.cracks),{fill:'none',stroke:'#1c1a15','stroke-opacity':.5,'stroke-width':TILE*.009,'stroke-linejoin':'round','data-city-wear-crack':'slab'});
     path(g,rects(w.covers),{fill:'#3b3b37',stroke:'#77756c','stroke-opacity':.8,'stroke-width':TILE*.01,'data-city-wear-cover':w.covers.length});
   };
-  // `localStorage.lineDispatchGroundWear = "off"` draws the ground without
+  // `localStorage.goodServiceGroundWear = "off"` draws the ground without
   // it, for a before-and-after.
-  window.cityGroundWearEnabled=function(){try{return localStorage.getItem('lineDispatchGroundWear')!=='off';}catch(e){return true;}};
+  window.cityGroundWearEnabled=function(){try{return localStorage.getItem('goodServiceGroundWear')!=='off';}catch(e){return true;}};
 })();

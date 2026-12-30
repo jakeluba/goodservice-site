@@ -28,11 +28,11 @@
  // game draws these and never recolours at run time. "full" on every device
  // (owner, 2026-12-11; until then "lite", half resolution, on budget
  // devices, which was soft at 200% on high-density screens); set
- // localStorage lineDispatchCarSheets to "lite" to try the other tier.
+ // localStorage goodServiceCarSheets to "lite" to try the other tier.
  const sheets=window.cityCarSheets||null,sheetCache=new Map(),idle=new Map(),IDLE_LIMIT=24;
  const sheetTier=(()=>{
   if(!sheets)return null;
-  try{const o=localStorage.getItem('lineDispatchCarSheets');if(sheets.tiers[o])return o;}catch(_){}
+  try{const o=localStorage.getItem('goodServiceCarSheets');if(sheets.tiers[o])return o;}catch(_){}
   return 'full';
  })();
  function sheet(id,color){
