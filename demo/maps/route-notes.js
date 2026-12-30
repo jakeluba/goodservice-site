@@ -40,7 +40,8 @@
    - No pop-up: a few lines under Next in the score panel, like the hints.
      The other route is drawn dashed only when asked ("Show").
    - Not while the first-run tips run (maps/course.js, courseTips): from map
-     2004 on, as the help for a stuck player (maps/hint-ladder.js).
+     2004 on, as the help for a stuck player (maps/hint-ladder.js), and on an
+     earlier map once the tips are switched off or finished.
    - What was shown and asked for is counted for playtests
      (maps/playtest-log.js, countNote).
    - A network gets its note once its full score has stayed on screen for
@@ -302,7 +303,13 @@
   function refresh() {
     const key = read(function() { return String(currentMapId()) + "|" + currentLevelIndex; }, null);
     if (key !== mapKey) { mapKey = key; scored = {}; settling = null; settledSig = null; notedKey = null; showing = false; fresh = {}; clear(); }
-    const tips = read(function() { return courseTips(currentLevelIndex).stage < 2; }, true);
+    // The first-run tips have this map: it is in their stages and they are
+    // neither switched off nor finished (playtest of 2026-12-16).
+    const tips = read(function() {
+      if (courseTips(currentLevelIndex).stage >= 2) return false;
+      const t = window.GoodServiceTutorial;
+      return !t || typeof t.running !== "function" || t.running();
+    }, true);
     if (!key || tips || read(function() { return tierModeRequested(); }, false)) { if (shownKey) clear(); return; }
     const s = scoredNow(), passed = read(function() { return !!levelPassed; }, false), now = Date.now();
     // The clock starts again whenever the network on screen changes or has

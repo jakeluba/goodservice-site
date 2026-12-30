@@ -3,5 +3,6 @@
 // one machine). maps/sim-worker-page.js chooses the worker from it.
 window.FREE_SIM_COST = {
   "16501": 4.81,
-  "5501": 1.28
+  "5501": 1.28,
+  "9501": 2.41
 };

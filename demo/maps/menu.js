@@ -9,7 +9,8 @@
              level is a station, each of its maps a stop whose shape says
              its tier: gold a solid stop with a star, silver a ring with a
              centre, pass a ring, the next map to play a dashed ring, a
-             locked map a small grey dot. Pointing at a stop (or focusing
+             map passed over and still open (maps/course-pace.js) a
+             thinner dashed ring, a locked map a small grey dot. Pointing at a stop (or focusing
              it) shows "Map 2 · Pass 95.6%".
    The title opens on every page load; the Levels button in the rail opens
    the level select during play. While the menu is open the tips and the
@@ -98,12 +99,20 @@
     const entries = read(function() { return COURSE_ENTRIES; }, []) || [];
     const progress = window.GoodServiceProgress;
     const unlocked = progress ? progress.unlocked() : 0;
+    // The maps to play next: the furthest one open, a map skipped and still
+    // to pass, the map the course asks for behind the furthest one (the
+    // easier map gone back to, then those after it). Any other open map
+    // without a pass was passed over by a quick pass (maps/course-pace.js):
+    // open, and not asked for.
+    const owed = read(function() { return progress.skippedUnpassed(); }, []) || [];
+    const easier = read(function() { return progress.easier(); }, null);
     const levels = [];
     entries.forEach(function(e, i) {
       const best = progress ? progress.best(e.mapId) : null;
       const open = i <= unlocked;
       const tier = best && best.tier ? best.tier : null;
-      const state = !open ? "lock" : tier || "next";
+      const wanted = i === unlocked || owed.indexOf(String(e.mapId)) >= 0 || easier === String(e.mapId);
+      const state = !open ? "lock" : tier || (wanted ? "next" : "open");
       (levels[e.level] = levels[e.level] || { name: e.name, maps: [] }).maps.push({ index: i, mapId: e.mapId, state: state,
         best: best && Number.isFinite(best.best) ? best.best : null });
     });
@@ -130,6 +139,8 @@
       inner = '<circle r="' + r + '" style="fill:' + P + ';stroke:' + T + ';stroke-width:2.5"/>';
     } else if (state === "next") {
       inner = '<circle r="' + r + '" style="fill:' + P + ';stroke:' + A + ';stroke-width:2.5;stroke-dasharray:3.5 2.5"/>';
+    } else if (state === "open") {
+      inner = '<circle r="' + r + '" style="fill:' + P + ';stroke:' + T + ';stroke-width:1.5;stroke-dasharray:3.5 2.5"/>';
     } else if (state === "full") {
       // A map only the full game has (the demo's level select).
       inner = '<circle r="' + r + '" style="fill:none;stroke:' + B + ';stroke-width:1.5"/>';
@@ -150,6 +161,7 @@
   function stopLabel(m, k) {
     if (m.state === "lock") return "Map " + (k + 1) + " · locked";
     if (m.state === "next") return "Map " + (k + 1) + " · play next";
+    if (m.state === "open") return "Map " + (k + 1) + " · open";
     const pct = bestPct(m);
     return "Map " + (k + 1) + " · " + TIER_WORD[m.state] + (pct ? " " + pct : "");
   }
@@ -160,7 +172,7 @@
     dialog = document.createElement("dialog");
     dialog.id = "gameMenu";
     dialog.setAttribute("aria-label", "Menu");
-    // Escape is Continue on the title, Back on the level select.
+    // A close asked for by the browser; Escape itself is maps/back-button.js.
     dialog.addEventListener("cancel", function(e) {
       e.preventDefault();
       if (view === "levels" && dialog.dataset.from === "title") showTitle();
@@ -264,9 +276,12 @@
     return lib.map(function(m, i) {
       const prev = i > 0 && fp ? fp.map(lib[i - 1].id) : null;
       // A test build (src-tauri/perf-overlay.js) opens every map, for phone tests.
-      const open = !!window.goodServiceTestBuild || reached >= m.afterLevel || !!(prev && prev.ahead);
+      // A map once played stays open, so a map put in between (9501 before
+      // 16501, 2026-12-27) closes none the player had reached.
+      const own = fp ? fp.map(m.id) : null;
+      const open = !!window.goodServiceTestBuild || reached >= m.afterLevel || !!(prev && prev.ahead) || !!own;
       const why = open ? "" : "Opens after Level " + m.afterLevel + (i > 0 ? ", or ahead of the planner on the map before" : "");
-      return { id: m.id, tiles: m.tiles, buses: m.buses, open: open, why: why, record: fp ? fp.map(m.id) : null, n: i + 1 };
+      return { id: m.id, tiles: m.tiles, buses: m.buses, open: open, why: why, record: own, n: i + 1 };
     });
   }
   function freeUrl(id) {
@@ -444,7 +459,9 @@
     d.appendChild(tip);
     const legend = document.createElement("div");
     legend.className = "legend";
-    [["gold", "Gold"], ["silver", "Silver"], ["pass", "Pass"], ["next", "Next"]].concat(DEMO ? [["full", "Full game"]] : []).forEach(function(p) {
+    // "Open" only when a map is: most players never see one.
+    const anyOpen = levels.some(function(l) { return l.maps.some(function(m) { return m.state === "open"; }); });
+    [["gold", "Gold"], ["silver", "Silver"], ["pass", "Pass"], ["next", "Next"]].concat(anyOpen ? [["open", "Open"]] : [], DEMO ? [["full", "Full game"]] : []).forEach(function(p) {
       const s = document.createElement("span"); s.appendChild(mark(p[0], p[0] === "full" ? 3.5 : 7)); s.appendChild(document.createTextNode(p[1])); legend.appendChild(s);
     });
     d.appendChild(legend);
@@ -488,9 +505,16 @@
       const played = read(function() { return COURSE_ENTRIES.length; }, 0);
       box.querySelector(".menu-sub").textContent = "That was " + played + " of the full game\u2019s " + DEMO.fullMaps + " maps, from " + n +
         " of its " + DEMO.fullLevels + " levels. " + (DEMO.fullMaps - played) + " more wait there, up to whole cities, with the planner\u2019s best to match on every one.";
-    } else
-    box.innerHTML = '<div class="menu-kicker">Course complete</div><h1>Good service, every line.</h1>' +
-      '<p class="menu-sub">All ' + n + ' levels passed. Go back for gold on any map: the planner\u2019s best is always there to match.</p>';
+    } else {
+      // Maps a quick pass moved the player past (maps/course-pace.js) are
+      // open and not owed: the course is complete, and the screen says
+      // they are there.
+      let open = 0;
+      levels.forEach(function(l) { l.maps.forEach(function(m) { if (m.state === "open" || m.state === "next") open++; }); });
+      box.innerHTML = '<div class="menu-kicker">Course complete</div><h1>Good service, every line.</h1>' +
+        '<p class="menu-sub">All ' + n + ' levels passed. ' + (open ? (open === 1 ? 'One more map is' : open + ' more maps are') + ' open in Levels. ' : '') +
+        'Go back for gold on any map: the planner\u2019s best is always there to match.</p>';
+    }
     const tally = { gold: 0, silver: 0, pass: 0 };
     levels.forEach(function(l) { l.maps.forEach(function(m) { if (tally[m.state] !== undefined) tally[m.state]++; }); });
     const t = document.createElement("div");

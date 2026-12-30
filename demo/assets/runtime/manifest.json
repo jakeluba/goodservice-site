@@ -55,9 +55,9 @@
         296
       ],
       "cap": 296,
-      "sha256": "cc8fdc00bf784fe1afb468902d53d15c360490be942ef0ba5e46d2d3b975c6da",
+      "sha256": "885bece871c480de1be6693efdfe0587d37524596d2035a0fb968f004a7e3030",
       "sourceLimited": false,
-      "shadeFrom": 0.805
+      "shadeFrom": 0.742
     },
     {
       "source": "assets/city-v1/native/apartment.png",
@@ -79,9 +79,9 @@
         198
       ],
       "cap": 198,
-      "sha256": "8da608fdc0f05fbb406bee459ac76e518cf5f1ae602bcf7e9d050654d19043fd",
+      "sha256": "0df0cd41d3a733a8ed0b5de73dfd8a158ca274754f1210ed82539d6c0cf665a3",
       "sourceLimited": false,
-      "shadeFrom": 0.746
+      "shadeFrom": 0.652
     },
     {
       "source": "assets/city-v1/native/arrow-straight.png",
@@ -333,9 +333,9 @@
         297
       ],
       "cap": 297,
-      "sha256": "26c0bb4896c198afed51c3917cba6d2381da94c3668190d0c507873fadd8f61b",
+      "sha256": "9a43104b0aaa72bfc55923f26b3f1a886d9a227a2a05404800cbf0fb4b5277e9",
       "sourceLimited": false,
-      "shadeFrom": 0.922
+      "shadeFrom": 0.859
     },
     {
       "source": "assets/city-v1/native/brick-courtyard.png",
@@ -542,9 +542,9 @@
         190
       ],
       "cap": 190,
-      "sha256": "4d35e85654aa4552e8bddfdb8edcf4ffb66f7769e929aa832860c7df110883d1",
+      "sha256": "cff47e0bc1de30f9477cc572fb7bd4873d650f82582dd5945948b7ecfbce3de1",
       "sourceLimited": false,
-      "shadeFrom": 0.848
+      "shadeFrom": 0.824
     },
     {
       "source": "assets/city-v1/native/commercial-parking.png",
@@ -636,9 +636,9 @@
         196
       ],
       "cap": 196,
-      "sha256": "921947a90fc42b9955f643000c583f02f5bf6101696e5483a0545131446693ea",
+      "sha256": "97b16e98b9e9d44181dede4a268b95cdf2b34731439681c82d1695aecd4c5f6a",
       "sourceLimited": false,
-      "shadeFrom": 0.827
+      "shadeFrom": 0.823
     },
     {
       "source": "assets/city-v1/native/cottage-slate.png",
@@ -660,9 +660,9 @@
         198
       ],
       "cap": 198,
-      "sha256": "f3a0f8ca124110348184e4de8823449a6daf0de8d7d075516b7bd70e9f5da728",
+      "sha256": "9bf37302764d7e0dbd2b63b305388ff551e7d0875f6a4af87f72a7286f8d58a2",
       "sourceLimited": false,
-      "shadeFrom": 0.891
+      "shadeFrom": 0.848
     },
     {
       "source": "assets/city-v1/native/courtyard.png",
@@ -686,7 +686,15 @@
       "cap": 297,
       "sha256": "009a51f8a24095585fd617687cf7cee1ec565b9ba9e4cf6b1c80aea0b945cb1d",
       "sourceLimited": false,
-      "shadeFrom": 0.879
+      "shadeFrom": 0.879,
+      "shadeAlso": [
+        [
+          0.403,
+          0.581,
+          0.406,
+          0.469
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/native/crosswalk.png",
@@ -824,9 +832,9 @@
         80
       ],
       "cap": 398,
-      "sha256": "6453152a96aad7f6d3fd5e06329460ff0978e1e703a9522794448b3d288ab015",
+      "sha256": "f79b63913b909aebfa67f882061c48d9df297b7b915c1cfc08780ac9fd54243a",
       "sourceLimited": false,
-      "shadeFrom": 0.82
+      "shadeFrom": 0.645
     },
     {
       "source": "assets/city-v1/native/garden-office.png",
@@ -848,9 +856,9 @@
         294
       ],
       "cap": 294,
-      "sha256": "ed00443823c2529e82569c188da5eaf89dd433b8f546ea9922a08c14ec81fc55",
+      "sha256": "9c835f3a2ef3039c6505e59904546ddb9e540e31fee06216fd52aa48c2d92965",
       "sourceLimited": false,
-      "shadeFrom": 0.887
+      "shadeFrom": 0.836
     },
     {
       "source": "assets/city-v1/native/garden-residences.png",
@@ -1059,9 +1067,9 @@
         297
       ],
       "cap": 297,
-      "sha256": "fe237851a44f76510ff0a62203f3596b182d260cc6f7162dc5b4ab795154c210",
+      "sha256": "74996b1c88ff2c0a8603d4fb901a125cee13b44b8ac19cc2a357dfab65b8b730",
       "sourceLimited": false,
-      "shadeFrom": 0.863
+      "shadeFrom": 0.855
     },
     {
       "source": "assets/city-v1/native/kiosk-glass.png",
@@ -1131,9 +1139,9 @@
         100
       ],
       "cap": 100,
-      "sha256": "e12879a8eb58bc918474d215fa08a77c68fac6d05b127c9a0b0133d044646dcc",
+      "sha256": "01e59dfabbb80812d8951454fc26cb56281c13402e0bbd8ee25f94bd157bc2a1",
       "sourceLimited": false,
-      "shadeFrom": 0.84
+      "shadeFrom": 0.684
     },
     {
       "source": "assets/city-v1/native/kiosk-tile.png",
@@ -1411,9 +1419,9 @@
         282
       ],
       "cap": 790,
-      "sha256": "f3f1245b23bcad22cf314a2f07468ee93945a68d77592557fcfa52dc6b4d0613",
+      "sha256": "e9eb255885e8da927dd33f1209618c6b76687a9f216f740f09c70dcfd14d6fbf",
       "sourceLimited": false,
-      "shadeFrom": 0.855
+      "shadeFrom": 0.773
     },
     {
       "source": "assets/city-v1/native/long-rowhouses.png",
@@ -2038,9 +2046,9 @@
         296
       ],
       "cap": 296,
-      "sha256": "c156b2543f9d0b6b85fbf6691c9e9b81e33aac74afc0ce37c583960e3893cb89",
+      "sha256": "b5a889875d737b5877cdc2e69c9e4d1df2595555cbf5557719cfabb1ea09cc38",
       "sourceLimited": false,
-      "shadeFrom": 0.891
+      "shadeFrom": 0.879
     },
     {
       "source": "assets/city-v1/native/office-medium.png",
@@ -2437,7 +2445,15 @@
       "cap": 256,
       "sha256": "4080cb7d830c4655d8041254f39cd3fd87d54a977768aa298f3b1c44f0ec522e",
       "sourceLimited": false,
-      "shadeFrom": 0.906
+      "shadeFrom": 0.906,
+      "shadeAlso": [
+        [
+          0.462,
+          0.962,
+          0.492,
+          0.563
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/native/ref-annex-02.png",
@@ -2459,9 +2475,9 @@
         250
       ],
       "cap": 293,
-      "sha256": "a7ae07bffbcce1ebb5cb2c49a46c3f12c0cf20ddaba15072e69eaba11784107c",
+      "sha256": "9379beab0cd1f12449810e640df50dfe84117b44e89bca0887bbd5bbb096e9d8",
       "sourceLimited": false,
-      "shadeFrom": 0.906
+      "shadeFrom": 0.816
     },
     {
       "source": "assets/city-v1/native/ref-annex-03.png",
@@ -2485,7 +2501,15 @@
       "cap": 265,
       "sha256": "1f5cbc1fd9eb445e40253eeba4264cf8ffd2d40445525ae0a2975267aa70a8e9",
       "sourceLimited": false,
-      "shadeFrom": 0.906
+      "shadeFrom": 0.906,
+      "shadeAlso": [
+        [
+          0.463,
+          0.963,
+          0.496,
+          0.563
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/native/ref-annex-04.png",
@@ -2509,7 +2533,15 @@
       "cap": 278,
       "sha256": "3cda1e0087115db38e92ca7c09921bef2459c642062132bf252e9a17869ac6df",
       "sourceLimited": false,
-      "shadeFrom": 0.918
+      "shadeFrom": 0.918,
+      "shadeAlso": [
+        [
+          0.407,
+          0.989,
+          0.508,
+          0.574
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/native/ref-campus-01.png",
@@ -2923,8 +2955,8 @@
       "source": "assets/city-v1/native/ref-com-narrow-04.png",
       "file": "assets/runtime/city-v1/native/ref-com-narrow-04.png",
       "sourceSize": [
-        44,
-        86
+        176,
+        344
       ],
       "displayTiles": [
         1.4102564102564104,
@@ -2935,13 +2967,13 @@
         309
       ],
       "size": [
-        44,
-        86
+        159,
+        309
       ],
       "cap": 309,
-      "sha256": "8511ccf9bf7bc686ead28dff9d9f31e58e8116e5195d0489f8da3b1cc892fcc6",
-      "sourceLimited": true,
-      "shadeFrom": 0.849
+      "sha256": "3c200d4be5069bb3acab0b8cecfdc565f7be175e63b1e77f554b9b2b6363ac5a",
+      "sourceLimited": false,
+      "shadeFrom": 0.82
     },
     {
       "source": "assets/city-v1/native/ref-com-narrow-05.png",
@@ -3035,9 +3067,9 @@
         310
       ],
       "cap": 310,
-      "sha256": "2a7b1868ba9ce81fa90b3a7e3df1092efdea54d425f4aa95e770e759206ce62c",
+      "sha256": "412266a19fdbce044e2f999875268620d0bb45effb76075f4c497dee90a4d259",
       "sourceLimited": false,
-      "shadeFrom": 0.852
+      "shadeFrom": 0.832
     },
     {
       "source": "assets/city-v1/native/ref-com-narrow-09.png",
@@ -3275,9 +3307,9 @@
         387
       ],
       "cap": 387,
-      "sha256": "eafee0b5ff71d4c39862bf36413137fc4af5ac80c858dbdc83bc3248cab502ec",
+      "sha256": "6916dcea4c455156f9c8ece79b04934a120d94c8ed9cf70838df43a3f88bddec",
       "sourceLimited": false,
-      "shadeFrom": 0.891
+      "shadeFrom": 0.855
     },
     {
       "source": "assets/city-v1/native/ref-complex-02.png",
@@ -3467,9 +3499,9 @@
         346
       ],
       "cap": 358,
-      "sha256": "fc6298d11f739c0b92079d8fd364325f7aadea0a42c6a94cbf6ccd23a5db293a",
+      "sha256": "eed68f5e219acac4f63d3e53ca610ccf5492b3ac9b2f5e18d80ea3030ca8b1c7",
       "sourceLimited": false,
-      "shadeFrom": 0.883
+      "shadeFrom": 0.832
     },
     {
       "source": "assets/city-v1/native/ref-courtyard-02.png",
@@ -3515,9 +3547,9 @@
         335
       ],
       "cap": 335,
-      "sha256": "f34494a16b2b09eb0056efc086c0eae7fc8da29da0101f1ad929bb8ee3622290",
+      "sha256": "ed77d558e0317c22401a4f8ba9cfc53f072677328997a910cc9fac7d5796d6b6",
       "sourceLimited": false,
-      "shadeFrom": 0.848
+      "shadeFrom": 0.836
     },
     {
       "source": "assets/city-v1/native/ref-courtyard-04.png",
@@ -3587,9 +3619,9 @@
         188
       ],
       "cap": 188,
-      "sha256": "d3dcd80d039e8226675191a9746529cd0717d1b40d1fa9d4b6aebab102aa5089",
+      "sha256": "d8ff2d625416ed065fa0ce4ef0576ce206e73613dd83940a75bb9cec3399be5f",
       "sourceLimited": false,
-      "shadeFrom": 0.906
+      "shadeFrom": 0.828
     },
     {
       "source": "assets/city-v1/native/ref-hook-02.png",
@@ -3613,7 +3645,15 @@
       "cap": 188,
       "sha256": "a91c4447f0520aca94dc181f1c803dcc92c91ff2a81f2a234b0eb901a93b3927",
       "sourceLimited": false,
-      "shadeFrom": 0.887
+      "shadeFrom": 0.887,
+      "shadeAlso": [
+        [
+          0.033,
+          0.349,
+          0.438,
+          0.535
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/native/ref-hook-03.png",
@@ -3637,7 +3677,15 @@
       "cap": 235,
       "sha256": "c0d1e245c2daa7c421bbff29211202aa557d0ce3ce320137568ba0383f994001",
       "sourceLimited": false,
-      "shadeFrom": 0.859
+      "shadeFrom": 0.859,
+      "shadeAlso": [
+        [
+          0.064,
+          0.65,
+          0.52,
+          0.648
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/native/ref-hook-04.png",
@@ -3659,9 +3707,9 @@
         184
       ],
       "cap": 184,
-      "sha256": "92a9cfb48c6935128c6742aef715aa13612bbc5ff5a63959bd91b9f330393684",
+      "sha256": "e9fccab7a317ef9b3645195e7594c9635c2d925e7111fb72ed6e8a922d8c85a5",
       "sourceLimited": false,
-      "shadeFrom": 0.871
+      "shadeFrom": 0.848
     },
     {
       "source": "assets/city-v1/native/ref-industrial-narrow-01.png",
@@ -3955,8 +4003,8 @@
       "source": "assets/city-v1/native/ref-industrial-standard-03.png",
       "file": "assets/runtime/city-v1/native/ref-industrial-standard-03.png",
       "sourceSize": [
-        89,
-        93
+        356,
+        372
       ],
       "displayTiles": [
         2.852564102564102,
@@ -3967,13 +4015,13 @@
         334
       ],
       "size": [
-        89,
-        93
+        320,
+        335
       ],
-      "cap": 334,
-      "sha256": "e5e3d11afb8d8c441ad08844214213921f25a2000ccf3624279c46f25ca9f031",
-      "sourceLimited": true,
-      "shadeFrom": 0.742
+      "cap": 335,
+      "sha256": "59a0c423977d77608b98ea8e88ef133b9528bc4fefb51ae567a7fd509d68ed00",
+      "sourceLimited": false,
+      "shadeFrom": 0.773
     },
     {
       "source": "assets/city-v1/native/ref-industrial-standard-04.png",
@@ -4283,9 +4331,9 @@
         383
       ],
       "cap": 408,
-      "sha256": "91be11677dff86262b7079c351f9214f1a2a3d0107569b22efd8ff306bfbb1d6",
+      "sha256": "4d7f66e98e2852d2c71734baf68385429eeb10c4fca4fca63a8494a74ff98776",
       "sourceLimited": false,
-      "shadeFrom": 0.848
+      "shadeFrom": 0.832
     },
     {
       "source": "assets/city-v1/native/ref-large-04.png",
@@ -4307,9 +4355,9 @@
         382
       ],
       "cap": 479,
-      "sha256": "61b418882eaa5a8b4c50cbeb15972d51fccb68028345e6ac0f97b623e7cc0d4c",
+      "sha256": "9d72a4e6fbb13416920aa9b9209d821d2690f8dbb4407336bc047fd90d39df95",
       "sourceLimited": false,
-      "shadeFrom": 0.883
+      "shadeFrom": 0.832
     },
     {
       "source": "assets/city-v1/native/ref-medium-01.png",
@@ -4331,9 +4379,9 @@
         281
       ],
       "cap": 281,
-      "sha256": "e4164e761652686e3239e56c8ea6c20fd5311348eed8a6d02b1c02fbdcdcd323",
+      "sha256": "d30d95eded2174603814321c8a03def320ef1ed4858eaf09e61825f08d006185",
       "sourceLimited": false,
-      "shadeFrom": 0.828
+      "shadeFrom": 0.805
     },
     {
       "source": "assets/city-v1/native/ref-medium-02.png",
@@ -4379,9 +4427,9 @@
         289
       ],
       "cap": 289,
-      "sha256": "4247fd9df57481b1bc781f0968e85ce9a189e32e0b4efc1aa2df8f2f6d3e875b",
+      "sha256": "886a77bb4e8f8f7cc12b61d3093f7030ee1f75696eb8fe629faa626d8e6b74c6",
       "sourceLimited": false,
-      "shadeFrom": 0.844
+      "shadeFrom": 0.84
     },
     {
       "source": "assets/city-v1/native/ref-medium-04.png",
@@ -4403,9 +4451,9 @@
         187
       ],
       "cap": 400,
-      "sha256": "c89c10afbe58ba39be918460b9619b6482db08b69a4a910e40d2eb3c25e537ce",
+      "sha256": "3f44249d483e4fbb2dc8ddfb873163b56be2b374bf0fa22e4178437adc338203",
       "sourceLimited": false,
-      "shadeFrom": 0.76
+      "shadeFrom": 0.712
     },
     {
       "source": "assets/city-v1/native/ref-medium-05.png",
@@ -4475,9 +4523,9 @@
         228
       ],
       "cap": 228,
-      "sha256": "34ac9fb4e877048283adbc3e447105ea37da1304566f635600b23add4b403d7d",
+      "sha256": "52b17b24431afb5b22c00738b992bbe8dbaca3f3cfd56c534d3eade00f6dfa40",
       "sourceLimited": false,
-      "shadeFrom": 0.887
+      "shadeFrom": 0.855
     },
     {
       "source": "assets/city-v1/native/ref-narrow-02.png",
@@ -4715,9 +4763,23 @@
         205
       ],
       "cap": 220,
-      "sha256": "7a518911308337b1d36a41e4789b3e1c2edb3474c4fe495a4e7b3f33db7d3efe",
+      "sha256": "8c9e56e9cd97c1da99594a732828ba8ad4f38a77c8cd1ededcaed5f76d3e8e85",
       "sourceLimited": false,
-      "shadeFrom": 0.898
+      "shadeFrom": 0.891,
+      "shadeAlso": [
+        [
+          0.051,
+          0.281,
+          0.711,
+          0.785
+        ],
+        [
+          0.712,
+          0.945,
+          0.711,
+          0.785
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/native/ref-pavilion-06.png",
@@ -4795,8 +4857,8 @@
       "source": "assets/city-v1/native/ref-res-mixed-02.png",
       "file": "assets/runtime/city-v1/native/ref-res-mixed-02.png",
       "sourceSize": [
-        71,
-        80
+        284,
+        320
       ],
       "displayTiles": [
         2.2756410256410255,
@@ -4807,12 +4869,12 @@
         288
       ],
       "size": [
-        71,
-        80
+        256,
+        288
       ],
       "cap": 288,
-      "sha256": "7ef12ca8aeaeadeb864e6befb23f2dad3afa66628713b78ccf0e44412ac79313",
-      "sourceLimited": true,
+      "sha256": "71b2083e44db7b928e6008d2631418b1624d4a236fc1f40c53eb11ba2977a14e",
+      "sourceLimited": false,
       "shadeFrom": 0.725
     },
     {
@@ -4835,9 +4897,9 @@
         288
       ],
       "cap": 288,
-      "sha256": "095e3c741833aab7f75d2fa59fd38758a07b8be2fe1b3c2646c03a8110b7f297",
+      "sha256": "e55363898bb9ab9e75c1e2e2493161b036604561db5904a36878318979ecc883",
       "sourceLimited": false,
-      "shadeFrom": 0.762
+      "shadeFrom": 0.816
     },
     {
       "source": "assets/city-v1/native/ref-res-mixed-04.png",
@@ -4915,8 +4977,8 @@
       "source": "assets/city-v1/native/ref-res-narrow-01.png",
       "file": "assets/runtime/city-v1/native/ref-res-narrow-01.png",
       "sourceSize": [
-        40,
-        86
+        160,
+        344
       ],
       "displayTiles": [
         1.282051282051282,
@@ -4927,13 +4989,13 @@
         309
       ],
       "size": [
-        40,
-        86
+        144,
+        310
       ],
-      "cap": 309,
-      "sha256": "8ce5550307e7a03fe7bf79cc3105bcd34acddc8cd1de15cd75267255c54f3ed8",
-      "sourceLimited": true,
-      "shadeFrom": 0.826
+      "cap": 310,
+      "sha256": "d2005d3880f2790d0c94e85e337c4e680ba27bd58dcca19411a53da23b1f83cd",
+      "sourceLimited": false,
+      "shadeFrom": 0.828
     },
     {
       "source": "assets/city-v1/native/ref-res-narrow-02.png",
@@ -5171,9 +5233,9 @@
         307
       ],
       "cap": 307,
-      "sha256": "69ea8b4b755d61a99fc1e0df70a4b4434b26ce2c91faa9170489c462382b4819",
+      "sha256": "42dacfe01e1db5c074205fafb130c6448cb86765c01abc2e0240c42705f9689f",
       "sourceLimited": false,
-      "shadeFrom": 0.859
+      "shadeFrom": 0.836
     },
     {
       "source": "assets/city-v1/native/ref-res-standard-01.png",
@@ -5299,8 +5361,8 @@
       "source": "assets/city-v1/native/ref-res-standard-06.png",
       "file": "assets/runtime/city-v1/native/ref-res-standard-06.png",
       "sourceSize": [
-        62,
-        77
+        248,
+        308
       ],
       "displayTiles": [
         1.9871794871794872,
@@ -5311,13 +5373,13 @@
         277
       ],
       "size": [
-        62,
-        77
+        224,
+        277
       ],
       "cap": 277,
-      "sha256": "3aeb930ab4e786304a57e430ba4eb283fa7710724d6abea3490ee0e40f0d65fe",
-      "sourceLimited": true,
-      "shadeFrom": 0.779
+      "sha256": "e16e7ef5bd19da0771008bb28d140b2acb45f735d087904c5e91d294969429ba",
+      "sourceLimited": false,
+      "shadeFrom": 0.82
     },
     {
       "source": "assets/city-v1/native/ref-res-standard-07.png",
@@ -5339,7 +5401,7 @@
         278
       ],
       "cap": 278,
-      "sha256": "96d35196ea05ce88effd080bba1ae4dcf38cb1a772e26f39d6c952844417f353",
+      "sha256": "1b329e9eb7a45b16011851dae0fdb3279ee072387742e1345cd3e6f0f5a69475",
       "sourceLimited": false,
       "shadeFrom": 0.76
     },
@@ -5627,9 +5689,9 @@
         184
       ],
       "cap": 184,
-      "sha256": "d8b57ba62f0b1aaf168924033018b202e200b5e4ee2ceba929310e8b4e1f5be7",
+      "sha256": "75a57e85c12466b8b3e4476787b0e904327c5d90e6b213fba2621aee817e6b2e",
       "sourceLimited": false,
-      "shadeFrom": 0.902
+      "shadeFrom": 0.836
     },
     {
       "source": "assets/city-v1/native/ref-shape-02.png",
@@ -5653,7 +5715,21 @@
       "cap": 177,
       "sha256": "80e7168f49d10e38a03e495093f33ed93501d4448744e351a85a2e6302e70fa5",
       "sourceLimited": false,
-      "shadeFrom": 0.902
+      "shadeFrom": 0.902,
+      "shadeAlso": [
+        [
+          0.037,
+          0.196,
+          0.477,
+          0.551
+        ],
+        [
+          0.196,
+          0.481,
+          0.477,
+          0.551
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/native/ref-shape-03.png",
@@ -5675,9 +5751,17 @@
         177
       ],
       "cap": 177,
-      "sha256": "3e86d53163609663431c872b9caa3777f20d4435f1ddba3ddc22a7ca3f01efdb",
+      "sha256": "72a80ed73547e886849936b0e4b0cc85529f409afef1589c7773e4151c86a7b9",
       "sourceLimited": false,
-      "shadeFrom": 0.867
+      "shadeFrom": 0.813,
+      "shadeAlso": [
+        [
+          0.467,
+          0.982,
+          0.453,
+          0.578
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/native/ref-shape-04.png",
@@ -5851,8 +5935,8 @@
       "source": "assets/city-v1/native/ref-small-01.png",
       "file": "assets/runtime/city-v1/native/ref-small-01.png",
       "sourceSize": [
-        42,
-        49
+        168,
+        196
       ],
       "displayTiles": [
         1.346153846153846,
@@ -5863,13 +5947,13 @@
         176
       ],
       "size": [
-        42,
-        49
+        151,
+        177
       ],
-      "cap": 176,
-      "sha256": "ad675ef0fc556a3cb449b087a1f054a4962eeea71185b5114e35f4bcaa9f3c28",
-      "sourceLimited": true,
-      "shadeFrom": 0.776
+      "cap": 177,
+      "sha256": "c66362efb4957ae16cf0612a2cdf347f2bde0b0842a1804d4cd8efc151026567",
+      "sourceLimited": false,
+      "shadeFrom": 0.781
     },
     {
       "source": "assets/city-v1/native/ref-small-02.png",
@@ -6035,7 +6119,7 @@
         174
       ],
       "cap": 174,
-      "sha256": "1332ec3bda8e07dc4f7c9fc831f531dbdf95c994d0b9e24a6dd1432b9a5c5c1b",
+      "sha256": "bd5864f57d81373407a2cd3d4e75c7a9617afd909bf2497010f8969112534eb0",
       "sourceLimited": false,
       "shadeFrom": 0.766
     },
@@ -6235,8 +6319,8 @@
       "source": "assets/city-v1/native/ref-special-03.png",
       "file": "assets/runtime/city-v1/native/ref-special-03.png",
       "sourceSize": [
-        91,
-        99
+        273,
+        297
       ],
       "displayTiles": [
         2.1064814814814814,
@@ -6247,13 +6331,13 @@
         257
       ],
       "size": [
-        91,
-        99
+        237,
+        257
       ],
       "cap": 257,
-      "sha256": "a52f4f37a1f41f2dea9d1ae74883cc85063ab6589ef4155a616337918c36c951",
-      "sourceLimited": true,
-      "shadeFrom": 0.848
+      "sha256": "9182e5821d1d42db6cd24f500a753cbb7915578b076c0561de96913f04de3b0d",
+      "sourceLimited": false,
+      "shadeFrom": 0.805
     },
     {
       "source": "assets/city-v1/native/ref-special-04.png",
@@ -6347,9 +6431,9 @@
         281
       ],
       "cap": 281,
-      "sha256": "9ad664296f56f71bda112f4d0790339396072f0b2af031d8e892de42d10479fc",
+      "sha256": "2c2c1a7e8346468fd62147ff0e01907de02b7bea07e41d715e4b45d76be3335d",
       "sourceLimited": false,
-      "shadeFrom": 0.855
+      "shadeFrom": 0.84
     },
     {
       "source": "assets/city-v1/native/ref-square-02.png",
@@ -6517,7 +6601,15 @@
       "cap": 288,
       "sha256": "d5de08f2a1ad8942ceeea5d1705469237f298a22027e4e5c7b343ffbde0ab77b",
       "sourceLimited": false,
-      "shadeFrom": 0.906
+      "shadeFrom": 0.906,
+      "shadeAlso": [
+        [
+          0.602,
+          0.968,
+          0.582,
+          0.664
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/native/ref-stepped-03.png",
@@ -6541,7 +6633,15 @@
       "cap": 281,
       "sha256": "c056535932baee07b1338fa59a4e5d7b0ed2adfde0c4a9112f046b9a42f8ed48",
       "sourceLimited": false,
-      "shadeFrom": 0.898
+      "shadeFrom": 0.898,
+      "shadeAlso": [
+        [
+          0.601,
+          0.978,
+          0.535,
+          0.641
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/native/ref-stepped-04.png",
@@ -6611,9 +6711,9 @@
         175
       ],
       "cap": 356,
-      "sha256": "1d730eb6dcac781e70205a3d5ca363e0a3bdeb35ec6f2f1124bd7154b5bd23da",
+      "sha256": "65cec26ab9835b16534d0a38fdee4d29ad03ec9a54728b50a09c136368cb2da0",
       "sourceLimited": false,
-      "shadeFrom": 0.771
+      "shadeFrom": 0.677
     },
     {
       "source": "assets/city-v1/native/ref-terrace-03.png",
@@ -6667,8 +6767,8 @@
       "source": "assets/city-v1/native/ref-terrace-05.png",
       "file": "assets/runtime/city-v1/native/ref-terrace-05.png",
       "sourceSize": [
-        82,
-        62
+        246,
+        186
       ],
       "displayTiles": [
         1.8981481481481481,
@@ -6679,13 +6779,13 @@
         161
       ],
       "size": [
-        82,
-        62
+        213,
+        162
       ],
       "cap": 213,
-      "sha256": "9a0265198cccff9596be24e82b8869c86bac790ca5b8e092a459a773b86869ce",
-      "sourceLimited": true,
-      "shadeFrom": 0.79
+      "sha256": "c490b8ed9ac502f5055fb4ab903c9a7514da5e1761421858928e94afb73edf78",
+      "sourceLimited": false,
+      "shadeFrom": 0.731
     },
     {
       "source": "assets/city-v1/native/ref-unique-01.png",
@@ -7401,9 +7501,9 @@
         198
       ],
       "cap": 285,
-      "sha256": "2ef031621d01968a36ad4a4f38bdf4d08e5eabeb364f7f1905f4e7486eeee474",
+      "sha256": "797cef74269c5b05305bfcb96810c5a3ed4e24ae2c1a5afde092fe093fef8b82",
       "sourceLimited": false,
-      "shadeFrom": 0.876
+      "shadeFrom": 0.743
     },
     {
       "source": "assets/city-v1/native/rust-warehouse.png",
@@ -8786,9 +8886,9 @@
         199
       ],
       "cap": 199,
-      "sha256": "5bc94f6bdaf98fe2a909c34076568aaa5f64f17f0d8fd4c0c9398d30ede06877",
+      "sha256": "581b7ec6d4fe838e3518d179c85a4883f3958fd3e1fd1829c90200443bfa8db5",
       "sourceLimited": false,
-      "shadeFrom": 0.879
+      "shadeFrom": 0.805
     },
     {
       "source": "assets/city-v1/native/terrace-wide.png",
@@ -8857,9 +8957,9 @@
         297
       ],
       "cap": 297,
-      "sha256": "95f3df302132280995254f9967292852c5d6310598294408211ec6979152f23e",
+      "sha256": "d6c675c80c18e61a26bf4bac62cf8b318b0479a55a18ef13e13f9059f8432853",
       "sourceLimited": false,
-      "shadeFrom": 0.863
+      "shadeFrom": 0.895
     },
     {
       "source": "assets/city-v1/native/trash-bin-upright.png",
@@ -10227,9 +10327,9 @@
         212
       ],
       "cap": 317,
-      "sha256": "8ae6d887f62d16570d38d05e82a5023a4d5a6d2ab7a0e2b38a7c3f112fc70274",
+      "sha256": "46d7b3c44652b74507b7ee8a1b86f71bc2891401c73131909c5b74301f1ca2ce",
       "sourceLimited": false,
-      "shadeFrom": 0.688
+      "shadeFrom": 0.637
     },
     {
       "source": "assets/city-v1/whole-buildings/apartment-n-04.png",
@@ -10323,9 +10423,9 @@
         213
       ],
       "cap": 503,
-      "sha256": "2b0ce8d697282d73b870392ca76d56318a22de9c7002d008e793991d569af6e5",
+      "sha256": "60b15d7cc725386b16e1004c67a2e11b67aeaf56c07391721f126c91d1252b77",
       "sourceLimited": false,
-      "shadeFrom": 0.641
+      "shadeFrom": 0.586
     },
     {
       "source": "assets/city-v1/whole-buildings/apartment-s-04.png",
@@ -10491,9 +10591,9 @@
         212
       ],
       "cap": 317,
-      "sha256": "cd7eed0bf8c4d0902e5f5c35be0be37c1db2981062b7feb74a1b0e6200db4dad",
+      "sha256": "816ea21089410272348f62d4616dd8c9305bdb3bb0984d6f676d4d2870df6b1a",
       "sourceLimited": false,
-      "shadeFrom": 0.703
+      "shadeFrom": 0.635
     },
     {
       "source": "assets/city-v1/whole-buildings/apartment-w-05.png",
@@ -10515,9 +10615,9 @@
         212
       ],
       "cap": 317,
-      "sha256": "be08d8d0b6b5769ed4c58c71d84313fb5870a2c1c06cbefb22bf2cc1f0c31780",
+      "sha256": "014c8604300b2c0138378f118c39b95a375e3e69f3894b8aa9c13b3b19230345",
       "sourceLimited": false,
-      "shadeFrom": 0.688
+      "shadeFrom": 0.605
     },
     {
       "source": "assets/city-v1/whole-buildings/apartment-w-06.png",
@@ -10901,7 +11001,15 @@
       "cap": 321,
       "sha256": "1719d1a8b8ad1f7b11d58bd35af344eef5b99a148acba11799cfb84112f4bc13",
       "sourceLimited": false,
-      "shadeFrom": 0.898
+      "shadeFrom": 0.898,
+      "shadeAlso": [
+        [
+          0.016,
+          0.301,
+          0.703,
+          0.797
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/whole-buildings/house-e-05.png",
@@ -11237,7 +11345,15 @@
       "cap": 432,
       "sha256": "35245e9f6d5431747e50069d6ca3ff5f9f7ae6b1bee7282a13cb6a15448c9769",
       "sourceLimited": false,
-      "shadeFrom": 0.859
+      "shadeFrom": 0.859,
+      "shadeAlso": [
+        [
+          0.029,
+          0.334,
+          0.734,
+          0.867
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/whole-buildings/house-n-06.png",
@@ -11261,7 +11377,21 @@
       "cap": 321,
       "sha256": "2b7c8bcf518aed0c16b62dd99436ca3905cd4068fbc815dc789b62fe352559e1",
       "sourceLimited": false,
-      "shadeFrom": 0.902
+      "shadeFrom": 0.902,
+      "shadeAlso": [
+        [
+          0.092,
+          0.237,
+          0.754,
+          0.84
+        ],
+        [
+          0.88,
+          0.96,
+          0.773,
+          0.84
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/whole-buildings/house-n-07.png",
@@ -11333,7 +11463,21 @@
       "cap": 432,
       "sha256": "7f62144aeddc0a10bb3e87012f2304b2757dcfd84fc23910cd81d7e94c2ef88a",
       "sourceLimited": false,
-      "shadeFrom": 0.844
+      "shadeFrom": 0.844,
+      "shadeAlso": [
+        [
+          0.055,
+          0.259,
+          0.766,
+          0.91
+        ],
+        [
+          0.712,
+          0.945,
+          0.766,
+          0.91
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/whole-buildings/house-n-10.png",
@@ -11621,7 +11765,15 @@
       "cap": 321,
       "sha256": "6207c1da01bb576556bc79118d9dd1766654df11f811ace85cb134cee0814fab",
       "sourceLimited": false,
-      "shadeFrom": 0.8
+      "shadeFrom": 0.8,
+      "shadeAlso": [
+        [
+          0.04,
+          0.189,
+          0.762,
+          0.859
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/whole-buildings/house-s-09.png",
@@ -12053,7 +12205,15 @@
       "cap": 433,
       "sha256": "a4b85b64b710148996cf98b5629e92eece2fbb6bf895dede09c78cb104039a68",
       "sourceLimited": false,
-      "shadeFrom": 0.902
+      "shadeFrom": 0.902,
+      "shadeAlso": [
+        [
+          0.037,
+          0.263,
+          0.309,
+          0.449
+        ]
+      ]
     },
     {
       "source": "assets/city-v1/whole-buildings/house-w-13.png",
@@ -12459,9 +12619,9 @@
         395
       ],
       "cap": 395,
-      "sha256": "284a28b17ba6e87adcd5776aa67c192dd741522e33fe557ab2fdd1d9b11170fa",
+      "sha256": "41e3279a5b0975357244fba95580ad51dea0f4b9af85b7d69350cea428eae653",
       "sourceLimited": false,
-      "shadeFrom": 0.813
+      "shadeFrom": 0.801
     },
     {
       "source": "assets/city-v1/whole-buildings/residence-s-01.png",

@@ -327,8 +327,11 @@
     }
     // On #mapDynamicTop, with the layover clocks, above the map labels: a
     // label never hides a bubble (2026-12-25).
+    // While a departure board is shown it is above that layer, and the
+    // bubbles go above them, in theirs (owner, 2026-12-27).
     function ensureGroup() {
-      const dyn = document.getElementById("mapDynamicTop") || document.getElementById("mapDynamic");
+      const overlay = window.GoodServiceTimetableOverlay, boards = overlay && overlay.shown() ? document.getElementById("timetableOverlay") : null;
+      const dyn = boards || document.getElementById("mapDynamicTop") || document.getElementById("mapDynamic");
       if (!dyn) return null;
       // renderMap wipes #mapDynamicTop (on every edit and every better
       // timetable): the group, its cues with them, is put back as it was, not

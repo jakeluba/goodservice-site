@@ -96,9 +96,6 @@
       const pressed = event.target && event.target.closest ? event.target.closest("button") : null;
       if (pressed && OTHER_BUTTONS.indexOf(pressed.id) >= 0) setOpen(false);
     }, true);
-    document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape" && isOpen()) setOpen(false);
-    });
 
     function hasPar() { return typeof PAR !== "undefined" && Number(PAR) > 0; }
     function scoreText(minutes) {
@@ -211,9 +208,9 @@
       }
       const nets = tried.list();
       // Dimmed like Undo with nothing to undo.
-      const label = nets.length ? "Your networks" : "Your networks: none scored yet";
+      const label = nets.length ? "Your networks" : "Your networks: none scored yet", title = label + (nets.length ? " (N)" : "");
       button.disabled = !nets.length && !isOpen();
-      if (button.title !== label) { button.title = label; button.setAttribute("aria-label", label); }
+      if (button.title !== title) { button.title = title; button.setAttribute("aria-label", label); }
       if (!isOpen()) return;
       const text = nets.length ? NOTE + (nets.some(function (n) { return n.provisional; }) ? (hasPar() ? NOTE_PROVISIONAL : NOTE_ESTIMATE) : "")
         : "No network has been scored on this map yet.";

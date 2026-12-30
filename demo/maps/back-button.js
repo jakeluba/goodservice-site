@@ -1,10 +1,13 @@
-/* What the phone's Back button (or back swipe) does.
+/* What the phone's Back button (or back swipe) does, and Escape on a PC.
    The Android app asks GoodServiceBack() on every Back (MainActivity.kt); it
    closes the one thing on top and returns true, or returns false when there
    is nothing left to go back to, and the app then goes to the background with
    the network as it is. It presses the game's own Close, Back and Cancel, so
    each does exactly what it does for a tap. See DECISIONS.md (2026-12-26,
-   "Android: the Back button"). */
+   "Android: the Back button").
+   Escape does the same, but on the title, where a PC has nothing to go back
+   to, it is Continue: from the map it opens the title and closes it again
+   (DECISIONS.md 2026-12-29, "Escape is Back on a PC"). */
 (function () {
   "use strict";
 
@@ -41,4 +44,16 @@
     menu.showTitle();
     return true;
   };
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+    // The browser's own Escape would close the dialog this press just opened,
+    // and a held key the ones after it.
+    event.preventDefault();
+    if (event.repeat) return;
+    // Not under a route line in the hand: the mouse button is still down.
+    const edit = byId("mapRouteEdit");
+    if (edit && edit.classList.contains("route-edit-dragging")) return;
+    if (!window.GoodServiceBack() && window.GoodServiceMenu) window.GoodServiceMenu.close();
+  });
 })();

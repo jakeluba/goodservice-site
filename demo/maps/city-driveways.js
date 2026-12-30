@@ -185,9 +185,15 @@
  // out on foot as well: a footpath that meets one ends there, and does not
  // run on beside it. Only a building none of these reach is joined to the
  // main building directly. Rectangles, drawn under the sprites.
- window.citySiteAnnexLinks=function(p,surface,annexes){
-  if(surface==='parking-surface')return [];
-  const L=p.lot,M=mainRect(p),w=TILE*.26,inset=TILE*.22,links=[],blocked=blockedTiles(),lanes=driveBodies();
+ // A row of garages does not stand on the grass (owner, 2026-12-29): it has
+ // a forecourt of asphalt a car long in front of its doors, and what leaves
+ // the forecourt is a lane as wide as a drive, in asphalt too. Those
+ // rectangles carry `asphalt`. Where the ground in front is built on, the
+ // row keeps a footpath like any other building.
+ // `probe`: only say whether every row of garages has a way out for its cars.
+ window.citySiteAnnexLinks=function(p,surface,annexes,probe){
+  if(surface==='parking-surface')return probe?true:[];
+  const L=p.lot,M=mainRect(p),inset=TILE*.22,links=[],blocked=blockedTiles(),lanes=driveBodies();let w=TILE*.26;
   const x0=L.x+inset,x1=L.x+L.w-inset,y0=L.y+inset,y1=L.y+L.h-inset,clamp=(v,a,z)=>a>z?(a+z)/2:Math.max(a,Math.min(z,v));
   const bar=([ax,ay,bx,by])=>({x:Math.min(ax,bx)-w/2,y:Math.min(ay,by)-w/2,w:Math.abs(bx-ax)+w,h:Math.abs(by-ay)+w});
   // A footpath as straight legs [ax,ay,bx,by], ended where it first meets a
@@ -225,17 +231,38 @@
   const side=i=>i%2===0?{across:true,line:i===0?y0:y1,edge:i===0?L.y:L.y+L.h,out:i===0?-1:1,from:x0,to:x1}:
    {across:false,line:i===3?x0:x1,edge:i===3?L.x:L.x+L.w,out:i===3?-1:1,from:y0,to:y1};
   const point=(S,along,across)=>S.across?[along,across]:[across,along];
-  for(const A of annexes){
-   const others=[M,...annexes.filter(o=>o!==A)],clear=r=>!others.some(o=>touches(r,o));
+  const forecourt=B=>{
+   const room=L.y+L.h-TILE*.06-(B.y+B.h),rest=[M,...annexes.filter(o=>o!==B)];
+   for(let d=Math.min(TILE*.8,room);d>=TILE*.6-1e-6;d-=TILE*.05){const r={x:B.x,y:B.y+B.h,w:B.w,h:d};if(!rest.some(o=>r.x<o.x+o.w&&r.x+r.w>o.x&&r.y<o.y+o.h&&r.y+r.h>o.y))return r;}
+   return null;
+  };
+  for(const B of annexes){
+   // F: a garage row's forecourt, which is then what the way out leaves.
+   const F=B.garage?forecourt(B):null,A=F||B,first=links.length;
+   w=TILE*(F?.6:.26);
+   const others=[M,...annexes.filter(o=>o!==B),...(F?[B]:[])],clear=r=>!others.some(o=>touches(r,o));
+   const done=()=>{if(F){links.splice(first,0,F);for(let i=first;i<links.length;i++)links[i].asphalt=true;}};
    let best=null;
    // The shortest way wins; one that needs a corner or leaves the plot's own
    // ground counts as a little longer.
+   // Outside the plot a way lies on open ground or pavement. (A garage lane
+   // is wider than its band is far from the plot's edge: on 3002 one lay
+   // 0.08 tile over the edge, on the road beside the plot.)
+   const grounded=r=>{
+    for(let i=0;i<=4;i++)for(let j=0;j<=4;j++){
+     const x=r.x+r.w*(.02+.96*i/4),y=r.y+r.h*(.02+.96*j/4);
+     if(x>=L.x&&x<=L.x+L.w&&y>=L.y&&y<=L.y+L.h)continue;
+     if(![0,3,5,SURFACE_FOOTPATH].includes(surfaceTypeAt(Math.floor(x/TILE),Math.floor(y/TILE))))return false;
+    }
+    return true;
+   };
    const offer=(legs,extra)=>{
     const way=route(legs),rects=way.legs.map(bar),cost=way.length+(way.drive?0:extra);
-    if(rects.every(clear)&&(!best||cost<best.cost))best={cost,rects};
+    if(rects.every(clear)&&rects.every(grounded)&&(!best||cost<best.cost))best={cost,rects};
    };
    for(let i=0;i<4;i++){
-    const S=side(i),at=clamp(S.across?A.x+A.w/2:A.y+A.h/2,S.from,S.to);
+    // (A lane out of a forecourt's side keeps clear of the garages above it.)
+    const S=side(i),at=clamp(S.across?A.x+A.w/2:Math.max(A.y+A.h/2,F?A.y+w/2+TILE*.03:A.y),S.from,S.to);
     // From the building's face to the band along this edge.
     const face=S.across?(i===0?A.y:A.y+A.h):(i===3?A.x:A.x+A.w),start=(face-S.line)*-S.out>0?face:S.line;
     const leg=(a,b)=>[...point(S,...a),...point(S,...b)],reach=pavement(i,at);
@@ -256,7 +283,8 @@
      if(!free(t))break;
     }
    }
-   if(best){links.push(...best.rects);continue;}
+   if(best){links.push(...best.rects);done();continue;}
+   if(probe&&F)return false;
    // No way out of its own: to the main building, turning once at most.
    const cx=A.x+A.w/2,cy=A.y+A.h/2,xm=clamp(cx,M.x+w/2,M.x+M.w-w/2),ym=clamp(cy,M.y+w/2,M.y+M.h-w/2);
    if(A.y+A.h<=M.y||A.y>=M.y+M.h){
@@ -266,8 +294,9 @@
     if(Math.abs(ym-cy)>1e-6)links.push(bar([cx,cy,cx,ym]));
     links.push(bar([cx,ym,A.x>=M.x+M.w?M.x+M.w-w/2:M.x+w/2,ym]));
    }
+   done();
   }
-  return links;
+  return probe?true:links;
  };
  let cache;
  function plan(){
@@ -403,7 +432,9 @@
    const key=identity(b),s=sites[key],lot=scene.lots[key];
    if(s.frontage){const el=rectNode(s.frontage,window.cityPavingFill(svg,s.surface));el.setAttribute('data-city-frontage',key);g.appendChild(el);}
    s.joins.forEach(a=>{const el=rectNode(a,window.cityPavingFill(svg,s.surface));el.setAttribute('data-city-yard-join',key);g.appendChild(el);});
-   (lot.links||[]).forEach(a=>{const el=rectNode(a,window.cityPavingFill(svg,'paving-field'));el.setAttribute('data-city-annex-link',key);g.appendChild(el);});
+   // A garage forecourt and its lane lie a little below the lawn, like a drive.
+   (lot.links||[]).filter(a=>a.asphalt).forEach(a=>{const el=rectNode(grow(a,TILE*.0225),INK);el.setAttribute('fill-opacity','.3');g.appendChild(el);});
+   (lot.links||[]).forEach(a=>{const el=rectNode(a,a.asphalt?driveFill(svg):window.cityPavingFill(svg,'paving-field'));el.setAttribute(a.asphalt?'data-city-garage-court':'data-city-annex-link',key);g.appendChild(el);});
   });
   svg.appendChild(g);
  };

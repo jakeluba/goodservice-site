@@ -3,7 +3,8 @@
    docs/research/HINTS_AND_HELP_RESEARCH.md, the decisions in DECISIONS.md).
 
    No pop-ups: a few lines under Next in the score panel, like the debrief.
-   Not while the first-run tips run (maps/course.js, courseTips).
+   Not while the first-run tips run (maps/course.js, courseTips): on their
+   maps only once they are switched off or finished.
 
    - A try is a new network the game has scored, below the pass line, and
      left on screen for SETTLE_MS. The preview's estimate counts as its
@@ -31,13 +32,22 @@
      dashed on the map, once per map (the same route stays shown, and none
      follows once the player has it); and "Open the next map", which unlocks the next map
      without a pass. At most one map can be skipped and still unpassed at a
-     time (GoodServiceProgress.skip).
+     time (GoodServiceProgress.skip). When there is an easier map for
+     this player (maps/course-pool.js: one between the hardest map they
+     have passed and this one), the second way is "Try an easier map"
+     instead. A spare map takes this one's place for the rest of the run
+     and the page loads again on it; a map of the run that a quick pass
+     moved the player past (maps/course-pace.js) is opened, and the course goes on
+     from the easier map, up to this one again (owner, 2026-12-29, -30).
    - There is no rule hint before that (owner, 2026-12-08). Until then a
      "Hint" was offered after three flat tries: it named two traps seen from
      the routes (Out of step, Split stops) or recalled the level's lesson.
      Following those rules scored better no more often than any other route
      change (DECISIONS.md, "The mend test"). What a broken rule can say for
      certain is in the note above this box (maps/route-notes.js).
+   - After a pass that leads further on than the next map (a quick pass,
+     maps/course-pace.js): one line here saying which maps are passed over
+     and that they stay open.
    The counts are kept per map (localStorage HINT_STORE), so a reload does
    not start them again. Display only: nothing here is scored or simulated. */
 (function() {
@@ -75,6 +85,7 @@
   // stale) while the score stays shown, so the last full score seen for this
   // network is kept here too (every full score seen on this map).
   let scores = {};
+  function networkId() { return live().map(function(r) { return sig(r) + "x" + r.buses; }).sort().join("|"); }
   function scoredNow() {
     return read(function() {
       const s = activeNetworkSignature(live());
@@ -84,7 +95,7 @@
       // A try is known by its routes' shapes and buses, not by the game's
       // route ids: a loop deleted and drawn again is the same network
       // (review of #380).
-      const id = live().map(function(r) { return sig(r) + "x" + r.buses; }).sort().join("|");
+      const id = networkId();
       if (Object.prototype.hasOwnProperty.call(scores, s)) return { sig: s, id: id, value: scores[s], provisional: false };
       const p = PLAYER_TIMETABLE_SEARCH_PROGRESS;
       if (!p || p.unfinished || p.signature !== s || !Number.isFinite(p.preview)) return null;
@@ -208,7 +219,11 @@
 
   // A map opened, the same one again too: the box waits for a new pause
   // (review of #592). The counts and the scores seen are kept as before.
-  function newVisit() { offered = false; shownKey = null; lastDoing = doing(); active(); }
+  function newVisit() { offered = false; shownKey = null; lastDoing = doing(); active(); logged = false; }
+  // For playtests (maps/playtest-log.js): the box shown, once a visit, and
+  // its buttons.
+  let logged = false;
+  function log(kind, about) { read(function() { window.GoodServicePlaytestLog.recordEvent(kind, about); }, null); }
 
   // Session state for the map on screen.
   let mapKey = null, shownKey = null, settling = null, offered = false;
@@ -222,8 +237,83 @@
   function skip() {
     if (!canSkip()) return;
     const id = read(function() { return currentMapId(); }, null);
+    log("skip");
     GoodServiceProgress.skip(currentLevelIndex, id, LEVEL_POOLS.length);
     loadLevel(currentLevelIndex + 1).catch(function(err) { console.error(err); });
+  }
+
+  // An easier map instead (maps/course-pool.js; owner, 2026-12-29, -30): a
+  // map between the hardest map passed and this one. Only from the furthest
+  // map open, as the skip, or from the map the course asks for behind it
+  // (the easier map gone back to, or one after it); in the skip's place:
+  // "Open the next map" is offered when there is no such map: so too for a
+  // player back on the stuck map with the maps between passed.
+  function lineup() { return COURSE_ENTRIES.map(function(e) { return String(e.mapId); }); }
+  function easierMap() {
+    return read(function() {
+      const P = window.GoodServiceProgress;
+      if (!P || typeof GoodServiceCoursePool === "undefined") return null;
+      const id = String(currentMapId()), all = lineup();
+      if (currentLevelIndex !== P.unlocked() && !(typeof P.easier === "function" && P.easier() === id)) return null;
+      const passed = {};
+      all.forEach(function(m) { const b = P.best(m); if (b && (b.tier || b.matched)) passed[m] = true; });
+      return GoodServiceCoursePool.easier(id, all, passed, all.slice(0, currentLevelIndex));
+    }, null);
+  }
+  function tryEasier(map) {
+    const id = currentMapIdSafe();
+    if (id == null) return;
+    const at = read(function() { return lineup().indexOf(String(map)); }, -1);
+    if (at >= 0) {
+      // A map of this run, open already: the player goes back to it, and
+      // the course goes on from there, up to this map again.
+      if (!read(function() { return GoodServiceProgress.takeEasier(at, map); }, false)) return;
+      log("easier", map);
+      loadLevel(at).catch(function(err) { console.error(err); });
+      return;
+    }
+    // A spare map takes this one's place. The place is saved first, as this
+    // lineup has it (GoodServiceProgress.keep). Where this one was itself
+    // the easier map gone back to, the spare map is that now.
+    const mine = read(function() { return GoodServiceProgress.easier() === id; }, false);
+    if (!read(function() { return GoodServiceProgress.keep() && GoodServiceCoursePool.giveEasier(id, map); }, false)) return;
+    if (mine) read(function() { return GoodServiceProgress.takeEasier(currentLevelIndex, map); }, false);
+    // Back on this map in a later run, the player has their tries again
+    // before the next "Still stuck?".
+    const e = entry(id); e.tries = 0; e.flat = 0; e.prov = null; store(id, e);
+    log("easier", map);
+    // The run's maps have changed: only they are loaded (maps/index.js).
+    location.reload();
+  }
+  // For the course's pace (maps/course-pace.js): the complete networks the
+  // player has tried on the map on screen, the one on screen counted, and
+  // whether a planner's route was shown there. null while the first-run
+  // tips have the map: no tries are counted then.
+  function tipsHaveMap() {
+    return read(function() {
+      if (courseTips(currentLevelIndex).stage >= 2) return false;
+      const t = window.GoodServiceTutorial;
+      return !t || typeof t.running !== "function" || t.running();
+    }, true);
+  }
+  function tried() {
+    const id = currentMapIdSafe();
+    if (!id || tipsHaveMap() || read(function() { return tierModeRequested(); }, false)) return null;
+    const e = entry(id), now = networkId();
+    return { networks: (e.tries || 0) - (e.seen.indexOf(now) >= 0 ? 1 : 0) + 1, helped: !!e.revealed };
+  }
+
+  // After a pass that leads further on than the next map (a quick pass,
+  // maps/course-pace.js, or an easier map passed): which maps Next passes
+  // over. They stay open.
+  function place(i) { const e = COURSE_ENTRIES[i]; return (e.level + 1) + (e.maps > 1 ? "." + (e.map + 1) : ""); }
+  function skipNote() {
+    return read(function() {
+      const to = GoodServiceProgress.nextFrom(currentLevelIndex, currentMapId(), LEVEL_POOLS.length);
+      if (!(to > currentLevelIndex + 1) || to >= LEVEL_POOLS.length) return null;
+      const a = currentLevelIndex + 1, b = to - 1;
+      return ["Skipping ahead.", (a === b ? "Map " + place(a) + " stays" : "Maps " + place(a) + " to " + place(b) + " stay") + " open in Levels."];
+    }, null);
   }
 
   function isGate(e) { return e.tries >= GATE_TRIES || (e.tries >= GATE_MIN && e.flat >= GATE_FLAT); }
@@ -234,11 +324,12 @@
     const gate = isGate(e), shown = revealedRoute(e);
     if (shown && shown.missing) markRoute(shown.tiles);
     if (gate) {
+      if (!logged) { logged = true; log("stuck"); }
       // One planner route, once per map: the same one stays shown, and none
       // follows when the player has it (review of #380: no walk through the
       // planner's network).
       const t = shown ? null : plannerRoutes().find(function(x) { return x.missing; });
-      const skipOk = canSkip(), ways = (t ? 1 : 0) + (skipOk ? 1 : 0);
+      const easy = easierMap(), skipOk = !easy && canSkip(), ways = (t ? 1 : 0) + (easy || skipOk ? 1 : 0);
       const head = ways === 2 ? "Still stuck? Two ways on." : ways === 1 ? "Still stuck? One way on." : "Still stuck?";
       b.appendChild(el("div", "hint-head", head));
       if (shown) b.appendChild(el("div", "hint-detail", shown.missing ? "Dashed: one route of the planner's network." : "You have that route now."));
@@ -247,9 +338,10 @@
       if (!t && !plannerRoutes().some(function(x) { return x.missing; }))
         b.appendChild(el("div", "hint-detail", "Your routes are the planner's: try other bus counts."));
       if (t) b.appendChild(button("Show one route", function() {
-        const now = entry(currentMapIdSafe()); now.revealed = t.sig; store(currentMapIdSafe(), now); shownKey = null; refresh();
+        const now = entry(currentMapIdSafe()); now.revealed = t.sig; store(currentMapIdSafe(), now); shownKey = null; log("route"); refresh();
       }, true));
-      if (skipOk) b.appendChild(button("Open the next map", skip));
+      if (easy) b.appendChild(button("Try an easier map", function() { tryEasier(easy); }));
+      else if (skipOk) b.appendChild(button("Open the next map", skip));
     }
   }
 
@@ -294,9 +386,15 @@
     const key = id + "|" + read(function() { return currentLevelIndex; }, -1);
     if (key !== mapKey) resetForMap(key);
     noteDoing();
-    const tips = read(function() { return courseTips(currentLevelIndex).stage < 2; }, true);
+    // The first-run tips have this map: it is in their stages and they are
+    // neither switched off nor finished (playtest of 2026-12-16).
+    const tips = tipsHaveMap();
     const passed = read(function() { return !!levelPassed; }, false);
-    if (!id || tips || read(function() { return tierModeRequested(); }, false)) return;
+    if (!id || tips || read(function() { return tierModeRequested(); }, false)) {
+      // The tips were switched on again over the box: the map is theirs.
+      if (shownKey) { shownKey = null; clearMark(); if (box) { box.innerHTML = ""; box.style.display = "none"; } }
+      return;
+    }
     // A try: a newly scored network below the pass line.
     const s = scoredNow();
     const e = entry(id);
@@ -316,10 +414,18 @@
     const paused = now - activeAt >= pauseMs();
     const show = !passed && gate && (offered || (s && paused));
     offered = !!show;
-    const stateKey = show ? [s ? s.id : "", e.tries, e.flat, e.revealed || "", canSkip(), hintColor()].join("|") : "";
+    const note = passed ? skipNote() : null;
+    const stateKey = show ? [s ? s.id : "", e.tries, e.flat, e.revealed || "", easierMap() || canSkip(), hintColor()].join("|") : note ? "skip|" + note.join("|") : "";
     if (stateKey === shownKey) { keepMark(); return; }
     shownKey = stateKey;
     clearMark();
+    if (note) {
+      const b = ensureBox(); if (!b) return;
+      b.innerHTML = ""; b.style.display = "";
+      b.appendChild(el("div", "hint-head", note[0]));
+      b.appendChild(el("div", "hint-detail", note[1]));
+      return;
+    }
     if (!show) { if (box) { box.innerHTML = ""; box.style.display = "none"; } return; }
     draw(e);
   }
@@ -343,7 +449,7 @@
     document.head.appendChild(st);
   }
 
-  window.GoodServiceHints = { refresh: refresh, STORE: STORE, GATE_TRIES: GATE_TRIES, GATE_FLAT: GATE_FLAT, PAUSE_MS: PAUSE_MS };
+  window.GoodServiceHints = { refresh: refresh, tried: tried, STORE: STORE, GATE_TRIES: GATE_TRIES, GATE_FLAT: GATE_FLAT, PAUSE_MS: PAUSE_MS };
   if (typeof window.addEventListener === "function") window.addEventListener("load", function() {
     addStyle();
     if (typeof document.addEventListener === "function") document.addEventListener("click", onClick, true);

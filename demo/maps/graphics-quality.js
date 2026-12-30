@@ -10,5 +10,5 @@
   "use strict";
   try { localStorage.removeItem("lineDispatchGraphics"); } catch (err) {}
   const mem = navigator.deviceMemory, cores = navigator.hardwareConcurrency;
-  window.lineDispatchGraphics = { budgetDevice: mem ? mem <= 4 : !!cores && cores <= 4 };
+  window.goodServiceGraphics = { budgetDevice: mem ? mem <= 4 : !!cores && cores <= 4 };
 })();

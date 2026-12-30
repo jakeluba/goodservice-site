@@ -50,11 +50,10 @@
     };
     root.showReturnedBus = function () { events.push(["showReturnedBus"]); };
     root.updateBusTransitionStatus = function () { events.push(["transitionStatus"]); };
-    root.timetableOverlayNoteDeparture = function (rc, stopNid, actualAbs, target) {
-      const at = writer.sharedPath(rc);
-      if (at) events.push(["departure", at, stopNid, actualAbs, target]);
-    };
     root.GoodServiceAudio = { stop: function (r, nid) { events.push(["stopServed", encodeRoute(r), nid]); } };
+    // The saved simulation's restore, done here: the page hears with the copy
+    // that holds its result (maps/sim-save.js; review of #633).
+    root.__simRestoreDone = function (result) { events.push(["simRestored", result]); };
     // The meter is the page's; here it only hears of car trips.
     root.GoodServiceHappiness = { reset: quiet, update: quiet, available: function () { return false; }, passed: function () { return false; },
       noteCarTrip: function (o, d, share) { events.push(["carTrip", o, d, share]); } };
@@ -247,13 +246,11 @@
       travelersDirty: function () { root.markTravelersDirty(); },
       showReturnedBus: function () { if (typeof root.showReturnedBus === "function") root.showReturnedBus(); },
       transitionStatus: function () { if (typeof root.updateBusTransitionStatus === "function") root.updateBusTransitionStatus(); },
-      departure: function (at, stopNid, actualAbs, target) {
-        if (root.timetableOverlayNoteDeparture) root.timetableOverlayNoteDeparture(reader.sharedValue(at), stopNid, actualAbs, target);
-      },
       stopServed: function (r, nid) {
         const route = r.wrapper !== undefined ? ctx().routes.find(function (x) { return x.id === r.wrapper; }) : reader.decode({ r: r.copy });
         if (root.GoodServiceAudio && route) root.GoodServiceAudio.stop(route, nid);
       },
+      simRestored: function (result) { if (root.GoodServiceSimSave && root.GoodServiceSimSave.restored) root.GoodServiceSimSave.restored(result); },
       carTrip: function (o, d, share) {
         const h = root.GoodServiceHappiness;
         if (h && h.noteCarTrip && root.privateCarTraffic) h.noteCarTrip(o, d, share, root.privateCarTraffic.carTripShareAt(o, d));
@@ -275,6 +272,8 @@
     link.onMessage(function (m) {
       if (m.t !== "sim") return;
       reader.apply(m.diff);
+      // The save of the simulation follows the same copies (maps/sim-save.js).
+      if (root.GoodServiceSimSave) root.GoodServiceSimSave.copied(m.diff);
       if (m.entries !== undefined) {
         copiedEntries = m.entries;
         while (unconfirmed.length && unconfirmed[0].seq <= copiedEntries) unconfirmed.shift();

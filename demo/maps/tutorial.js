@@ -3,11 +3,14 @@
 
    Built on the research in docs/research/TUTORIAL_RESEARCH.md:
    - at most eight words in a tip's headline (George Fan's rule), with an
-     optional quieter detail line;
+     optional quieter detail line of at most twelve (owner, 2026-12-29);
    - adaptive: guidance appears only after the player has paused; mistakes
      and results appear at once; a player who is doing well sees little;
+   - what gives the solution away comes only when asked for: short of the
+     planner's best, the score tip has a "Hint" button (owner, 2026-12-17);
    - every tip points at its target on the map or the control it needs, with
-     a flat gold marker;
+     a flat gold marker; a target off the screen gets an arrow at the edge,
+     and the tip asks for the map to be dragged there first;
    - a rule is taught when it is needed ("one stop per place" only when a
      second stop of a visited place is tapped);
    - worded in the game's own terms ("Main is waiting for a bus");
@@ -23,10 +26,7 @@
   const STORE_KEY = "goodService.tutorial.v1";
   const LAST_LEVEL = 1;  // stages 0 and 1: Level 1, then the two-bus maps up to 2003 (courseTips)
   // How long the player may pause before a guidance tip appears.
-  const STALL_MS = { start: 2500, bus: 3000, drawing: 6000, finish: 6000,
-    // The score tip's help grows while the network stays as it is (owner,
-    // 2026-11-23, option A): a hint after 20 s, the way to fix it after 40 s.
-    scoreHint: 20000, scoreFix: 40000 };
+  const STALL_MS = { start: 2500, bus: 3000, drawing: 6000, finish: 6000 };
   const ONE_PLACE_MS = 5000;
   const CLOSE_CHECK_MS = 1500;  // the tips' budget for proving a loop can still close
 
@@ -71,9 +71,6 @@
     return s.drag && s.drag.route === ask.route && s.drag.key === ask.places.join(",") ? s.drag : undefined;
   }
   function dragTarget(d) { return { tiles: [d.to], arrow: { from: d.from, to: d.to } }; }
-  function listNames(names) {
-    return names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
-  }
   // Stuck while drawing: the way out is a stop on the line that a tap really
   // cuts back to (s.cutStops, from the page's own tap choice), or ×. A tap on
   // a stop of the line can extend to the other side of the street instead
@@ -82,7 +79,7 @@
   function stuckTip(s, text) {
     const tiles = s.cutStops || [];
     return tiles.length
-      ? { id: "stuck", text: text, detail: "Tap a marked stop to go back to it, or \u00d7 to start again.", when: "now", target: { tiles: tiles } }
+      ? { id: "stuck", text: text, detail: "Tap a marked stop to go back, or \u00d7 to start again.", when: "now", target: { tiles: tiles } }
       : { id: "stuck", text: text, detail: "Tap \u00d7 to start again.", when: "now" };
   }
   function stopTilesOf(s, place) {
@@ -91,29 +88,35 @@
 
   // s: {level, drawing, drawingFrom, drawingStart, draftEnd, visitedPlaces,
   //     drawingStuck, routes:[{number, buses, stops}], places, stopTiles,
-  //     suggestStart, budget, freeBuses, returningBuses, returningFrom,
+  //     suggestStart, budget, freeBuses, returningBuses,
   //     cutStops (stops on the draft a tap cuts back to, latest first),
   //     reachable (a stop a tap reaches; null: none), reachUnknown (the
   //     search gave up, so null means unknown),
   //     levelComplete, levelPassed (passed short of the planner's best),
-  //     happiness (the happiness meter shows), lastLevel, lastInLevel (the level's last map), entry
+  //     happiness (the happiness meter shows), lastLevel, lastInLevel (the level's last map),
+  //     firstInLevel (its first), entry
   //     (the course position; level is the course level), scored: {value, par} | null,
   //     gap (scoreGap), scoreStage (0-2), redo / busTo (a fix under way),
   //     blocked: {reason, fromPlace, toPlace, text} | null,
   //     lost: {place, route} | null, allStopsVisible, touch, onePlace, placeName(p),
   //     placesNamed}
   // Returns {id, text (<= 8 words), detail?, when: "now" | "stall",
-  //          target?: {tiles} | {control: "plus"|"minus"|"next"|"score", route?}}.
+  //          target?: {tiles} | {control: "plus"|"minus"|"next"|"score"|"happiness", route?},
+  //          away?: the headline while none of the target's tiles is on the
+  //          screen (offScreen), for a tip that asks for a tap there,
+  //          ask?: the label of the button that asks for the next stage of
+  //          the score tip's help}.
+  // What passes a map (owner, 2026-12-29: explain the goal):
+  // the meter has no words of its own.
+  const HAPPY_GOAL = "To pass, keep passengers happy until the bar reaches the flag.";
   function step(s) {
     if (s.level > LAST_LEVEL) return null;
     const name = s.placeName || function(p) { return p; };
     // A name stands alone ("Main is waiting"); a bare letter takes its noun
     // ("Place C is waiting").
-    const Place = s.placesNamed ? "" : "Place ", place = s.placesNamed ? "" : "place ", places = s.placesNamed ? "" : "places ";
-    // A touch screen has no zoom buttons (maps/layout-shell.css): a pinch.
-    const seeAll = s.allStopsVisible === false ? "Drag the map, or " + (s.touch ? "pinch" : "tap −") + ", to see every stop." : null;
+    const Place = s.placesNamed ? "" : "Place ", place = s.placesNamed ? "" : "place ";
+    const seeAll = s.allStopsVisible === false ? "Drag the map to see every stop." : null;
     if (s.levelComplete) {
-      const what = s.scored ? s.scored.value.toFixed(2) + " min a trip: the best the planner found." : null;
       // A level has several maps (maps/course.js): the tips end on their
       // stage 1's last map (2003); until then Next goes to the level's next
       // map or the next level. lastInLevel undefined (the step tests): a
@@ -121,19 +124,19 @@
       const lastInLevel = s.lastInLevel !== false;
       // A match passes once the passengers are happy (owner, 2026-12-23).
       if (s.happiness && !s.levelPassed) {
-        return { id: "matchWait", text: "You matched the planner's best!", detail: (what ? what + " " : "") +
-          "The map passes when the face smiles.", when: "now", target: { control: "score" } };
+        return { id: "matchWait", text: "You matched the planner's best!", detail: HAPPY_GOAL,
+          when: "now", target: { control: "happiness" } };
       }
       return (s.level === LAST_LEVEL && lastInLevel) || s.lastLevel
-        ? { id: "finished", text: "You matched the planner's best!", detail: (what ? what + " " : "") + "That's the game. Good luck!", when: "now", target: { control: "next" }, finish: true }
-        : { id: "complete", text: "You matched the planner's best!", detail: (what ? what + " " : "") + (lastInLevel ? "Tap Next Level →." : "Tap Next map →."), when: "now", target: { control: "next" } };
+        ? { id: "finished", text: "You matched the planner's best!", detail: "That's the game. Good luck!", when: "now", target: { control: "next" }, finish: true }
+        : { id: "complete", text: "You matched the planner's best!", detail: (lastInLevel ? "Tap Next Level →." : "Tap Next map →."), when: "now", target: { control: "next" } };
     }
     // Passed without matching the planner (happy passengers: DECISIONS.md
     // 2026-12-20): say so, and that the next map is open.
     // After a pause the score help still leads to the planner's best.
     if (s.levelPassed && !s.drawing && !(s.gap && s.scoreStage > 0)) {
       return { id: "passed", text: "Map passed! The next map is open.",
-        detail: "Tap Next map \u2192, or keep going to match the planner's best.", when: "now", target: { control: "next" } };
+        detail: "Or keep going to match the planner's best.", when: "now", target: { control: "next" } };
     }
     if (s.drawing) {
       const from = s.drawingFrom || "the start";
@@ -150,14 +153,14 @@
       // stop would snap to the other side, or the start when the drive home
       // is the planner's. Every marked tap does what the tip says.
       if (s.guide && s.guide.kind === "close") {
-        return { id: "finish", text: "Tap " + from + " again to finish.", when: "stall", target: { tiles: [s.drawingStart] } };
+        return { id: "finish", text: "Tap " + from + " again to finish.", away: "Drag the map back to " + from + ".", when: "stall", target: { tiles: [s.drawingStart] } };
       }
       if (s.guide && s.guide.kind === "road") {
-        return { id: "waypoint", text: "Tap the marked street first.", detail: "From there a bus can reach the next stop.",
+        return { id: "waypoint", text: "Tap the marked street first.", away: "Drag the map to the next street.", detail: "From there a bus can reach the next stop.",
           when: "stall", target: { tiles: [s.guide.tile] } };
       }
       if (s.guide && s.guide.kind === "stop") {
-        return { id: "drawing", text: "Now tap a stop at another place.", detail: seeAll, when: "stall", target: { tiles: [s.guide.tile] } };
+        return { id: "drawing", text: "Now tap a stop at another place.", away: "Drag the map to the next stop.", detail: seeAll, when: "stall", target: { tiles: [s.guide.tile] } };
       }
       // Places other routes already serve need not be on this draft (review
       // of #338). With more than one bus, any draft of two places or more may
@@ -183,7 +186,7 @@
         if (!homeOk) {
           return { id: "finish", text: "Try tapping " + from + " to finish.", detail: "The way back couldn't be checked here.", when: "stall", target: null };
         }
-        return { id: "finish", text: "Tap " + from + " again to finish.", when: "stall", target: { tiles: [s.drawingStart] } };
+        return { id: "finish", text: "Tap " + from + " again to finish.", away: "Drag the map back to " + from + ".", when: "stall", target: { tiles: [s.drawingStart] } };
       }
       // Off the planner's route: the stop a tap would really reach soonest
       // (s.reachable, from the page's tap search; null when none). Without
@@ -197,7 +200,7 @@
         });
       });
       if (closable && s.budget > 1 && homeOk && !s.duplicateClose) {
-        return { id: "finish", text: "Tap " + from + " to finish, or add a place.", detail: seeAll, when: "stall",
+        return { id: "finish", text: "Tap " + from + " to finish, or add a place.", away: "Drag the map back to " + from + ".", detail: seeAll, when: "stall",
           target: { tiles: [s.drawingStart].concat(best ? [best] : []) } };
       }
       // No tap reaches a stop of a place still to visit (the search said so,
@@ -206,7 +209,7 @@
       if (!best && s.reachable === null && !s.reachUnknown) {
         return stuckTip(s, "No stop can be reached from here.");
       }
-      return { id: "drawing", text: "Now tap a stop at another place.", detail: seeAll, when: "stall", target: best ? { tiles: [best] } : null };
+      return { id: "drawing", text: "Now tap a stop at another place.", away: "Drag the map to the next stop.", detail: seeAll, when: "stall", target: best ? { tiles: [best] } : null };
     }
     // The score tip's fix is under way: deleting a route takes several taps
     // (− for each bus, then × twice), and the tip stays on it meanwhile, not
@@ -221,18 +224,22 @@
     }
     if (!s.routes.length) {
       if (s.level === 0) {
-        return { id: "start", text: "Tap a stop to start a route.", detail: seeAll, when: "stall", target: s.suggestStart ? { tiles: [s.suggestStart] } : null };
+        return { id: "start", text: "Tap a stop to start a route.", away: "Drag the map to a stop.", detail: seeAll, when: "stall", target: s.suggestStart ? { tiles: [s.suggestStart] } : null };
       }
       const n = Object.keys(s.places).length;
-      return { id: "start", text: n + " places, " + s.budget + " buses this time.",
-        detail: "Put both on one route, or draw two that meet at a place." + (seeAll ? " " + seeAll : ""), when: "now",
+      // "this time" marks the change from the level before, so only on a
+      // level's first map (playtest of 2026-12-15: the second two-bus map
+      // opened with the same words as the first).
+      return { id: "start", text: n + " places, " + s.budget + " buses" + (s.firstInLevel === false ? "." : " this time."),
+        detail: "Use one route, or two that meet at a place.", when: "now",
         target: s.suggestStart ? { tiles: [s.suggestStart] } : null };
     }
     const unlinked = missingFrom(s.places, s.routes);
     if (unlinked.length) {
       const names = unlinked.map(name);
       const text = names.length === 1 ? Place + names[0] + " is waiting for a bus." : names.length + " places are waiting for a bus.";
-      const lost = s.lost && unlinked.indexOf(s.lost.place) >= 0 ? "Your last change took route " + s.lost.route + " off " + place + name(s.lost.place) + ". " : "";
+      const lost = s.lost && unlinked.indexOf(s.lost.place) >= 0 ? "Your last change took route " + s.lost.route + " off " + place + name(s.lost.place) + "." : "";
+      const them = names.length === 1 ? "it" : "them";
       const single = s.budget === 1 && s.routes.length === 1;
       const ask = { route: (s.routes.find(function(r) { return r.buses > 0; }) || s.routes[0]).number, places: [unlinked[0]] };
       // The score tip has already sent the player back to redraw a route on
@@ -244,14 +251,14 @@
       const keepPlanned = !single && !!s.redrawAsked && !!s.plannedPaths && s.plannedPaths.length > s.routes.length &&
         s.routes.some(function(r) { return r.number === ask.route && s.plannedPaths.indexOf(r.path) >= 0; });
       const d = keepPlanned ? undefined : dragKnown(s, ask);
-      let fix = keepPlanned ? "Draw a route through " + (names.length === 1 ? "it" : places + listNames(names)) + "." : single
+      let fix = keepPlanned ? "Draw a route through " + them + "." : single
         ? "Drag route " + s.routes[0].number + "'s line onto " + (names.length === 1 ? "one of its stops." : "a stop of each.")
-        : "Draw a route through " + (names.length === 1 ? "it" : places + listNames(names)) + ", or drag a line there.";
+        : "Draw a route through " + them + ", or drag a line there.";
       if (d && d.ok) {
-        fix = single ? "Drag route " + d.route + "'s line along the arrow." : "Draw a route through " + (names.length === 1 ? "it" : places + listNames(names)) + ", or drag route " + d.route + "'s line along the arrow.";
+        fix = single ? "Drag route " + d.route + "'s line along the arrow." : "Draw a route through " + them + ", or drag the line along the arrow.";
       } else if (d) {
-        fix = single ? "No drag of route " + d.route + " reaches it: tap × twice to delete the route, then draw one through every place."
-                     : "Draw a route through " + (names.length === 1 ? "it" : places + listNames(names)) + ".";
+        fix = single ? "Tap × twice to delete route " + d.route + ", then draw it again."
+                     : "Draw a route through " + them + ".";
       }
       // A waiting place's stops; the planner's stop there when it has one, so
       // a route started on it can follow the planner's route.
@@ -260,18 +267,19 @@
         const planned = (s.places[p] || []).filter(function(st) { return s.plannedStops && s.plannedStops.indexOf(st) >= 0; });
         tiles = tiles.concat(planned.length ? planned.map(function(st) { return s.stopTiles[st]; }).filter(Boolean) : stopTilesOf(s, p));
       });
-      return { id: "connect", text: text, detail: lost + fix, when: "now", dragAsk: keepPlanned ? undefined : ask,
+      return { id: "connect", text: text, // One or the other: what happened, with the marks saying where; the
+        // way out when no drag works.
+        detail: lost && !(d && !d.ok) ? lost : fix, when: "now", dragAsk: keepPlanned ? undefined : ask,
         target: d && d.ok ? dragTarget(d) : tiles.length ? { tiles: tiles } : null };
     }
     if (s.returningBuses > 0 && s.freeBuses <= 0) {
       // A returning bus can be given a route at once (owner, 2026-11-22).
       const idle = s.routes.find(function(r) { return r.buses === 0; }) || toRoute(s);
-      const left = s.returningFrom ? "It left route " + s.returningFrom + "; it " : "It ";
       return idle
         ? { id: "returning", text: "Give route " + idle.number + " the returning bus: tap +.",
-            detail: left + "joins after letting its passengers off.", when: "now", target: { control: "plus", route: idle.number } }
+            detail: "It lets its passengers off first.", when: "now", target: { control: "plus", route: idle.number } }
         : { id: "returning", text: "A bus is on its way back.",
-            detail: (s.returningFrom ? "It left route " + s.returningFrom + ". " : "") + "Tap + on a route to give it one now.", when: "now" };
+            detail: "Tap + on a route to give it one now.", when: "now" };
     }
     if (s.freeBuses > 0) {
       // A closed route gets a free bus at once (DECISIONS.md 2026-12-01), so
@@ -285,7 +293,7 @@
       }
       const more = s.routes[0];
       return { id: "bus", text: "Add more buses: tap + on route " + more.number + ".",
-        detail: (s.freeBuses > 1 ? s.freeBuses + " buses are" : "One bus is") + " still free. More buses on a route mean shorter waits.",
+        detail: "More buses mean shorter waits.",
         when: "stall", target: { control: "plus", route: more.number } };
     }
     const active = s.routes.filter(function(r) { return r.buses > 0; });
@@ -307,10 +315,9 @@
       if (!runner) return null;  // no bus runs at all: nothing to extend
       const ask = { route: runner.number, places: [unserved[0]] };
       const d = dragKnown(s, ask);
-      const buses = "With " + s.budget + " bus" + (s.budget === 1 ? "" : "es") + ", ";
-      const detail = d && d.ok ? buses + "drag route " + runner.number + "'s line along the arrow, or delete the extra route (tap × twice)."
-        : d ? buses + "delete the extra route (tap × twice) and draw route " + runner.number + " again through every place."
-        : buses + "drag route " + runner.number + "'s line onto " + place + name(unserved[0]) + ", or delete the extra route (tap × twice).";
+      const detail = d && d.ok ? "Drag route " + runner.number + "'s line along the arrow."
+        : d ? "Tap × twice to delete the extra route, then redraw route " + runner.number + "."
+        : "Drag route " + runner.number + "'s line to " + place + name(unserved[0]) + ".";
       return { id: "extend", text: head, detail: detail, when: "now", dragAsk: ask,
         target: d && d.ok ? dragTarget(d) : { tiles: stopTilesOf(s, unserved[0]) } };
     }
@@ -321,32 +328,43 @@
         const b = groups[1].routes.slice().sort(function(x, y) { return x - y; })[0];
         const ask = { route: a, places: groups[1].places.slice().sort() };
         const d = dragKnown(s, ask);
-        const detail = d && d.ok ? "Drag route " + a + "'s line along the arrow, so people can change buses."
-          : d ? "Draw a route that stops at a place of each, so people can change buses."
-          : "Drag one line onto a stop of a place the other visits, so people can change buses.";
+        const detail = d && d.ok ? "Drag route " + a + "'s line along the arrow to join them."
+          : d ? "Draw a route that links them, so people can change buses."
+          : "Drag one line to meet the other, so people can change buses.";
         return { id: "meet", text: "Routes " + a + " and " + b + " never meet.", detail: detail, when: "now", dragAsk: ask,
           target: d && d.ok ? dragTarget(d) : null };
       }
     }
     if (s.blocked) return { id: "blocked", text: "This network can't run yet.", detail: s.blocked.text.replace(/ -- /g, ": "), when: "now" };
     if (!s.scored) return { id: "scoring", text: "Working out the timetable…", when: "stall" };
-    // Short of the planner's best, the help grows while nothing changes
-    // (owner, 2026-11-23, option A; tips-only player: a mistake could leave a
-    // working network that is not the planner's, with nothing to do next).
+    // Short of the planner's best there is help, for a player who asks
+    // (owner, 2026-12-17: the hint is a spoiler, and some players never want
+    // it; until then it came by itself, a hint after 20 s and the fix after
+    // 40 s, option A of 2026-11-23). The tip has a button: "Hint", then
+    // "Show me". A tips-only player with a working network that is not the
+    // planner's still has a way on.
     // s.gap: how this network differs from the planner's (scoreGap);
-    // s.scoreStage: 0 at once, 1 after a pause (a hint), 2 after a longer
-    // one (the fix).
+    // s.scoreStage: 0 at once, 1 once asked (a hint), 2 asked again (the
+    // fix); it starts again with every other network.
     const gap = s.gap || null, stage = gap ? s.scoreStage || 0 : 0;
     if (stage === 1) {
-      const hint = gap.kind === "route" ? ["Route " + gap.route + " differs from the planner's.", "Its way round the places is not the planner's."]
+      // A different number of routes is said first (playtest of 2026-12-15:
+      // "Route 1 differs" sent a player round one loop for minutes on a map
+      // the planner serves with two routes, and the other way round on the
+      // next map). gap.count: the planner's routes minus the player's.
+      const hint = gap.count > 0 ? ["The planner runs " + (gap.count === 1 ? "one more route." : "more routes."), "Its buses are shared between more routes."]
+        : gap.count < 0 ? ["The planner runs " + (gap.count === -1 ? "one route fewer." : "fewer routes."), "It puts more buses on a route."]
+        : gap.kind === "route" ? ["Route " + gap.route + " differs from the planner's.", "It goes round the places another way."]
         : gap.kind === "missing" ? ["The planner runs one more route.", "Its buses are shared between more routes."]
         : ["The planner shares the buses differently.", "Try moving a bus from one route to another."];
-      return { id: "score", stage: 1, text: hint[0], detail: hint[1], when: "now", target: { control: "score" } };
+      return { id: "score", stage: 1, text: hint[0], detail: hint[1], when: "now", target: { control: "score" },
+        // "Show me" only where there is a fix to show.
+        ask: gap.kind !== "missing" || gap.stop ? "Show me" : undefined };
     }
     if (stage === 2) {
       if (gap.kind === "route") {
         return { id: "score", stage: 2, text: "Draw route " + gap.route + " again.",
-          detail: "Take its buses off with \u2212, then tap \u00d7 twice. The tips show where to start.", when: "now",
+          detail: "Take its buses off with \u2212, then tap \u00d7 twice.", when: "now",
           target: { control: "minus", route: gap.route }, redo: gap.route };
       }
       if (gap.kind === "missing" && gap.stop) {
@@ -359,8 +377,22 @@
       }
     }
     return { id: "score", text: "Average trip " + s.scored.value.toFixed(2) + " min. Best " + s.scored.par.toFixed(2) + ".",
-      detail: "Change the routes" + (s.budget > 1 ? " or the buses" : "") + " to match it." +
-        (s.happiness ? " Or make the face below smile: happy passengers pass the map too." : ""), when: "now", target: { control: "score" } };
+      detail: s.happiness ? HAPPY_GOAL : "Change the routes" + (s.budget > 1 ? " or the buses" : "") + " to match it.",
+      when: "now", target: { control: "score" },
+      ask: gap && stage === 0 ? "Hint" : undefined };
+  }
+  // The tip while nothing it marks is on the screen (owner's phone test,
+  // 2026-12-29: "Tap the marked street first" with the mark past the edge):
+  // it asks for the map to be dragged first, and mark() points the way (a
+  // touch screen has no zoom buttons, maps/layout-shell.css: a pinch). The
+  // tip keeps its id, its target and its key, so it is still the same tip.
+  function offScreen(st, visible, touch) {
+    const tiles = st && st.away && st.target && st.target.tiles;
+    if (!tiles || !tiles.length || tiles.some(visible)) return st;
+    // way: the first tile is the one the words name (the start, for a tip that
+    // also marks a stop to add), so the arrow points there (review of #641).
+    return Object.assign({}, st, { key: st.id + "|" + st.text, text: st.away, way: tiles.slice(0, 1),
+      detail: "Follow the arrow, or " + (touch ? "pinch" : "tap \u2212") + " to zoom out." });
   }
   // The route the score tip's bus fix is filling (s.busTo), while it exists.
   function toRoute(s) {
@@ -389,7 +421,8 @@
   // a route that is none of the planner's ({kind: "route", route}); else a
   // planner's route not drawn, with a stop of it to start from ({kind:
   // "missing", stop}); else the same routes with the buses shared
-  // differently ({kind: "buses", from, to}); null when none is found.
+  // differently ({kind: "buses", from, to}); null when none is found. The
+  // first two also say how many more routes the planner runs (count).
   function scoreGap(list, pick, numberOf) {
     const W = pick && pick.parWitness && pick.parWitness.routes;
     if (!W || !W.length) return null;
@@ -399,14 +432,16 @@
     if (plan.some(function(p) { return !p.sig; }) || mine.some(function(m) { return !m.sig; })) return null;
     const planOf = function(m) { return plan.find(function(p) { return p.sig === m.sig; }) || null; };
     const odd = mine.find(function(m) { return !planOf(m); });
-    if (odd) return { kind: "route", route: odd.number };
+    // count: how many more routes the planner runs (negative: fewer).
+    const count = plan.length - mine.length;
+    if (odd) return { kind: "route", route: odd.number, count: count };
     const undrawn = plan.find(function(p) { return !mine.some(function(m) { return m.sig === p.sig; }); });
     if (undrawn) {
       const onMine = new Set();
       mine.forEach(function(m) { m.tiles.forEach(function(t) { onMine.add(t[0] + "," + t[1]); }); });
       const isStop = function(t) { return !!read(function() { return STOP_TILE_TO_NAME[t[0] + "," + t[1]]; }, null); };
       const stop = undrawn.loop.find(function(t) { return isStop(t) && !onMine.has(t[0] + "," + t[1]); }) || undrawn.loop.find(isStop) || null;
-      return { kind: "missing", stop: stop };
+      return { kind: "missing", stop: stop, count: count };
     }
     const short = mine.find(function(m) { return m.buses < planOf(m).buses; });
     const extra = mine.find(function(m) { return m.buses > planOf(m).buses; });
@@ -422,20 +457,21 @@
     return p ? { x: m.a * p.x + m.c * p.y + m.e, y: m.b * p.x + m.d * p.y + m.f } : null;
   }
   function blockerRects() {
-    return ["layoutTopHud", "layoutRightRail", "layoutBottomFloat"].map(function(id) {
+    return ["layoutTopHud", "layoutRightRail", "layoutRailActions", "layoutBottomFloat"].map(function(id) {
       const el = document.getElementById(id);
       return el ? el.getBoundingClientRect() : null;
     }).filter(function(r) { return r && r.width > 0 && r.height > 0; });
   }
+  function tileVisible(t, blockers) {
+    const q = screenPoint(t);
+    if (!q) return true;
+    if (q.x < 0 || q.y < 0 || q.x > window.innerWidth || q.y > window.innerHeight) return false;
+    return !blockers.some(function(b) { return q.x >= b.left && q.x <= b.right && q.y >= b.top && q.y <= b.bottom; });
+  }
   function allStopsVisible() {
     const blockers = blockerRects();
     const keys = read(function() { return Object.keys(STOP_TILE_TO_NAME); }, []);
-    return keys.every(function(k) {
-      const q = screenPoint(k.split(",").map(Number));
-      if (!q) return true;
-      if (q.x < 0 || q.y < 0 || q.x > window.innerWidth || q.y > window.innerHeight) return false;
-      return !blockers.some(function(b) { return q.x >= b.left && q.x <= b.right && q.y >= b.top && q.y <= b.bottom; });
-    });
+    return keys.every(function(k) { return tileVisible(k.split(",").map(Number), blockers); });
   }
 
   // Which places each route covers, kept between updates, so a tip can say
@@ -475,12 +511,6 @@
     const blockedStatus = cached && cacheSig === sig && cached.status === "infeasible";
     const status = document.getElementById("statusLine");
     const detail = blockedStatus ? cached.detail || {} : null;
-    const retiring = read(function() { return RETIRING_ROUTES; }, []) || [];
-    // Named only when one bus is returning: with several, + on a route takes
-    // that route's own first, which may not be the one named (review of #352).
-    const unheld = retiring.filter(function(e) { return e.replacesRouteId === null; });
-    const leaving = unheld.length === 1 ? unheld[0] : null;
-    const home = leaving ? list.find(function(r) { return r.id === leaving.homeRouteId; }) : null;
     const stopTiles = {};
     Object.keys(read(function() { return STOP_TILE_TO_NAME; }, {}) || {}).forEach(function(k) {
       stopTiles[STOP_TILE_TO_NAME[k]] = k.split(",").map(Number);
@@ -496,8 +526,13 @@
     });
     const pick = read(function() { return sessionLevelPicks[currentLevelIndex]; }, null);
     const witness = pick && pick.parWitness && pick.parWitness.routes && pick.parWitness.routes[0];
-    const suggestStart = witness ? (witness.tilePath.map(function(t) { return [Number(t[0]), Number(t[1])]; })
-      .find(function(t) { return !!tileName(t); }) || null) : null;
+    // The stop to start from: the planner's first that is on the screen (a
+    // loop can be drawn from any of its stops), or its first. On a phone map
+    // 1005 opens with the planner's first stop past the right edge, and
+    // "Tap a stop" marked nothing the player could see.
+    const witnessStops = witness ? witness.tilePath.map(function(t) { return [Number(t[0]), Number(t[1])]; }).filter(function(t) { return !!tileName(t); }) : [];
+    const shown = blockerRects();
+    const suggestStart = witnessStops.find(function(t) { return tileVisible(t, shown); }) || witnessStops[0] || null;
     return {
       // The stage of the tips (maps/course.js, courseTips), not the course
       // position: 0 on Level 1, 1 on the two-bus maps up to the tips' last
@@ -505,6 +540,7 @@
       level: read(function() { return courseTips(currentLevelIndex).stage; }, read(function() { return courseEntry(currentLevelIndex).level; }, read(function() { return currentLevelIndex; }, 0))),
       entry: read(function() { return currentLevelIndex; }, 0),
       lastInLevel: read(function() { return courseTips(currentLevelIndex).last; }, read(function() { const e = courseEntry(currentLevelIndex); return e.map === e.maps - 1; }, true)),
+      firstInLevel: read(function() { return courseEntry(currentLevelIndex).map === 0; }, true),
       drawing: !!d,
       drawingFrom: startId && typeof window.stopPlaceLabel === "function" ? window.stopPlaceLabel(startId) : startId,
       drawingStart: d ? d.tileSeq[0] : null,
@@ -526,7 +562,6 @@
       budget: read(function() { return budget; }, 0),
       freeBuses: read(function() { return freeFleetCount(); }, 0),
       returningBuses: read(function() { return retiringBusCount(); }, 0),
-      returningFrom: home ? (numberOf ? numberOf(home) : null) : null,
       levelComplete: !!read(function() { return levelComplete; }, false),
       levelPassed: !!read(function() { return levelPassed; }, false),
       happiness: !!read(function() { const m = document.getElementById("happinessMeter"); return m && !m.hidden; }, false),
@@ -556,8 +591,8 @@
   // Minimising (owner, 2026-11-22): × folds only the tip on screen into a
   // small "Tip" tab; a different tip opens in full again. Turning the tips
   // off for good is the Settings switch. minimisedFor names the folded tip.
-  let tabBtn = null, moreBtn = null, minimisedFor = null, expanded = false, expandedFor = null;
-  function tipKey(st) { return st.id + "|" + st.text; }
+  let tabBtn = null, askBtn = null, minimisedFor = null;
+  function tipKey(st) { return st.key || st.id + "|" + st.text; }
   let markers = [];
 
   function css() {
@@ -574,18 +609,16 @@
       "#tutorialCoach .tip-detail:empty{display:none}",
       "#tutorialCoach button{flex:0 0 auto;font:500 12px var(--sans);color:var(--muted);background:transparent;border:0;padding:4px 2px;cursor:pointer}",
       "#tutorialCoach .tip-close{font-size:18px;line-height:1}",
-      "#tutorialCoach .tip-more,#tutorialCoach .tip-tab{display:none}",
+      "#tutorialCoach .tip-tab{display:none}",
       // Folded: only the tab, which reopens the tip.
       "#tutorialCoach.minimised{padding:0;gap:0;border-left-width:3px}",
-      "#tutorialCoach.minimised .tip-copy,#tutorialCoach.minimised .tip-close{display:none}",
+      "#tutorialCoach.minimised .tip-copy,#tutorialCoach.minimised .tip-close,#tutorialCoach.minimised .tip-ask{display:none!important}",
+      "#tutorialCoach .tip-ask{color:var(--text);font-weight:600;white-space:nowrap}",
       "#tutorialCoach.minimised .tip-tab{display:block;color:var(--text);font-weight:600;padding:8px 14px}",
       // Beside the map (short landscape), the folded tab shrinks to its button
       // instead of keeping the score panel's width (review of #350).
       "#tutorialCoach.minimised.beside{width:fit-content}",
-      // Phones: the headline first; "More" opens the detail.
-      "@media (max-width:760px){#tutorialCoach:not(.expanded) .tip-detail{display:none}",
-      "#tutorialCoach:not(.minimised):not(.beside){width:calc(100% - 32px)}#tutorialCoach .tip-copy{flex:1 1 auto}",
-      "#tutorialCoach.has-detail:not(.minimised) .tip-more{display:block}}",
+      "@media (max-width:760px){#tutorialCoach:not(.minimised):not(.beside){width:calc(100% - 32px)}#tutorialCoach .tip-copy{flex:1 1 auto}}",
       "#tutorialCoach button:hover{color:var(--text)}",
       "#tutorialCoach.beside{left:var(--coach-left);top:var(--coach-top);bottom:auto!important;transform:none;width:var(--coach-width);max-width:none}",
       "#tutorialCoach.at-top{top:var(--coach-top);bottom:auto!important}",
@@ -619,14 +652,19 @@
       "animation:tip-outline 1.6s ease-in-out infinite}",
       // The pointer only on controls the layout does not position itself.
       ".tutorial-target.tip-pointer{position:relative}",
+      // The way to a target off the screen: an arrow at the edge, not a ring,
+      // which would ask for a tap there.
+      ".tip-edge{position:absolute;z-index:59;pointer-events:none;width:32px;height:32px;margin:-16px 0 0 -16px}",
+      ".tip-edge svg{display:block;width:32px;height:32px;animation:tip-nudge 1.2s ease-in-out infinite}",
+      "@keyframes tip-nudge{0%,100%{transform:none}50%{transform:translateX(-7px)}}",
       ".tip-arrow{position:absolute;left:0;top:0;z-index:59;pointer-events:none;overflow:visible}",
       "@keyframes tip-ping{0%{transform:scale(1);opacity:.9}75%,100%{transform:scale(2.1);opacity:0}}",
       "@keyframes tip-outline{0%,100%{outline-color:var(--accent)}50%{outline-color:transparent}}",
       // Reduced motion: the steady ring and outline only.
-      "@media (prefers-reduced-motion:reduce){.tip-mark::before{display:none}.tutorial-target{animation:none}}",
+      "@media (prefers-reduced-motion:reduce){.tip-mark::before{display:none}.tutorial-target,.tip-edge svg{animation:none}}",
       // An open panel (Settings, help, the timetables) is on top: the tip waits
       // under it (owner's phone test, 2026-12-25: tips showed over Settings).
-      "body.info-panel-open #tutorialCoach,body.info-panel-open .tip-mark,body.info-panel-open .tip-arrow{visibility:hidden}",
+      "body.info-panel-open #tutorialCoach,body.info-panel-open .tip-mark,body.info-panel-open .tip-edge,body.info-panel-open .tip-arrow{visibility:hidden}",
     ].join("");
     document.head.appendChild(style);
     const panels = Array.prototype.slice.call(document.querySelectorAll(".info-panel"));
@@ -657,10 +695,18 @@
     detailEl.className = "tip-detail";
     copy.appendChild(textEl);
     copy.appendChild(detailEl);
-    moreBtn = document.createElement("button");
-    moreBtn.type = "button";
-    moreBtn.className = "tip-more";
-    moreBtn.onclick = function() { expanded = !expanded; expandedFor = shownStep ? tipKey(shownStep) : null; update(); };
+    // Asks for the score tip's help: a hint, then the fix.
+    askBtn = document.createElement("button");
+    askBtn.type = "button";
+    askBtn.className = "tip-ask";
+    askBtn.onclick = function() {
+      if (!shownStep || !shownStep.ask) return;
+      scoreAsked = Math.min(2, scoreAsked + 1);
+      const hadFocus = document.activeElement === askBtn;
+      update();
+      // "Show me" is gone once the fix shows: the keyboard moves on to ×.
+      if (hadFocus && askBtn.style.display === "none" && actionBtn) actionBtn.focus();
+    };
     actionBtn = document.createElement("button");
     actionBtn.type = "button";
     actionBtn.className = "tip-close";
@@ -685,7 +731,7 @@
       if (hadFocus && actionBtn) actionBtn.focus();
     };
     card.appendChild(copy);
-    card.appendChild(moreBtn);
+    card.appendChild(askBtn);
     card.appendChild(actionBtn);
     card.appendChild(tabBtn);
     wrap.appendChild(card);
@@ -713,14 +759,14 @@
       if (!(r.width > 0 && r.height > 0)) return null;
       // A control in one of the shell's bars: the tip goes outside the bar,
       // pointing across it at the control.
-      const bar = ["layoutRightRail", "layoutBottomFloat", "layoutTopHud"].map(function(id) { return document.getElementById(id); })
+      const bar = ["layoutRightRail", "layoutRailActions", "layoutBottomFloat", "layoutTopHud"].map(function(id) { return document.getElementById(id); })
         .find(function(el) { return el && el.contains(targetEl); });
       const outer = bar ? bar.getBoundingClientRect() : r;
       // An upright rail (beside the map) puts the tip to its left first.
       return { rect: r, outer: outer, gap: 16, rail: !!bar && bar.id === "layoutRightRail" && outer.height > outer.width };
     }
     for (let i = 0; i < markers.length; i++) {
-      if (!markers[i].classList.contains("tip-mark")) continue;
+      if (!markers[i].classList.contains("tip-mark") && !markers[i].classList.contains("tip-edge")) continue;
       const r = markers[i].getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
       const inside = x > wrapRect.left && x < wrapRect.right && y > wrapRect.top && y < wrapRect.bottom &&
         !blockers.some(function(b) { return x >= b.left && x <= b.right && y >= b.top && y <= b.bottom; });
@@ -747,7 +793,7 @@
   function place() {
     if (!card) return;
     // The score panel too: it grows under a tip when its status line opens (review of #354).
-    ["mapWrap", "layoutBottomFloat", "layoutRightRail", "layoutTopHud"].forEach(function(id) { watch(document.getElementById(id)); });
+    ["mapWrap", "layoutBottomFloat", "layoutRightRail", "layoutRailActions", "layoutTopHud"].forEach(function(id) { watch(document.getElementById(id)); });
     const wrap = document.getElementById("mapWrap");
     const wrapRect = wrap.getBoundingClientRect();
     const hud = document.getElementById("layoutTopHud");
@@ -812,13 +858,40 @@
     });
     return chip ? pick(chip) : null;
   }
+  // None of the tiles on the screen: an arrow at the edge of the free map,
+  // toward the nearest of them.
+  function markWay(tiles, wrap, wrapRect) {
+    const blockers = blockerRects();
+    if (!tiles.length || tiles.some(function(t) { return tileVisible(t, blockers); })) return;
+    const cx = wrapRect.left + wrapRect.width / 2, cy = wrapRect.top + wrapRect.height / 2;
+    const q = tiles.map(screenPoint).filter(Boolean).sort(function(a, b) { return Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy); })[0];
+    if (!q) return;
+    const len = Math.hypot(q.x - cx, q.y - cy) || 1, ux = (q.x - cx) / len, uy = (q.y - cy) / len, PAD = 24;
+    const free = function(x, y) {
+      return x >= wrapRect.left + PAD && x <= wrapRect.right - PAD && y >= wrapRect.top + PAD && y <= wrapRect.bottom - PAD &&
+        !blockers.some(function(b) { return x > b.left - PAD && x < b.right + PAD && y > b.top - PAD && y < b.bottom + PAD; });
+    };
+    let d = 0;
+    while (d + 4 < len && free(cx + ux * (d + 4), cy + uy * (d + 4))) d += 4;
+    const m = document.createElement("div");
+    m.className = "tip-edge";
+    m.style.left = Math.round(cx + ux * d - wrapRect.left) + "px";
+    m.style.top = Math.round(cy + uy * d - wrapRect.top) + "px";
+    m.style.transform = "rotate(" + (Math.atan2(uy, ux) * 180 / Math.PI).toFixed(1) + "deg)";
+    m.innerHTML = '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 12H16V4L30 16L16 28V20H3Z" fill="var(--accent)" stroke="var(--bg,#111310)" stroke-width="1.5"/></svg>';
+    wrap.appendChild(m);
+    markers.push(m);
+  }
   function mark(st) {
     clearMarkers();
     const target = st && st.target;
     if (!target) return;
     let el = null;
     if (target.control === "next") el = document.getElementById("nextLevelBtn");
-    if (target.control === "score") el = document.getElementById("scoreChip");
+    // The whole box: it clips an outline of the score alone, whose lower edge
+    // was then a line across the happiness meter (owner, 2026-12-29).
+    if (target.control === "score") el = document.getElementById("layoutTopHud") || document.getElementById("scoreChip");
+    if (target.control === "happiness") el = document.querySelector("#happinessMeter .happiness-icon");
     if (target.control === "plus") el = chipButton(target.route, function(chip) {
       return Array.prototype.slice.call(chip.querySelectorAll("button")).find(function(b) { return b.textContent === "+"; });
     });
@@ -842,6 +915,7 @@
         wrap.appendChild(m);
         markers.push(m);
       });
+      if (!target.arrow) markWay(st.way || target.tiles, wrap, wrapRect);
     }
     // A drag to make: a dashed arrow from the grab point on the line to the
     // stop, with a small ring where to grab.
@@ -1129,13 +1203,14 @@
   // whenever the situation changes. "One stop per place" shows once, for a
   // few seconds, the first time it applies.
   let situation = null, situationSince = 0, stallTimer = null;
-  // The score tip's growing help: its clock restarts whenever the network or
-  // its score changes. redoIntent / busIntent: a fix shown, followed until
-  // done or until the player changes something else.
+  // The score tip's help: scoreAsked counts the taps on its button (0-2) and
+  // starts again whenever the network or its score changes. redoIntent /
+  // busIntent: a fix shown, followed until done or until the player changes
+  // something else.
   // A shown "Draw route N again" waits (redoPending) until the player takes a
   // bus off route N; only then does the tip follow the deletion (review of
   // #356: arming it on show made × turn the tip into "Keep going").
-  let scoreSig = null, scoreSince = 0, redoIntent = null, redoPending = null, busIntent = null;
+  let scoreSig = null, scoreAsked = 0, redoIntent = null, redoPending = null, busIntent = null;
   // The map (course entry) on which the score tip last asked for a route to be
   // drawn again: the connect tip then stops offering drags of planner routes.
   let redrawAsked = null;
@@ -1143,12 +1218,19 @@
   let onePlaceShown = false, onePlaceUntil = 0;
   function now() { return Date.now(); }
 
+  function panelOpen() {
+    return !!read(function() { return document.querySelector("#mapWrap .info-panel:not(.hidden)"); }, null);
+  }
   function update() {
     if (off) return hide();
     // A card is being read (maps/lesson-card.js): tips wait.
     if (window.GoodServiceLesson && window.GoodServiceLesson.open()) { situation = null; return hide(); }
     // The title screen or level select is open (maps/menu.js): tips wait.
     if (window.GoodServiceMenu && window.GoodServiceMenu.open()) { situation = null; return hide(); }
+    // A panel is open (who travels where, timetable, How to play, Settings):
+    // tips wait, as for a card. On a phone the panel fills the screen and the
+    // tip lay on its text (playtest of 2026-12-15).
+    if (panelOpen()) { situation = null; return hide(); }
     const s = snapshot();
     s.lost = lostPlace(s);
     if (s.duplicatePlace && !onePlaceShown) { onePlaceShown = true; onePlaceUntil = now() + ONE_PLACE_MS; }
@@ -1167,9 +1249,8 @@
     const cutReady = !!d && cutKey === dKey;
     if (cutReady) s.cutStops = cutValue;
     const ss = s.scored && !s.drawing ? JSON.stringify([s.routes, s.scored.value]) : null;
-    if (ss !== scoreSig) { scoreSig = ss; scoreSince = now(); }
-    const waited = now() - scoreSince;
-    s.scoreStage = waited >= STALL_MS.scoreFix ? 2 : waited >= STALL_MS.scoreHint ? 1 : 0;
+    if (ss !== scoreSig) { scoreSig = ss; scoreAsked = 0; }
+    s.scoreStage = scoreAsked;
     // A fix under way: deleting a route (every other route as it was, this
     // one's buses only going down) or filling one with a bus (no route
     // reshaped, its buses not yet up).
@@ -1229,10 +1310,6 @@
     if (st.finish && stored() !== "done") store("done");
     clearTimeout(stallTimer);
     if (st.id === "onePlace") stallTimer = setTimeout(update, Math.max(0, onePlaceUntil - now()) + 20);
-    // The score tip grows by itself: wake for its next stage.
-    if (st.id === "score" && s.gap && s.scoreStage < 2) {
-      stallTimer = setTimeout(update, Math.max(0, (s.scoreStage ? STALL_MS.scoreFix : STALL_MS.scoreHint) - waited) + 20);
-    }
     if (st.when === "stall") {
       const wait = (STALL_MS[needsGuide(st) ? "drawing" : st.id] || 6000) - (now() - situationSince);
       if (wait > 0) {
@@ -1270,21 +1347,20 @@
       }
       return;
     }
+    if (st.away) { const bars = blockerRects(); st = offScreen(st, function(t) { return tileVisible(t, bars); }, s.touch); }
     if (!ensureCard()) return;
     card.style.display = "";
     const tk = tipKey(st);
     if (minimisedFor && minimisedFor !== tk) minimisedFor = null;  // a different tip opens in full
-    if (expandedFor !== tk) expanded = false;
     const folded = minimisedFor === tk;
     card.classList.toggle("minimised", folded);
-    card.classList.toggle("expanded", expanded);
     // Folded, the map's status line and the game's notices come back.
     flagActive(!folded);
     if (textEl.textContent !== st.text) textEl.textContent = st.text;
     const detail = st.detail || "";
     if (detailEl.textContent !== detail) detailEl.textContent = detail;
-    card.classList.toggle("has-detail", !!detail);
-    moreBtn.textContent = expanded ? "Less" : "More";
+    askBtn.textContent = st.ask || "";
+    askBtn.style.display = st.ask ? "" : "none";
     actionBtn.textContent = st.finish ? "Done" : "\u00d7";
     actionBtn.setAttribute("aria-label", st.finish ? "Done" : "Hide this tip");
     actionBtn.title = st.finish ? "" : "Hide this tip; Settings turns tips off";
@@ -1325,8 +1401,12 @@
   // shown(): the tip on screen, for checks (read-only copy).
   function shown() { return shownStep ? JSON.parse(JSON.stringify(shownStep)) : null; }
   function minimised() { return !!card && card.style.display !== "none" && card.classList.contains("minimised"); }
-  window.GoodServiceTutorial = { step: step, update: update, active: active, restart: restart, turnOff: turnOff, toggle: toggle,
-    minimised: minimised, shown: shown, STALL_MS: STALL_MS,
+  // running(): the tips are neither switched off nor finished. Where they do
+  // not run, the lesson notes and the help for a stuck player take their
+  // place (maps/route-notes.js, maps/hint-ladder.js).
+  function running() { return !off; }
+  window.GoodServiceTutorial = { step: step, offScreen: offScreen, update: update, active: active, restart: restart, turnOff: turnOff, toggle: toggle,
+    minimised: minimised, shown: shown, running: running, STALL_MS: STALL_MS,
     // For regression_tutorial_steps.js only: the off-route stop search.
     reachableStop: reachableStop,
     // For regression_tutorial_stuck_cut.js only: the stops the stuck tip marks.
@@ -1359,7 +1439,7 @@
       loadLevel = function() {
         hide();
         lastCover = null; lastCoverSig = null; lastLost = null; situation = null;
-        scoreSig = null; redoIntent = null; redoPending = null; busIntent = null; redrawAsked = null;
+        scoreSig = null; scoreAsked = 0; redoIntent = null; redoPending = null; busIntent = null; redrawAsked = null;
         const out = load.apply(this, arguments);
         if (out && typeof out.then === "function") out.then(update, update); else update();
         return out;
@@ -1373,6 +1453,13 @@
       pending = true;
       (typeof requestAnimationFrame === "function" ? requestAnimationFrame : setTimeout)(function() { pending = false; update(); });
     };
+    // A panel opening or closing (its "hidden" class) hides and brings back the tip.
+    if (typeof MutationObserver === "function" && typeof document.querySelectorAll === "function") {
+      const watch = new MutationObserver(later);
+      Array.prototype.forEach.call(document.querySelectorAll("#mapWrap .info-panel"), function(el) {
+        watch.observe(el, { attributes: true, attributeFilter: ["class"] });
+      });
+    }
     window.addEventListener("mapcamerachange", later);
     window.addEventListener("resize", later);
     update();

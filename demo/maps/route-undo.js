@@ -3,6 +3,8 @@
    by dragging, deleting one, or adding or taking off a bus. No scoring
    change: undo replays the difference through the game's own edits, so the
    network scores, re-times and moves its buses exactly as after any edit.
+   After an undo the same button redoes it, one step too, and a redo can be
+   undone again; a new edit ends that (DECISIONS.md 2026-12-30).
 
    - Before each committed edit the game calls record(kind, route): a
      snapshot of the routes (their ids, colours, route objects and bus
@@ -26,7 +28,10 @@
      same map loaded again included. */
 (function() {
   "use strict";
+  // The network the button puts back: {level, label, routes}, and after an
+  // undo redo: true. back: the network it was put back from, for the way back.
   let snap = null, replaying = false;
+  function copy() { return routes.map(function(r) { return { id: r.id, color: r.color, route: r.route, buses: r.buses, visible: r.visible }; }); }
 
   function level() { try { return sessionLevelPicks[currentLevelIndex]; } catch (e) { return null; } }
   function number(r) { try { return routeNumberOf(r); } catch (e) { return ""; } }
@@ -41,13 +46,13 @@
     const lv = level();
     if (!lv || typeof routes === "undefined") return;
     if (WHOLE[kind]) {
-      snap = { level: lv, label: WHOLE[kind], routes: routes.map(function(r) { return { id: r.id, color: r.color, route: r.route, buses: r.buses, visible: r.visible }; }) };
+      snap = { level: lv, label: WHOLE[kind], whole: true, routes: copy() };
       update();
       return;
     }
     const n = kind === "draw" ? (function() { try { return ROUTE_COLORS.indexOf(draftRouteColor()) + 1; } catch (e) { return ""; } })() : number(routeWrapper);
     snap = { level: lv, label: "Undo " + (WORDS[kind] || "the last change to route ") + n,
-      routes: routes.map(function(r) { return { id: r.id, color: r.color, route: r.route, buses: r.buses, visible: r.visible }; }) };
+      routes: copy() };
     update();
   }
 
@@ -62,13 +67,24 @@
     } catch (e) { return "the game is not ready"; }
   }
   function blocked() { return blockedReason() !== null; }
-  function available() { return !!snap && snap.level === level() && !blocked(); }
+  function ready() { return !!snap && snap.level === level() && !blocked(); }
+  function available() { return ready() && !snap.redo; }
+  function redoAvailable() { return ready() && !!snap.redo; }
+  function undo() { return available() && putBack(); }
+  function redo() { return redoAvailable() && putBack(); }
 
-  function undo() {
-    if (!available()) return false;
+  // The network an undo leaves, for the redo. A suggested network still being
+  // given its buses comes back with all it was to get.
+  function current(s) {
+    const now = copy(), p = s.whole && window.GoodServiceReplaceNetwork && window.GoodServiceReplaceNetwork.pending();
+    if (p) now.forEach(function(r) { r.buses = Math.max(r.buses, p.wants.get(r.id) || 0); });
+    return { level: s.level, label: s.label.replace(/^Undo /, "Redo "), redo: true, routes: now, back: s };
+  }
+
+  function putBack() {
     const s = snap;
     if (typeof window.flushSimulationStep === "function") window.flushSimulationStep();  // a whole step first (game: nextAnimationFrame)
-    snap = null;
+    snap = s.back || current(s);
     replaying = true;
     let short = 0;
     try {
@@ -99,8 +115,8 @@
     }
     render();
     if (short && typeof showBlockedActionHint === "function")
-      showBlockedActionHint("Undone, but " + short + (short === 1 ? " bus is" : " buses are") + " still on another route. Take one off there to add it back.");
-    else notice(s.label.replace(/^Undo /, "Undone: "));
+      showBlockedActionHint((s.redo ? "Redone" : "Undone") + ", but " + short + (short === 1 ? " bus is" : " buses are") + " still on another route. Take one off there to add it back.");
+    else notice(s.label.replace(/^Undo /, "Undone: ").replace(/^Redo /, "Redone: "));
     update();
     return true;
   }
@@ -131,25 +147,38 @@
   function update() {
     const btn = document.getElementById("undoBtn");
     if (!btn) return;
-    const ok = available();
+    const ok = ready(), here = !!snap && snap.level === level(), redoes = here && !!snap.redo;
     btn.disabled = !ok;
     let busy = "finish or cancel the route being drawn first";
     try { if (!drawing && typeof window.routeDragInProgress === "function" && window.routeDragInProgress()) busy = "finish the drag first"; } catch (e) {}
-    const label = ok ? snap.label : snap && snap.level === level() ? "Undo \u2014 " + busy : "Nothing to undo";
+    const label = ok ? snap.label : here ? (redoes ? "Redo" : "Undo") + " \u2014 " + busy : "Nothing to undo";
     if (btn.getAttribute("title") !== label) { btn.setAttribute("title", label); btn.setAttribute("aria-label", label); }
+    // Redo is Undo's arrow the other way round.
+    const icon = btn.querySelector && btn.querySelector("svg"), flip = redoes ? "scaleX(-1)" : "";
+    if (icon && icon.style.transform !== flip) icon.style.transform = flip;
   }
 
   function keydown(e) {
-    if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || String(e.key).toLowerCase() !== "z") return;
+    // Ctrl+Z undoes; Ctrl+Y and Ctrl+Shift+Z redo.
+    const key = String(e.key).toLowerCase();
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || !(key === "z" || (key === "y" && !e.shiftKey))) return;
     const t = e.target, tag = t && t.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || (t && t.isContentEditable)) return;
     const d = document.querySelector("dialog[open]");
     if (d) return;
     e.preventDefault();
-    undo();
+    if (key === "y" || e.shiftKey) redo(); else undo();
   }
 
   function clear() { snap = null; update(); }
+  // A saved network put back after a reload (maps/network-keep.js) gets its
+  // buses only when the planner's check ends; an edit during the check took
+  // its snapshot with those routes empty. Their buses as given, so undoing
+  // that edit keeps them (review of #623). counts: { routeUiId: buses }.
+  function amendBuses(lv, counts) {
+    if (!snap || snap.level !== lv) return;
+    snap.routes.forEach(function(e) { if (Object.prototype.hasOwnProperty.call(counts, e.id)) e.buses = counts[e.id]; });
+  }
   // Runs edits that belong to one already recorded (Explore Networks: its
   // reset and its automatic bus allocations, some on a timer; review of #371).
   function quiet(fn) {
@@ -158,12 +187,12 @@
     try { return fn(); } finally { replaying = was; }
   }
 
-  window.GoodServiceUndo = { record: record, undo: undo, clear: clear, quiet: quiet, available: available, blockedReason: blockedReason, label: function() { return snap && snap.label; } };
+  window.GoodServiceUndo = { record: record, undo: undo, redo: redo, clear: clear, quiet: quiet, amendBuses: amendBuses, available: available, redoAvailable: redoAvailable, blockedReason: blockedReason, notice: notice, label: function() { return snap && snap.label; } };
   if (typeof window.addEventListener === "function") {
     window.addEventListener("keydown", keydown);
     window.addEventListener("load", function() {
       const btn = document.getElementById("undoBtn");
-      if (btn) btn.addEventListener("click", function() { undo(); });
+      if (btn) btn.addEventListener("click", function() { if (ready()) putBack(); });
       // Drawing starts and ends, and checks finish, without an edit: keep the
       // button's state current.
       setInterval(update, 250);

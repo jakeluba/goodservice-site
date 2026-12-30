@@ -45,6 +45,10 @@
   const BUBBLE_ROOM = 1.6;       // map-text sizes kept clear above a crowd with a bubble
   const CROWD_PAD = 0.5;         // map-text sizes round a realistic crowd (the figures stand taller than their dots)
 
+  const BOARD_LINE_WEIGHT = 0.8;  // a departure board over a route line or a light
+  const BOARD_ORDER = 0.015;      // a later side must cover this share of the board less
+  const BOARD_EDGE_PX = 6;        // from the map's edge and the panels
+
   window.addEventListener("load", function() {
     // After map-labels.js, schematic-mode.js and passenger-stop-layout.js.
     setTimeout(function() { setTimeout(function() { setTimeout(init, 0); }, 0); }, 0);
@@ -264,6 +268,8 @@
         const r = screenRect(el);
         if (r) index.add(r, ICON_WEIGHT);
       });
+    }
+    function addLights(index) {
       if (!schematic() && window.__trafficLightGroup) {
         Array.from(window.__trafficLightGroup.children).forEach(function(el) {
           const r = screenRect(el);
@@ -342,6 +348,71 @@
       const startedAt = performance.now();
       try { place(); } finally { window.__schematicLabelLayoutMs = performance.now() - startedAt; }
     }
+    // Only on screen: inside the map, and not under the HUD, the dock or an
+    // open panel (the map's other children that are not map layers).
+    function offScreen(view) {
+      // A zero-size container (the dock on a wide screen) stands for its
+      // positioned children.
+      const chrome = [];
+      (function collect(els, depth) {
+        els.forEach(function(el) {
+          // The ground's pictures and the schematic view's veil are divs, but of
+          // the map: with them counted, everything lay under a panel.
+          if (el.namespaceURI === "http://www.w3.org/2000/svg" || el.id === "mapUnderlay" || el.id === "mapZoomBlendVeil" || getComputedStyle(el).display === "none") return;
+          const r = screenRect(el);
+          if (r && r.x1 > r.x0 && r.y1 > r.y0) chrome.push(r);
+          else if (depth < 3) collect(Array.from(el.children), depth + 1);
+        });
+      })(Array.from(wrap.children), 0);
+      return function(r) {
+        if (!view || r.x0 < view.x0 || r.y0 < view.y0 || r.x1 > view.x1 || r.y1 > view.y1) return true;
+        return chrome.some(function(c) { return r.x0 < c.x1 && c.x0 < r.x1 && r.y0 < c.y1 && c.y0 < r.y1; });
+      };
+    }
+    function markerRects(inSchematic) {
+      return Array.from(inSchematic ? overlay.querySelectorAll(".schematic-stop") : document.querySelectorAll("#map .stop-marker rect:not(.node-hit)"))
+        .map(screenRect).filter(Boolean);
+    }
+
+    // Where a departure board w by h goes (maps/timetable-overlay.js; owner,
+    // 2026-12-27): beside its place's name, touching it, on the side where it
+    // covers least of what the labels keep clear of. It is far larger than a
+    // label and nearly always covers something, so stops, passengers, bubbles,
+    // clocks, names and other open boards count most, and route lines and
+    // lights little. `name` and the answer, the board's corner, are in screen
+    // pixels; `inView` is false if no side was on screen.
+    // `away`: the name is out of sight, and the board stays beside it there.
+    window.mapBoardSpot = function(name, w, h, others, away) {
+      const index = new Index(), inSchematic = schematic(), view = screenRect(wrap), outside = offScreen(view);
+      if (inSchematic) addRoutes(index); else addRealRoutes(index, view);
+      addLights(index);
+      index.items.forEach(function(r) { r.weight = BOARD_LINE_WEIGHT; });
+      const lines = index.items.length;
+      addCrowdsAndIcons(index);
+      markerRects(inSchematic).concat(others).forEach(function(r) { index.add(r); });
+      if (!wrap.classList.contains("map-labels-off")) layer.querySelectorAll("text").forEach(function(t) { const r = screenRect(t); if (r) index.add(r); });
+      index.items.forEach(function(r, i) { if (i >= lines) r.weight = TEXT_WEIGHT; });
+      // Below, above, right, left; then slid along the name, end to end.
+      const cx = (name.x0 + name.x1 - w) / 2, cy = (name.y0 + name.y1 - h) / 2;
+      const ends = [name.x0, name.x1 - w], far = [name.x1 - w * 0.25, name.x0 - w * 0.75];
+      const under = name.y1 + GAP_PX, over = name.y0 - GAP_PX - h, right = name.x1 + GAP_PX * 2, left = name.x0 - GAP_PX * 2 - w;
+      const spots = [[cx, under], [cx, over], [right, cy], [left, cy]];
+      ends.concat(far).forEach(function(x) { spots.push([x, under], [x, over]); });
+      [name.y0, name.y1 - h].forEach(function(y) { spots.push([right, y], [left, y]); });
+      let best = null;
+      // A spot over the map's edge is moved in before it is judged, so that
+      // one pushed over its own name loses to one beside it.
+      const within = function(v, a, b) { return Math.max(a + BOARD_EDGE_PX, Math.min(v, b - BOARD_EDGE_PX)); };
+      spots.forEach(function(c, i) {
+        if (view && !away) c = [within(c[0], view.x0, view.x1 - w), within(c[1], view.y0, view.y1 - h)];
+        const r = { x0:c[0], y0:c[1], x1:c[0] + w, y1:c[1] + h };
+        const off = !away && outside(grow(r, BOARD_EDGE_PX - 1));
+        const cost = (off ? 1e9 : 0) + index.cover(r) + i * BOARD_ORDER * w * h;
+        if (!best || cost < best.cost) best = { x:r.x0, y:r.y0, inView:!off, cost:cost };
+      });
+      return best;
+    };
+
     function place() {
       queued = false;
       if (wrap.classList.contains("map-labels-off")) { reset(); return; }
@@ -350,31 +421,12 @@
       // Measured where they were drawn.
       texts.forEach(function(t) { t.removeAttribute("transform"); });
       const index = new Index();
-      // Only on screen: inside the map, and not under the HUD, the dock or an
-      // open panel (the map's other children that are not map layers).
-      const view = screenRect(wrap);
-      // A zero-size container (the dock on a wide screen) stands for its
-      // positioned children.
-      const chrome = [];
-      (function collect(els, depth) {
-        els.forEach(function(el) {
-          if (el.namespaceURI === "http://www.w3.org/2000/svg" || getComputedStyle(el).display === "none") return;
-          const r = screenRect(el);
-          if (r && r.x1 > r.x0 && r.y1 > r.y0) chrome.push(r);
-          else if (depth < 3) collect(Array.from(el.children), depth + 1);
-        });
-      })(Array.from(wrap.children), 0);
+      const view = screenRect(wrap), outside = offScreen(view);
       if (inSchematic) addRoutes(index); else addRealRoutes(index, view);
       addCrowdsAndIcons(index);
-      const outside = function(r) {
-        if (!view || r.x0 < view.x0 || r.y0 < view.y0 || r.x1 > view.x1 || r.y1 > view.y1) return true;
-        return chrome.some(function(c) { return r.x0 < c.x1 && c.x0 < r.x1 && r.y0 < c.y1 && c.y0 < r.y1; });
-      };
-      const markers = [];
-      (inSchematic ? overlay.querySelectorAll(".schematic-stop") : document.querySelectorAll("#map .stop-marker rect:not(.node-hit)")).forEach(function(rect) {
-        const r = screenRect(rect);
-        if (r) { index.add(r); markers.push(r); }
-      });
+      addLights(index);
+      const markers = markerRects(inSchematic);
+      markers.forEach(function(r) { index.add(r); });
       const stops = [], places = [], moves = [];
       texts.forEach(function(t) {
         const r = screenRect(t);

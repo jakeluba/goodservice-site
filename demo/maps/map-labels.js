@@ -11,11 +11,15 @@
   "use strict";
 
   const SVG_NS = "http://www.w3.org/2000/svg";
-  const STORAGE_KEY = "lineDispatchMapLabels";
+  const STORAGE_KEY = "goodServiceMapLabels";
+  // Its name under the working title, read until the first save.
+  const OLD_STORAGE_KEY = "lineDispatchMapLabels";
 
   function storedVisible() {
     try {
-      return window.localStorage.getItem(STORAGE_KEY) !== "off";
+      let stored = window.localStorage.getItem(STORAGE_KEY);
+      if (stored === null) stored = window.localStorage.getItem(OLD_STORAGE_KEY);
+      return stored !== "off";
     } catch (_) {
       return true;
     }

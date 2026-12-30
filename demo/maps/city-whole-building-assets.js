@@ -1159,7 +1159,10 @@ window.cityWholeBuildingAssets={
     "camera": "fixed-near-overhead-south-facade",
     "source": "art-requests/homes-3/output/residence-n-01.png",
     "transparentMargin": 4,
-    "runtimeVersion": "houses-20261123c"
+    "runtimeVersion": "scale-20261226a",
+    "rescaled": {
+      "request": "flats-kiosk-20"
+    }
   },
   "residence-s-01": {
     "file": "whole-buildings/residence-s-01.png",
@@ -2098,9 +2101,9 @@ window.cityWholeBuildingAssets={
     "camera": "fixed-near-overhead-south-facade",
     "source": "art-requests/gaps-6/output/apartment-n-03.png",
     "transparentMargin": 4,
-    "runtimeVersion": "scale-20261125a",
+    "runtimeVersion": "scale-20261226a",
     "rescaled": {
-      "request": "scale-sample-8"
+      "request": "flats-kiosk-20"
     }
   },
   "apartment-s-03": {
@@ -2122,7 +2125,10 @@ window.cityWholeBuildingAssets={
     "camera": "fixed-near-overhead-south-facade",
     "source": "art-requests/gaps-6/output/apartment-s-03.png",
     "transparentMargin": 4,
-    "runtimeVersion": "gaps-20261124a"
+    "runtimeVersion": "scale-20261226a",
+    "rescaled": {
+      "request": "flats-kiosk-20"
+    }
   },
   "apartment-s-04": {
     "file": "whole-buildings/apartment-s-04.png",
@@ -2167,9 +2173,9 @@ window.cityWholeBuildingAssets={
     "camera": "fixed-near-overhead-south-facade",
     "source": "art-requests/gaps-6/output/apartment-w-04.png",
     "transparentMargin": 4,
-    "runtimeVersion": "scale-20261125a",
+    "runtimeVersion": "scale-20261226a",
     "rescaled": {
-      "request": "scale-redraw-9"
+      "request": "flats-kiosk-20"
     }
   },
   "apartment-w-05": {
@@ -2191,9 +2197,9 @@ window.cityWholeBuildingAssets={
     "camera": "fixed-near-overhead-south-facade",
     "source": "art-requests/gaps-6/output/apartment-w-05.png",
     "transparentMargin": 4,
-    "runtimeVersion": "scale-20261125a",
+    "runtimeVersion": "scale-20261226a",
     "rescaled": {
-      "request": "scale-sample-8"
+      "request": "flats-kiosk-20"
     }
   },
   "civic-e-01": {

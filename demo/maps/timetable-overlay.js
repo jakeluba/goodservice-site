@@ -1,23 +1,19 @@
-/* Timetable overlay (owner, 2026-11-29). Nothing here is read by scoring,
-   passengers' plans or bus physics, and it keeps its own memory (WeakMaps
-   and tables) instead of new fields on the bus states. Its forecasts also
-   tell the passengers' happiness when a bus will come
-   (expectedDepartures, maps/passenger-happiness.js).
+/* Departure boards (owner, 2026-11-29, 2026-12-27). Nothing here is read by
+   scoring, passengers' plans or bus physics, and it keeps its own memory
+   (WeakMaps and tables) instead of new fields on the bus states. Its
+   forecasts also tell the passengers' happiness when a bus will come
+   (expectedDepartures, maps/passenger-happiness.js), a followed bus's notice
+   and the detailed timetable's marks how late a bus is (busDelay).
 
-   Settings > Display > Timetable overlay switches on:
-
-   - A departure board at each place: one row per running route and stop of
-     the place, "1 Madison 47 49" -- route number, direction (the place of
-     the next anchor on the route), the next scheduled departure and, when it
-     differs, the expected one, the scheduled time struck out, red when the
-     bus is late and amber when it is early (as its label). Times are
-     minutes past the hour, as on the clock. A scheduled departure that no bus
-     will serve (the anchors' midpoint-and-snap regulation skipped it) shows
-     "Cancelled" until the next departure actually served from that stop.
-   - A label at each bus: "0" on time, "+2" late or "\u22121" early, in whole
-     minutes against the bus's own timetable trip (each shown minute holds
-     until the value is 0.2 min past the rounding border): between stops its arrival
-     at the next one, at a stop its departure.
+   A place's board shows under its name while the mouse is on the name, and
+   stays after a click or a tap on it, until the next one or one on the board
+   itself. The schematic view shows no boards. A mouse resting on
+   a stop, or a finger held on one, shows it too, for as long. It has as many
+   rows as departures are scheduled at the place in half an hour, four at
+   most: the next ones expected, soonest first, "1 Madison 5min" -- route
+   number, direction (the place of the next anchor on the route) and the
+   whole minutes until the bus is expected to leave, live; "due" in the last
+   one, and no row without a live time.
 
    Which trip a bus is on is the simulation's own identity
    (lastScheduledDepartureAbs, carried stop to stop; latched at an anchor).
@@ -26,12 +22,8 @@
 (function() {
   "use strict";
   const SVG_NS = "http://www.w3.org/2000/svg";
-  const SETTING = "timetableOverlay", REFRESH_MS = 400, SAME = 0.05;
+  const REFRESH_MS = 400, SAME = 0.05;
 
-  function enabled() {
-    try { return !!(window.GoodServiceProgress && window.GoodServiceProgress.setting(SETTING)); } catch (e) { return false; }
-  }
-  function minute(abs) { return String(((Math.round(abs) % 60) + 60) % 60).padStart(2, "0"); }
   function anchorsOf(r) {
     return [r.route.displayAnchor1, r.route.displayAnchor2].filter(function(s, i, a) { return s && a.indexOf(s) === i; });
   }
@@ -98,14 +90,14 @@
   // pick for its forecast arrival; elsewhere the trip carries on from its
   // last departure and may leave early.
   // Claims are kept for one refresh: a stop beyond an anchor reuses the
-  // anchor's claim, and the bus labels reuse the boards'.
+  // anchor's claim, and a bus's delay reuses the boards'.
   let claimMemo = new Map();
   function busClaim(r, rc, bs, stop, nowAbs) {
     let byStop = claimMemo.get(bs);
     if (!byStop) claimMemo.set(bs, byStop = new Map());
     const key = (stop || "") + "@" + nowAbs;
-    // A claim that leads back to itself (buses on either side of two
-    // timing stops) is left out of the loop, not computed twice.
+    // A guard only: a claim does not lead back to itself
+    // (anchorLastDeparture).
     if (byStop.has(key)) return byStop.get(key) === PENDING ? null : byStop.get(key);
     byStop.set(key, PENDING);
     const c = computeClaim(r, rc, bs, stop, nowAbs);
@@ -125,6 +117,13 @@
     const mine = (r.busStates || []).indexOf(bs);
     (r.busStates || []).forEach(function(o, i) {
       if (o === bs) return;
+      // A bus that cannot be ready by then, even holding nowhere, is not
+      // ahead, and its claims are not asked for. So a claim asks only for
+      // earlier ones and never leads back to itself; asked for, the loop was
+      // cut at whichever bus was asked about first, and one bus had two
+      // trips at one moment (DECISIONS.md 2026-12-29).
+      const v = o.transition ? null : anchorVisit(r, o, stop, nowAbs);
+      if (!v || v.readyAbs > readyAbs + 1e-9) return;
       const t = anchorReady(r, rc, o, stop, nowAbs);
       if (!Number.isFinite(t) || t > readyAbs + 1e-9 || (Math.abs(t - readyAbs) <= 1e-9 && i > mine)) return;
       // The bus immediately ahead: latest ready, and on a tie the higher
@@ -139,15 +138,26 @@
   }
   // When the bus is ready to leave an anchor (before holding for its slot).
   let readyMemo = new Map();
-  function anchorReady(r, rc, bs, stop, nowAbs) {
+  function readyMemoOf(bs) {
     let byStop = readyMemo.get(bs);
     if (!byStop) readyMemo.set(bs, byStop = new Map());
+    return byStop;
+  }
+  // Its visit there, worked out once: every other bus's claim asks for it,
+  // and it goes through all the route's stops (review of #636).
+  function anchorVisit(r, bs, stop, nowAbs) {
+    const memo = readyMemoOf(bs), key = "visit " + stop + "@" + nowAbs;
+    if (!memo.has(key)) memo.set(key, nextVisit(r, bs, stop, nowAbs));
+    return memo.get(key);
+  }
+  function anchorReady(r, rc, bs, stop, nowAbs) {
+    const byStop = readyMemoOf(bs);
     const key = stop + "@" + nowAbs;
     if (byStop.has(key)) return byStop.get(key) === PENDING ? NaN : byStop.get(key);
     byStop.set(key, PENDING);
     let t = NaN;
     if (!bs.transition) {
-      const visit = nextVisit(r, bs, stop, nowAbs);
+      const visit = anchorVisit(r, bs, stop, nowAbs);
       if (visit && visit.stop === stop) {
         if (!visit.via) t = visit.readyAbs;
         else {
@@ -172,16 +182,16 @@
       if (!at) return null;
       const ready = visit.readyAbs + (at.expected - visit.via.readyAbs);
       if (isAnchor) {
-        sched = anchorDepartureTarget(r.route, r.buses, visit.stop, ready,
-          anchorLastDeparture(r, rc, bs, visit.stop, ready, nowAbs), bs, r.busStates, nowAbs);
+        sched = midpointSnappedAnchorDeparture(r.route, r.buses, visit.stop, ready,
+          anchorLastDeparture(r, rc, bs, visit.stop, ready, nowAbs));
         return Number.isFinite(sched) ? { stop: visit.stop, sched: sched, expected: Math.max(sched, ready) } : null;
       }
       return { stop: visit.stop, sched: at.sched + scheduledDepartureDelta(rc, visit.via.stop, visit.stop), expected: ready };
     }
     if (isAnchor) {
       if (visit.here && bs.dwellIsPrimary && Number.isFinite(bs.dwellRegulationTargetAbs)) sched = bs.dwellRegulationTargetAbs;
-      else sched = anchorDepartureTarget(r.route, r.buses, visit.stop, visit.readyAbs,
-        anchorLastDeparture(r, rc, bs, visit.stop, visit.readyAbs, nowAbs), bs, r.busStates, nowAbs);
+      else sched = midpointSnappedAnchorDeparture(r.route, r.buses, visit.stop, visit.readyAbs,
+        anchorLastDeparture(r, rc, bs, visit.stop, visit.readyAbs, nowAbs));
     } else {
       sched = propagatedBusScheduledDeparture(bs, rc, visit.stop);
       // Its last departure was from here: this visit is a lap later.
@@ -275,44 +285,17 @@
     if (!Number.isFinite(shown)) return Math.round(value);
     return Math.abs(value - shown) < 0.5 + HOLD_MIN ? shown : Math.round(value);
   }
-  // Signed minutes, as operators write them (owner, 2026-11-30: "Delayed 2"
-  // was too long): +2 late, \u22121 early, 0 on time.
-  function delayText(m) {
-    if (m === null) return null;
-    return m === 0 ? ["0", "ok"] : m > 0 ? ["+" + m, "late"] : ["\u2212" + (-m), "early"];
-  }
-
   // ---- Departure boards --------------------------------------------------
-  // Per route (the player's route object, so a level load -- which numbers
-  // routes from 0 again on maps that reuse stop IDs -- starts clean; review
-  // of #391): the last departure seen from each stop {sched, actual}, and
-  // the cancelled slot shown there {sched, sig}.
-  const history = new WeakMap();
-  // An edit keeps the route object and swaps its inner route
-  // (maps/route-drag-edit.js): the edited route starts clean too (review of
-  // #391). Departures arrive with the timetable's copy of the route, which
-  // may be a different object, so the history is not keyed by it.
-  function historyOf(r) {
-    let h = history.get(r);
-    if (!h || h.route !== r.route) history.set(r, h = { route: r.route, departed: {}, cancelled: {}, shown: {} });
-    return h;
-  }
-  function noteDeparture(rc, stop, actualAbs, sched) {
-    if (!rc || !rc.route || !Number.isFinite(sched)) return;
-    const r = routes.find(function(x) { return x.route && x.route.id === rc.route.id; });
-    if (!r) return;
-    const departed = historyOf(r).departed, was = departed[stop];
-    if (!was || sched >= was.sched - 1e-9) departed[stop] = { sched: sched, actual: actualAbs };
-  }
-
-  function slotAfter(slots, afterAbs) {
-    let best = null;
-    slots.forEach(function(t) {
-      const phase = mod(t, 60);
-      const abs = afterAbs + mod(phase - mod(afterAbs, 60) - 1e-6, 60) + 1e-6;
-      if (best === null || abs < best) best = abs;
-    });
-    return best;
+  // The departures shown at each stop, with their minutes, per route: the
+  // player's route object, so a level load -- which numbers routes from 0
+  // again on maps that reuse stop IDs -- starts clean. An edit keeps the
+  // route object and swaps its inner route (maps/route-drag-edit.js): the
+  // edited route starts clean too (review of #391).
+  const shownAt = new WeakMap();
+  function shownOf(r) {
+    let h = shownAt.get(r);
+    if (!h || h.route !== r.route) shownAt.set(r, h = { route: r.route, stops: {} });
+    return h.stops;
   }
 
   // What every board needs from a running route, worked out once per
@@ -336,76 +319,93 @@
           if (anchors.indexOf(s) >= 0) toward = s;
         }
         const tp = toward && placeOf[toward];
-        const slots = dispatchTimesAtStop(rc, stop);
-        stops[stop] = { dir: tp ? (placeName(tp) || compactPlaceId(tp)) : "", slots: slots,
-          sig: rc.frequency + "|" + slots.map(function(t) { return mod(t, 60).toFixed(3); }).join(",") };
+        stops[stop] = { dir: tp ? (placeName(tp) || compactPlaceId(tp)) : "" };
       });
-      list.push({ r: r, rc: rc, stops: stops, num: routeNumberOf(r) });
+      list.push({ r: r, rc: rc, stops: stops, num: routeNumberOf(r), path: tilePathKey(r.route.tileSeq) });
     });
     infoMemo = { at: nowAbs, list: list };
     return list;
   }
 
+  // The departures expected from a stop in the next BOARD_MIN minutes: each
+  // bus's next one, and the later ones of the same bus while its loop is that
+  // short. A bus a lap on is a loop later, less late by the layover it can
+  // use up on the way.
+  const BOARD_ROWS = 4, BOARD_MIN = 30;  // so the longest wait shown is 29min
+  function stopDepartures(r, rc, stop, nowAbs) {
+    const next = [], later = [], loop = roundTripTime(rc), spare = totalLayoverMinutes(rc);
+    (r.busStates || []).forEach(function(bs) {
+      const c = busClaim(r, rc, bs, stop, nowAbs);
+      if (!c || !Number.isFinite(c.expected)) return;
+      next.push({ sched: c.sched, expected: c.expected });
+      let sched = c.sched, late = c.expected - c.sched;
+      while (loop > 0 && sched + loop + late <= nowAbs + BOARD_MIN + loop) {
+        sched += loop; late = late > 0 ? Math.max(0, late - spare) : late;
+        later.push({ sched: sched, expected: sched + late });
+      }
+    });
+    // One row a trip, a bus's own forecast before another's a lap on.
+    const out = [];
+    next.sort(function(a, b) { return a.expected - b.expected; }).concat(later).forEach(function(d) {
+      if (!out.some(function(o) { return Math.abs(o.sched - d.sched) < SAME; })) out.push(d);
+    });
+    return out;
+  }
+  // How many rows a place's board has: the departures scheduled there in half
+  // an hour, over all its routes and stops, rounded up, four at most (owner,
+  // 2026-12-27).
+  function boardSize(place, nowAbs) {
+    let n = 0;
+    routeInfo(nowAbs).forEach(function(info) {
+      ((GRAPH.places && GRAPH.places[place]) || []).forEach(function(stop) { if (info.stops[stop]) n += info.rc.frequency * BOARD_MIN / 60; });
+    });
+    return Math.min(BOARD_ROWS, Math.max(1, Math.ceil(n - 1e-9)));
+  }
+  // A place's board: every departure expected in the next half hour, soonest
+  // first, as many as fit (owner, 2026-12-27).
   function boardRows(place, nowAbs) {
     const stops = (GRAPH.places && GRAPH.places[place]) || [];
     const rows = [];
     routeInfo(nowAbs).forEach(function(info) {
-      const r = info.r, rc = info.rc;
+      const r = info.r;
       stops.forEach(function(stop) {
         const at = info.stops[stop];
         if (!at) return;
-        const claims = [];
-        let complete = true;
-        (r.busStates || []).forEach(function(bs) {
-          const c = busClaim(r, rc, bs, stop, nowAbs);
-          if (c) claims.push(c); else complete = false;
+        // Whole minutes left, 0 in the last one. Each holds
+        // (steadyRound), per trip, so that a forecast at the border of two does
+        // not make them blink.
+        const shown = shownOf(r), was = shown[stop] || [];
+        shown[stop] = stopDepartures(r, info.rc, stop, nowAbs).map(function(d) {
+          const had = was.find(function(w) { return Math.abs(w.sched - d.sched) < SAME; });
+          return { route: r, num: info.num, dir: at.dir, sched: d.sched, expected: d.expected,
+            minutes: Math.max(0, steadyRound(had ? had.minutes : null, d.expected - nowAbs - 0.5)) };
         });
-        claims.sort(function(a, b) { return a.sched - b.sched; });
-        const hist = historyOf(r), last = hist.departed[stop], cancelledSlots = hist.cancelled;
-        const base = { route: r, num: info.num, color: r.color, dir: at.dir };
-        const next = claims[0];
-        // A slot after the last departure and before the next bus's trip
-        // that no bus serves is cancelled (only the latest such is shown).
-        // Once cancelled it stays on until a departure is actually served
-        // from this stop (owner, 2026-11-29), whatever later forecasts say,
-        // unless a bus's trip is that very slot after all, or the timetable
-        // changes.
-        const key = stop, sig = at.sig;
-        if (last && next && complete) {
-          let cancelled = null;
-          for (let t = slotAfter(at.slots, last.sched + SAME); t !== null && t < next.sched - SAME; t = slotAfter(at.slots, t + SAME)) {
-            if (!claims.some(function(c) { return Math.abs(c.sched - t) < SAME; })) cancelled = t;
-          }
-          if (cancelled !== null && (!cancelledSlots[key] || cancelled > cancelledSlots[key].sched))
-            cancelledSlots[key] = { sched: cancelled, sig: sig };
-        }
-        const held = cancelledSlots[key];
-        if (held && (held.sig !== sig || (last && last.sched >= held.sched - SAME) ||
-            claims.some(function(c) { return Math.abs(c.sched - held.sched) < SAME; }))) delete cancelledSlots[key];
-        else if (held) rows.push(Object.assign({ sched: held.sched, cancelled: true }, base));
-        if (next) {
-          // The expected minute holds like the bus labels, per trip.
-          const was = hist.shown[stop], same = was && Math.abs(was.sched - next.sched) < SAME;
-          const minuteShown = steadyRound(same ? was.minute : null, next.expected);
-          hist.shown[stop] = { sched: next.sched, minute: minuteShown };
-          rows.push(Object.assign({ sched: next.sched, expected: minuteShown }, base));
-        }
-        else {
-          const t = slotAfter(at.slots, nowAbs);
-          if (t !== null) rows.push(Object.assign({ sched: t, expected: null }, base));
-        }
+        shown[stop].forEach(function(row) { if (row.minutes < BOARD_MIN) rows.push(row); });
       });
     });
-    // Soonest first by expected departure (owner, 2026-11-30): the shown
-    // expected minute, else the scheduled time (a cancelled slot, or a trip
-    // not yet forecast); ties by schedule, then route.
-    rows.forEach(function(row) { row.when = !row.cancelled && Number.isFinite(row.expected) ? row.expected : row.sched; });
-    rows.sort(function(a, b) { return a.when - b.when || a.sched - b.sched || a.num - b.num || (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0); });
-    return rows;
+    // Soonest first (owner, 2026-11-30), as shown; ties by trip, then route.
+    rows.sort(function(a, b) { return a.minutes - b.minutes || a.sched - b.sched || a.num - b.num || (a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0); });
+    return rows.slice(0, boardSize(place, nowAbs));
   }
+  // The running routes that stop at a place, with their buses, as text; ""
+  // for none. A served place's board is dark while nothing is due.
+  function placeRoutes(place, nowAbs) {
+    return routeInfo(nowAbs).filter(function(info) { return (GRAPH.places[place] || []).some(function(stop) { return !!info.stops[stop]; }); })
+      .map(function(info) { return [info.r.id, info.num, info.r.buses, stopsOn(info.r.route).join(" "), anchorsOf(info.r).join(" "), info.path, info.rc.frequency, info.rc.offset, info.rc.layoverFraction].join(":"); }).join("|");
+  }
+  // Whether a route with buses stops there, its timetable worked out or not.
+  function placeHasBuses(place) {
+    return routes.some(function(r) {
+      return r.buses > 0 && !r.retiring && r.route && stopsOn(r.route).some(function(s) { return (GRAPH.places[place] || []).indexOf(s) >= 0; });
+    });
+  }
+  // A board takes in new forecasts at most every 20 game seconds, each board
+  // at its own moment (owner, 2026-12-27). Not waiting for that: an edit or a
+  // new timetable of a route that stops there (placeRoutes).
+  const BOARD_EVERY = 20 / 60;
 
   let layer = null;
-  const boards = new Map();  // place -> {g, sig}
+  const boards = new Map();  // place -> {g, sig, rows, count, served, at, spot}
   function ensureLayer() {
     const wrap = document.getElementById("mapWrap"), map = document.getElementById("map");
     if (!wrap || !map) return null;
@@ -422,7 +422,14 @@
       sync();
       new MutationObserver(sync).observe(map, { attributes: true, attributeFilter: ["viewBox", "preserveAspectRatio"] });
     }
-    if (layer.parentNode !== wrap) wrap.appendChild(layer);
+    if (layer.parentNode !== wrap) {
+      const top = document.getElementById("mapDynamicTop");
+      wrap.insertBefore(layer, top && top.parentNode === wrap ? top.nextSibling : null);
+      // The camera sizes a new layer once this code has run (its observer in
+      // maps/map-view-controls.js): the board is placed again then, before
+      // it is painted.
+      Promise.resolve().then(function() { boards.forEach(function(b) { b.spot = null; }); refresh(); });
+    }
     return layer;
   }
   function textSize() {
@@ -430,28 +437,51 @@
     const v = map && parseFloat(map.style.getPropertyValue("--map-text-user-size"));
     return v > 0 ? v : 9;
   }
-  // Where a place's board goes: centred under its stops, below the place
-  // name (drawn at their centre by maps/index.js).
-  function boardAnchor(place, size) {
+  // A place's name as drawn (maps/index.js, lifted by maps/map-labels.js), or
+  // null while the names are hidden.
+  function nameLabels() { return Array.from(document.querySelectorAll("#mapLabels .place-centre-label")); }
+  function nameRect(label) {
+    const r = label && label.getBoundingClientRect();
+    return r && r.width > 0 && r.height > 0 ? r : null;
+  }
+  // The name's box on screen; while the names are hidden, the middle of the
+  // place's stops.
+  function anchorRect(place) {
+    const r = nameRect(nameLabels().find(function(t) { return t.dataset.place === place; }));
+    if (r) return { x0: r.left, y0: r.top, x1: r.right, y1: r.bottom };
+    const m = layer.getScreenCTM();
     const rects = ((GRAPH.places && GRAPH.places[place]) || []).map(function(s) { return stopFootprintRect(s); }).filter(Boolean);
-    if (!rects.length) return null;
-    const cx = rects.reduce(function(a, r) { return a + r.cx; }, 0) / rects.length;
-    const cy = rects.reduce(function(a, r) { return a + r.cy; }, 0) / rects.length;
-    const under = rects.filter(function(r) { return Math.abs(r.cx - cx) <= r.w / 2 && Math.abs(r.cy - cy) <= r.h / 2; });
-    const nameY = under.length ? Math.max.apply(null, under.map(function(r) { return r.cy + r.h / 2; })) + 4 : cy;
-    return { x: cx, y: nameY + size * 0.9 };
+    if (!m || !rects.length) return null;
+    const x = m.e + m.a * rects.reduce(function(a, q) { return a + q.cx; }, 0) / rects.length;
+    const y = m.f + m.d * rects.reduce(function(a, q) { return a + q.cy; }, 0) / rects.length;
+    return { x0: x, y0: y, x1: x, y1: y };
+  }
+  // Boards are drawn as the LED matrix displays at bus stops (owner,
+  // 2026-12-26): everything sits on one grid of lamps, in one colour. The
+  // proportions and spacing are a London bus shelter's (its margins and column
+  // gaps cut by half: owner, "make them smaller"), the letters that
+  // display's reshaped after the game's typeface, a lamp a tenth of the
+  // font size (tools/led-font.py).
+  const LAMPS_EM = 10, BOARD_FONT = "'LED Matrix',var(--mono)";
+  const AMBER = "#ffb000";
+  // Device pixels per map unit, or NaN before the map has a camera.
+  function devicePx() {
+    return (typeof window.mapScreenScale === "function" ? window.mapScreenScale() : NaN) * (window.devicePixelRatio || 1);
+  }
+  // One lamp in map units, a whole number of device pixels so that the lamps
+  // are even; on a denser screen, where it does not show, a quarter's, but no
+  // more than the whole number for the size they had (1.5x: they grew).
+  function lampSize(size) {
+    const px = devicePx(), lamp = size * 0.084, step = window.devicePixelRatio > 1 ? 4 : 1;
+    return px > 0 ? Math.max(1, Math.min(Math.round(size * 0.095 * px), Math.round(lamp * px * step) / step)) / px : lamp;
   }
   // Text widths from a canvas, in the board's font: asking the SVG text for
   // its length forced a layout of the whole page on each redraw.
-  let measureCtx = null, family = null;
+  let measureCtx = null;
   function textWidth(t, size) {
-    if (!measureCtx) {
-      measureCtx = document.createElement("canvas").getContext("2d");
-      family = getComputedStyle(document.documentElement).getPropertyValue("--mono").trim() || "Oxanium, sans-serif";
-    }
-    const weight = /db-num|db-expected|db-cancelled/.test(t.getAttribute("class") || "") ? 700 : 400;
-    measureCtx.font = weight + " " + size + "px " + family;
-    return measureCtx.measureText(t.textContent).width;
+    if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d");
+    measureCtx.font = size + "px 'LED Matrix',Oxanium,sans-serif";
+    return measureCtx.measureText(t).width;
   }
   function svgText(parent, x, y, text, cls) {
     const t = document.createElementNS(SVG_NS, "text");
@@ -462,174 +492,228 @@
     parent.appendChild(t);
     return t;
   }
-  // The direction column's width, in text sizes: about seven characters.
-  const DIR_EMS = 4.6;
-  function cellWidth(sample, cls, size) {
-    const probe = document.createElementNS(SVG_NS, "text");
-    probe.setAttribute("class", cls);
-    probe.textContent = sample;
-    return textWidth(probe, size);
+  // The columns, the same on every board of the map (owner, 2026-12-14):
+  // route (one digit while no route's number has two), direction (as wide as
+  // the longest one in use, so none is cut) and the minutes. Numbers
+  // are right-aligned. All in lamps, without the last letter's dark column.
+  const CAP_LAMPS = 7, ROW_LAMPS = 10, GAP_LAMPS = 4;
+  const SHADOW = [1.2, 2.4];  // lamps
+  const FRAME = 1, PAD_SIDE = 3, PAD_TOP = 2, PAD_BOTTOM = 3;  // the pads with the frame in them
+  // The display as an object (owner, 2026-12-27: "like in a real world, not
+  // drawn in MS Paint"): a metal case, a screen set into it with its unlit
+  // lamps just visible, lit lamps that glow, a sheen on the glass and a soft
+  // shadow. Gradients and the lamps' pattern are the layer's, shared by all.
+  function ensureLooks(lamp) {
+    let defs = layer.querySelector("defs");
+    if (!defs) {
+      defs = document.createElementNS(SVG_NS, "defs");
+      defs.innerHTML =
+        '<linearGradient id="dbCase" x2="0" y2="1"><stop offset="0" stop-color="#6d7370"/><stop offset=".12" stop-color="#3d4240"/><stop offset="1" stop-color="#1c1f1e"/></linearGradient>' +
+        '<linearGradient id="dbScreen" x2="0" y2="1"><stop offset="0" stop-color="#020202"/><stop offset=".25" stop-color="#0d0a06"/><stop offset="1" stop-color="#120e08"/></linearGradient>' +
+        '<linearGradient id="dbGlass" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".17"/><stop offset=".42" stop-color="#fff" stop-opacity=".05"/><stop offset=".43" stop-color="#fff" stop-opacity="0"/></linearGradient>' +
+        '<pattern id="dbUnlit" patternUnits="userSpaceOnUse"><circle fill="#ffb000" fill-opacity=".13"/></pattern>';
+      layer.insertBefore(defs, layer.firstChild);
+    }
+    const pattern = defs.querySelector("pattern"), dot = pattern.firstChild;
+    if (pattern.getAttribute("width") === String(lamp)) return;
+    pattern.setAttribute("width", lamp); pattern.setAttribute("height", lamp);
+    dot.setAttribute("cx", lamp / 2); dot.setAttribute("cy", lamp / 2); dot.setAttribute("r", lamp * 0.36);
   }
-  // Text wider than its cell: clipped to the cell, and moved to its end and
-  // back again, pausing at each end (none with reduced motion).
-  function reducedMotion() {
-    try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
-    catch (_) { return false; }
+  function svgRect(parent, x, y, w, h, r, cls) {
+    const el = document.createElementNS(SVG_NS, "rect");
+    [["x", x], ["y", y], ["width", w], ["height", h], ["rx", r]].forEach(function(a) { el.setAttribute(a[0], a[1].toFixed(2)); });
+    el.setAttribute("class", cls);
+    parent.appendChild(el);
+    return el;
   }
-  let clipSeq = 0;
-  function scrollInCell(g, t, x, w, over, size, lineH) {
-    const id = "db-clip-" + (++clipSeq);
-    const clip = document.createElementNS(SVG_NS, "clipPath");
-    clip.setAttribute("id", id);
-    const r = document.createElementNS(SVG_NS, "rect");
-    const y = parseFloat(t.getAttribute("y")) - lineH * 0.8;
-    r.setAttribute("x", x.toFixed(2)); r.setAttribute("y", y.toFixed(2));
-    r.setAttribute("width", w.toFixed(2)); r.setAttribute("height", lineH.toFixed(2));
-    clip.appendChild(r);
-    g.appendChild(clip);
-    const cell = document.createElementNS(SVG_NS, "g");
-    cell.setAttribute("clip-path", "url(#" + id + ")");
-    t.parentNode.insertBefore(cell, t);
-    cell.appendChild(t);
-    t.classList.add("db-scroll");
-    t.style.setProperty("--db-shift", (-over).toFixed(2) + "px");
-    // About two characters a second, plus the pauses.
-    t.style.animationDuration = (2 + over / size).toFixed(2) + "s";
+  function columnLamps(nowAbs) {
+    const lamps = function(text) { return Math.round(textWidth(text, LAMPS_EM)) - 1; };
+    return [
+      lamps(routes.some(function(r) { return routeNumberOf(r) > 9; }) ? "00" : "0"),
+      Math.max.apply(null, [0].concat(routeInfo(nowAbs).reduce(function(all, info) {
+        Object.keys(info.stops).forEach(function(stop) { const d = info.stops[stop].dir; if (all.indexOf(d) < 0) all.push(d); });
+        return all;
+      }, []).map(lamps))),
+      lamps("00min")
+    ];
   }
-  function drawBoard(place, rows, size) {
-    const at = boardAnchor(place, size);
-    if (!at) return null;
+  function drawBoard(place, rows, count, size, cols) {
     const g = document.createElementNS(SVG_NS, "g");
     g.setAttribute("class", "departure-board");
     g.dataset.place = place;
-    const bg = document.createElementNS(SVG_NS, "rect");
-    g.appendChild(bg);
-    layer.appendChild(g);
-    const lineH = size * 1.25, pad = size * 0.4, gap = size * 0.6;
-    // Fixed columns, the same on every board (owner, 2026-12-14): route,
-    // direction, scheduled, actual. The actual time is always in the last
-    // column: on time, the time alone is there; late, the scheduled time is
-    // struck out beside it; "Cancelled" is there too. Text wider than its
-    // cell scrolls within it.
-    const widths = [cellWidth("00", "db-num", size), size * DIR_EMS, cellWidth("00", "db-time", size), cellWidth("00", "db-time db-expected", size)];
-    const xs = [pad];
-    for (let c = 1; c < widths.length; c++) xs.push(xs[c - 1] + widths[c - 1] + gap);
-    const cols = [[], [], [], []];
-    rows.forEach(function(row, i) {
-      const y = pad + (i + 0.8) * lineH;
-      const num = svgText(g, 0, y, String(row.num), "db-num");
-      num.style.fill = row.color;
-      cols[0].push(num);
-      cols[1].push(svgText(g, 0, y, row.dir, "db-dir"));
-      const late = row.cancelled || (row.expected !== null && minute(row.expected) !== minute(row.sched));
-      if (row.cancelled) {
-        cols[2].push(svgText(g, 0, y, minute(row.sched), "db-time"));
-        cols[3].push(svgText(g, 0, y, "Cancelled", "db-cancelled"));
-      } else if (late) {
-        cols[2].push(svgText(g, 0, y, minute(row.sched), "db-time db-struck"));
-        // Late in red, early in amber, as the bus labels (owner, 2026-12-26:
-        // a bus 15 late past the hour, "53 08", read as 45 early in red).
-        cols[3].push(svgText(g, 0, y, minute(row.expected), "db-time db-expected" + (row.expected < row.sched ? " db-early" : "")));
-      } else cols[3].push(svgText(g, 0, y, minute(row.sched), "db-time"));
+    const lamp = lampSize(size), text = lamp * LAMPS_EM;
+    g.style.fontSize = text + "px";
+    // Lamps under two and a half device pixels touch: a gap there only dims them.
+    if (lamp * devicePx() < 2.4) g.setAttribute("class", "departure-board db-solid");
+    ensureLooks(lamp);
+    const bubbles = document.getElementById("passengerPatience");  // always above the boards
+    layer.insertBefore(g, bubbles && bubbles.parentNode === layer ? bubbles : null);
+    const dirX = PAD_SIDE + cols[0] + GAP_LAMPS, right = dirX + cols[1] + GAP_LAMPS + cols[2];
+    const width = lamp * (right + PAD_SIDE), height = lamp * ((count - 1) * ROW_LAMPS + CAP_LAMPS + PAD_TOP + PAD_BOTTOM);
+    // The shadow falls as the buildings' do; three soft steps, no filter.
+    [2.4, 1.4, 0.5].forEach(function(grow) {
+      svgRect(g, lamp * (SHADOW[0] - grow), lamp * (SHADOW[1] - grow), width + 2 * lamp * grow, height + 2 * lamp * grow, lamp * (1 + grow), "db-shadow");
     });
-    // With reduced motion nothing scrolls, so a column widens to its
-    // longest text instead ("Cancelled" stays readable).
-    if (reducedMotion()) {
-      cols.forEach(function(col, c) {
-        col.forEach(function(t) { widths[c] = Math.max(widths[c], textWidth(t, size)); });
-      });
-      for (let c = 1; c < widths.length; c++) xs[c] = xs[c - 1] + widths[c - 1] + gap;
-    }
-    cols.forEach(function(col, c) {
-      col.forEach(function(t) {
-        t.setAttribute("x", xs[c].toFixed(2));
-        const over = textWidth(t, size) - widths[c];
-        if (over > 0.5) scrollInCell(g, t, xs[c], widths[c], over, size, lineH);
-      });
+    svgRect(g, 0, 0, width, height, lamp, "db-case");
+    const f = lamp * FRAME, screen = [f, f, width - 2 * f, height - 2 * f, 0];
+    svgRect.apply(null, [g].concat(screen, "db-screen"));
+    if (lamp * devicePx() >= 1.7) svgRect.apply(null, [g].concat(screen, "db-unlit"));
+    const lit = document.createElementNS(SVG_NS, "g");
+    lit.setAttribute("class", "db-lit");
+    lit.id = "dbLit" + place;
+    const halo = document.createElementNS(SVG_NS, "use");
+    halo.setAttribute("href", "#" + lit.id);
+    halo.setAttribute("class", "db-halo");
+    halo.style.filter = "blur(" + (lamp * 1.2).toFixed(2) + "px)";
+    g.appendChild(halo);
+    g.appendChild(lit);
+    if (!rows) svgText(lit, lamp * PAD_SIDE, lamp * (PAD_TOP + CAP_LAMPS), "No buses", "db-dir");
+    else rows.forEach(function(row, i) {
+      const y = lamp * (PAD_TOP + CAP_LAMPS + i * ROW_LAMPS), left = row.minutes === 0 ? "due" : row.minutes + "min";
+      svgText(lit, lamp * (PAD_SIDE + cols[0] + 1) - textWidth(String(row.num), text), y, String(row.num), "db-num");
+      svgText(lit, lamp * dirX, y, row.dir, "db-dir");
+      svgText(lit, lamp * (right + 1) - textWidth(left, text), y, left, "db-min");
     });
-    const width = xs[3] + widths[3] + pad, height = rows.length * lineH + pad * 1.4;
-    bg.setAttribute("x", "0"); bg.setAttribute("y", "0");
-    bg.setAttribute("width", width.toFixed(2)); bg.setAttribute("height", height.toFixed(2));
-    // Struck-out scheduled times: a drawn line (SVG text decoration is not
-    // drawn by every engine).
-    cols[2].forEach(function(t) {
-      if (!/db-struck/.test(t.getAttribute("class"))) return;
-      const x0 = parseFloat(t.getAttribute("x")), y0 = parseFloat(t.getAttribute("y")) - size * 0.32;
-      const line = document.createElementNS(SVG_NS, "line");
-      line.setAttribute("x1", (x0 - size * 0.1).toFixed(2)); line.setAttribute("x2", (x0 + textWidth(t, size) + size * 0.1).toFixed(2));
-      line.setAttribute("y1", y0.toFixed(2)); line.setAttribute("y2", y0.toFixed(2));
-      line.setAttribute("class", "db-strike");
-      line.setAttribute("stroke-width", (size * 0.09).toFixed(2));
-      g.appendChild(line);
-    });
-    g.setAttribute("transform", "translate(" + (at.x - width / 2).toFixed(2) + "," + at.y.toFixed(2) + ")");
+    svgRect.apply(null, [g].concat(screen, "db-glass"));
+    g.dataset.width = width; g.dataset.height = height;
     return g;
   }
+  // The board's place on the map: beside its name, on the side the label
+  // layout finds clearest (mapBoardSpot in maps/schematic-label-layout.js).
+  // Chosen as it opens and kept, so that a board being read does not jump;
+  // chosen again when the zoom has come to rest or its size changes, when its
+  // name has moved off or under it, and while it is pointed at when a panel
+  // covers it (the score box grows with its notices) or it is off screen.
+  // A kept board whose name is out of sight goes out of sight with it (owner,
+  // 2026-12-29): brought in, it lay at the map's edge beside nothing. One
+  // pointed at, by its stop, is brought in all the same (`lent`, until the
+  // pointer leaves). Placed out of sight (`away`), it is chosen again if its
+  // name comes back and it is not all in view.
+  // `had` is the place it has: {x, y (map units), scale, w, h, unsure}.
+  function boardPlace(place, g, had, peeked) {
+    const m = layer.getScreenCTM(), name = anchorRect(place);
+    if (!m || !m.a || !m.d || !name) return had || null;
+    const w = Number(g.dataset.width) * m.a, h = Number(g.dataset.height) * m.d;
+    const hidden = outOfSight(name), away = hidden && !peeked;
+    if (had && !(had.lent && !peeked)) {
+      placeBoard(g, had);  // drawn again it is new, and measured below
+      const x = m.e + m.a * had.x, y = m.f + m.d * had.y, near = name.y1 - name.y0;
+      const dx = Math.max(name.x0 - x - w, x - name.x1), dy = Math.max(name.y0 - y - h, y - name.y1);
+      const loose = had.shifted ? Math.abs(name.x0 - had.nameX * m.a - m.e) > near || Math.abs(name.y0 - had.nameY * m.d - m.f) > near : Math.max(dx, dy) < -1 || Math.max(dx, dy) > near;
+      const resized = Math.abs(had.scale / m.a - 1) > 0.001 || Math.abs(had.w - w) > 1 || Math.abs(had.h - h) > 1;
+      const back = had.away && !hidden && !clearOfPanels(g);
+      if (had.away && !hidden && !back) had.away = false;
+      if (!loose && !resized && !back && !(peeked && !clearOfPanels(g))) { had.unsure = null; return had; }
+      // Twice alike before it moves: in the middle of a zoom, or of the labels'
+      // own layout, it waits. A new number of rows does not.
+      const now = [m.a, name.x0, name.y0].map(function(v) { return v.toFixed(2); }).join();
+      if ((loose || back || Math.abs(had.scale / m.a - 1) > 0.001) && had.unsure !== now) { had.unsure = now; return had; }
+    }
+    const others = [];
+    boards.forEach(function(b, q) { const r = q !== place && b.g.querySelector(".db-case").getBoundingClientRect(); if (r) others.push({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom }); });
+    const spot = typeof window.mapBoardSpot === "function" ? window.mapBoardSpot(name, w, h, others, away) : { x: (name.x0 + name.x1 - w) / 2, y: name.y1 + 2, inView: false };
+    // On whole device pixels, counted from the layer's corner.
+    const px = devicePx(), box = (layer.getAttribute("viewBox") || "0 0").split(/[\s,]+/).map(Number);
+    const onPixel = function(v, from) { return px > 0 && Number.isFinite(from) ? from + Math.round((v - from) * px) / px : v; };
+    const at = { x: onPixel((spot.x - m.e) / m.a, box[0]), y: onPixel((spot.y - m.f) / m.d, box[1]), scale: m.a, w: w, h: h,
+      nameX: (name.x0 - m.e) / m.a, nameY: (name.y0 - m.f) / m.d, lent: hidden && peeked, away: away };
+    // No side is on screen: as near as it can be.
+    if (!spot.inView && !away) {
+      const move = keepInView(g, at);
+      if (move && (peeked || !had)) { at.x = onPixel(at.x + move[0], box[0]); at.y = onPixel(at.y + move[1], box[1]); at.shifted = true; }
+    }
+    return at;
+  }
+  function placeBoard(g, at) {
+    const t = "translate(" + at.x.toFixed(3) + "," + at.y.toFixed(3) + ")";
+    if (g.getAttribute("transform") !== t) g.setAttribute("transform", t);
+  }
+
+  // The schematic view, and the zoom blend from where the map takes its look.
+  function inSchematic() { return typeof window.schematicDragLook === "function" && !!window.schematicDragLook(); }
 
   // ---- Refresh ----------------------------------------------------------
-  const busTags = new WeakMap();  // bus state -> {g, text, cls}
-  let on = false, timer = null;
-  // With the overlay off, one place's board while the pointer rests on one
-  // of its stops, or a finger holds one (owner's bucket list 2026-12, item
-  // 17): see bindPeek.
-  let peekPlace = null;
+  let timer = null;
+  // The place whose name, or stop, the pointer is on (bindPeek), and those
+  // whose names were tapped.
+  let peekPlace = null, peekByName = false, pinnedOn = null;
+  const pinned = new Set();
   function refresh() {
-    const nowOn = enabled();
-    if (nowOn !== on) { on = nowOn; syncButton(); }
-    const only = on ? null : peekPlace;
-    if (!on && !only) { clear(); return; }
+    if (typeof GRAPH === "undefined" || !GRAPH || !GRAPH.places) return;
+    if (pinnedOn !== GRAPH) { pinned.clear(); pinnedOn = GRAPH; }  // another map
+    // Only its name closes a kept board: while the names are hidden it is too.
+    const wrap = document.getElementById("mapWrap"), kept = wrap && wrap.classList.contains("map-labels-off") ? new Set() : pinned;
+    // None in the schematic view; the kept ones are back with the realistic one.
+    if (inSchematic() || (!peekPlace && !kept.size)) { clear(); return; }
     claimMemo = new Map(); readyMemo = new Map(); memoAt = null;
     // The clock stands still while paused, so it cannot tell a route edit
     // apart: work routes out afresh on each refresh (review of #391).
     infoMemo = { at: null, list: null };
     let nowAbs;
     try { nowAbs = simClockAbsoluteMinutes(); } catch (e) { return; }
-    if (!ensureLayer() || typeof GRAPH === "undefined" || !GRAPH.places) return;
-    const size = textSize();
-    layer.style.setProperty("--db-size", size + "px");
+    if (!ensureLayer()) return;
+    const size = textSize(), cols = columnLamps(nowAbs);
     const seen = new Set();
-    Object.keys(GRAPH.places).forEach(function(place) {
-      if (only && place !== only) return;
-      const rows = boardRows(place, nowAbs);
-      if (!rows.length) return;
+    // Boards that come due in one refresh would stay together from then on:
+    // a third of them at most, the longest waiting first, the rest next time.
+    const late = Array.from(boards).filter(function(b) { return nowAbs >= b[1].at + BOARD_EVERY; }).sort(function(a, b) { return a[1].at - b[1].at; });
+    const turns = new Set(late.slice(0, Math.ceil(boards.size / 3)).map(function(b) { return b[0]; }));
+    Object.keys(GRAPH.places).forEach(function(place, i, all) {
+      const pin = kept.has(place), peeked = place === peekPlace;
+      if (!pin && !peeked) return;
+      const served = placeRoutes(place, nowAbs), had = boards.get(place);
+      // Only a name asked for says that no bus stops there: a stop pointed at
+      // may be about to start the first route.
+      const none = !served && !placeHasBuses(place);
+      if (!served && !pin && !peekByName) return;
       seen.add(place);
-      const sig = size.toFixed(3) + (reducedMotion() ? "|still" : "") + "|" + JSON.stringify(rows.map(function(r) {
-        return [r.num, r.color, r.dir, minute(r.sched), r.cancelled ? "x" : r.expected === null ? "" : minute(r.expected)];
+      const turn = !had || had.served !== served || nowAbs < had.at || turns.has(place);
+      // Between two timetables the board keeps its height, dark.
+      const rows = none ? null : !served ? [] : turn ? boardRows(place, nowAbs) : had.rows;
+      const count = none ? 1 : !served ? (had ? had.count : 1) : turn ? boardSize(place, nowAbs) : had.count;
+      // A new board's first wait is shortened by its place in the list, so
+      // that the boards do not change together.
+      const at = !had ? nowAbs - BOARD_EVERY * i / all.length : turn ? nowAbs : had.at;
+      const sig = lampSize(size).toFixed(3) + "|" + cols + "|" + count + "|" + JSON.stringify(rows && rows.map(function(r) {
+        return [r.num, r.dir, r.minutes];
       }));
-      const had = boards.get(place);
-      if (had && had.sig === sig && had.g.parentNode === layer) {
-        if (only) keepInView(had.g);
-        else if (had.g.dataset.base !== undefined) { had.g.setAttribute("transform", had.g.dataset.base); delete had.g.dataset.base; }
-        return;
+      let g = had && had.g;
+      if (!had || had.sig !== sig || g.parentNode !== layer) {
+        if (g) g.remove();
+        g = drawBoard(place, rows, count, size, cols);
       }
-      if (had) had.g.remove();
-      const g = drawBoard(place, rows, size);
-      if (g) boards.set(place, { g: g, sig: sig }); else boards.delete(place);
-      if (g && only) keepInView(g);
+      const spot = boardPlace(place, g, had && had.spot, peeked);
+      if (spot) placeBoard(g, spot);
+      boards.set(place, { g: g, sig: sig, rows: rows, count: count, served: served, at: at, spot: spot });
+      // The one pointed at is over the others.
+      if (peeked && g.nextSibling && g.nextSibling.classList.contains("departure-board")) {
+        const bubbles = document.getElementById("passengerPatience");
+        layer.insertBefore(g, bubbles && bubbles.parentNode === layer ? bubbles : null);
+      }
     });
     boards.forEach(function(b, place) { if (!seen.has(place)) { b.g.remove(); boards.delete(place); } });
-    if (!on) return;
-    routes.forEach(function(r) {
-      (r.busStates || []).forEach(function(bs) {
-        let tag = busTags.get(bs);
-        if (!tag) busTags.set(bs, tag = { minutes: null });
-        const delay = busDelay(r, bs, nowAbs);
-        tag.minutes = delay === null ? null : steadyRound(tag.minutes, delay);
-        tag.label = delayText(tag.minutes);
-      });
+  }
+  // How far to move a board, as little as it takes, into the map where no
+  // panel covers it, in map units, or null: under a finger at a stop near the
+  // score box it was hidden (phone, 2026-12-25).
+  const PANELS = ["layoutTopHud", "layoutBottomDock", "layoutBottomFloat", "layoutRightRail", "layoutRailActions"];
+  // A name wholly off the map or under a panel.
+  function outOfSight(name) {
+    const wrap = document.getElementById("mapWrap"), w = wrap && wrap.getBoundingClientRect();
+    if (!w) return false;
+    if (name.x1 <= w.left || name.x0 >= w.right || name.y1 <= w.top || name.y0 >= w.bottom) return true;
+    return PANELS.some(function(id) {
+      const el = document.getElementById(id), p = el && el.getBoundingClientRect();
+      return !!p && p.width > 0 && p.height > 0 && name.x0 >= p.left && name.x1 <= p.right && name.y0 >= p.top && name.y1 <= p.bottom;
     });
   }
-  // A peeked board is moved, as little as it takes, into the map where no
-  // panel covers it: under a finger at a stop near the score box it was
-  // hidden (phone, 2026-12-25). The overlay's own boards stay where they are.
-  const PANELS = ["layoutTopHud", "layoutBottomDock", "layoutBottomFloat", "layoutRightRail"];
-  function keepInView(g) {
-    if (!g.dataset.base) g.dataset.base = g.getAttribute("transform") || "";
-    g.setAttribute("transform", g.dataset.base);
+  function clearOfPanels(g) { return !keepInView(g); }
+  function keepInView(g, at) {
+    if (at) placeBoard(g, at);
     const wrap = document.getElementById("mapWrap"), m = layer.getScreenCTM();
-    if (!wrap || !m || !m.a || !m.d) return;
-    const PAD = 8, w = wrap.getBoundingClientRect(), b = g.getBoundingClientRect();
-    if (!b.width) return;
+    if (!wrap || !m || !m.a || !m.d) return null;
+    const PAD = at ? 8 : 0, w = wrap.getBoundingClientRect(), b = g.getBoundingClientRect();
+    if (!b.width) return null;
     let x = b.left, y = b.top;
     const inside = function(nx, ny) {
       return nx >= w.left + PAD - 0.5 && ny >= w.top + PAD - 0.5 && nx + b.width <= w.right - PAD + 0.5 && ny + b.height <= w.bottom - PAD + 0.5;
@@ -647,119 +731,36 @@
       if (moves.length) { x += moves[0][0]; y += moves[0][1]; }
     });
     const dx = (x - b.left) / m.a, dy = (y - b.top) / m.d;
-    if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01)
-      g.setAttribute("transform", "translate(" + dx.toFixed(2) + "," + dy.toFixed(2) + ") " + g.dataset.base);
+    return Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01 ? [dx, dy] : null;
   }
   function clear() {
     boards.forEach(function(b) { b.g.remove(); });
     boards.clear();
   }
 
-  // Called by the bus renderer for each bus, each frame: the label node to
-  // draw above it, or null. Only its position changes between refreshes.
-  function busLabel(r, bs, pos) {
-    if (!on || r.retiring) return null;
-    const tag = busTags.get(bs);
-    if (!tag || !tag.label) return null;
-    if (!tag.g) {
-      tag.g = document.createElementNS(SVG_NS, "g");
-      tag.g.setAttribute("class", "bus-punctuality");
-      tag.text = document.createElementNS(SVG_NS, "text");
-      tag.g.appendChild(tag.text);
-    }
-    if (tag.shown !== tag.label) {
-      tag.text.textContent = tag.label[0];
-      tag.text.setAttribute("class", "bus-punctuality-" + tag.label[1]);
-      tag.shown = tag.label;
-    }
-    // Clear of the bus body at its heading, plus half a line of text.
-    const len = typeof VEHICLE_LENGTH === "number" ? VEHICLE_LENGTH : 24, wid = typeof VEHICLE_WIDTH === "number" ? VEHICLE_WIDTH : 8;
-    const a = (Number(bs.angle) || 0) * Math.PI / 180;
-    const dyn = document.getElementById("mapDynamic");
-    const font = (dyn && parseFloat(dyn.style.getPropertyValue("--map-text-user-size"))) || 9;
-    const halfHeight = Math.abs(Math.sin(a)) * len / 2 + Math.abs(Math.cos(a)) * wid / 2;
-    // A bus waiting for its time shows the layover clock above it (game file,
-    // same geometry): the label goes beside the clock, not under it.
-    const nowMs = typeof gameClockMs === "function" ? gameClockMs() : 0;
-    const clock = bs.dwelling && bs.dwellIsPrimary && nowMs >= bs.dwellMinUntil &&
-      Number.isFinite(bs.dwellDepartureAtMs) && bs.dwellDepartureAtMs > nowMs;
-    let x = pos.x, y = pos.y - halfHeight - font * 0.55, side = false;
-    if (clock && typeof layoverClockSize === "function") {
-      const scale = typeof window.mapScreenScale === "function" && window.mapScreenScale() > 0 ? window.mapScreenScale() : 1;
-      const size = layoverClockSize(scale), r = size.r, gap = size.gap;
-      x = pos.x + r + gap; y = pos.y - halfHeight - gap - r; side = true;
-    }
-    if (tag.side !== side) {
-      tag.side = side;
-      tag.text.style.textAnchor = side ? "start" : "";
-      tag.text.setAttribute("dominant-baseline", side ? "central" : "auto");
-    }
-    const t = "translate(" + x.toFixed(1) + "," + y.toFixed(1) + ")";
-    if (tag.g.getAttribute("transform") !== t) tag.g.setAttribute("transform", t);
-    return tag.g;
-  }
-
-  function syncButton() {
-    const btn = document.getElementById("timetableOverlayBtn");
-    if (btn) { btn.classList.toggle("active", on); btn.setAttribute("aria-pressed", on ? "true" : "false"); }
-  }
-  function addSwitch() {
-    const display = document.getElementById("settingsDisplay");
-    if (!display || document.getElementById("timetableOverlayBtn")) return;
-    const hint = document.createElement("p");
-    hint.className = "hint";
-    hint.style.marginBottom = "6px";
-    hint.textContent = "Timetable overlay — a departure board at each place, and whether each bus is on time.";
-    const row = document.createElement("div");
-    row.className = "row";
-    row.style.gap = "8px";
-    row.style.marginBottom = "10px";
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.id = "timetableOverlayBtn";
-    btn.className = "action-btn visibility-btn";
-    btn.textContent = "Timetable overlay";
-    btn.onclick = function() {
-      if (window.GoodServiceProgress) window.GoodServiceProgress.saveSetting(SETTING, !enabled());
-      refresh();
-    };
-    row.appendChild(btn);
-    if (typeof window.settingsSwitchRow === "function") {
-      display.appendChild(window.settingsSwitchRow(btn, "Timetable overlay",
-        "A departure board at each place, and whether each bus is on time."));
-    } else {
-      display.appendChild(hint);
-      display.appendChild(row);
-    }
-    syncButton();
-  }
   function addStyle() {
     if (document.getElementById("timetableOverlayStyle")) return;
     const st = document.createElement("style");
     st.id = "timetableOverlayStyle";
+    // Above the traffic lights and layover clocks (#mapDynamicTop, 4 too, and
+    // just before this layer), which showed through the boards (owner,
+    // 2026-12-27); route editing (4, after both) stays on top. The passengers' bubbles
+    // move up here while a board is shown (maps/passenger-patience.js).
     st.textContent =
-      "svg#timetableOverlay{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:3;overflow:visible}" +
-      "svg#timetableOverlay text{font-family:var(--mono);font-size:var(--db-size,9px);fill:var(--text,#f2efe7)}" +
-      "svg#timetableOverlay rect{fill:#111310;fill-opacity:.9;stroke:var(--border,#343a31);stroke-width:.6}" +
-      "svg#timetableOverlay .db-num{font-weight:700}" +
-      "svg#timetableOverlay .db-struck{fill:var(--muted,#a1a69c)}" +
-      "svg#timetableOverlay .db-strike{stroke:var(--muted,#a1a69c)}" +
-      "svg#timetableOverlay .db-expected,svg#timetableOverlay .db-cancelled{fill:var(--bad,#f06e69);font-weight:700}" +
-      "svg#timetableOverlay .db-expected.db-early{fill:var(--accent,#ddb44f)}" +
-      "svg#timetableOverlay clipPath rect{fill:none;stroke:none}" +
-      "svg#timetableOverlay .db-scroll{animation:db-scroll 4s ease-in-out infinite alternate}" +
-      "@keyframes db-scroll{0%,20%{transform:translateX(0)}80%,100%{transform:translateX(var(--db-shift,0px))}}" +
-      "@media (prefers-reduced-motion:reduce){svg#timetableOverlay .db-scroll{animation:none}}" +
-      "#mapDynamic .bus-punctuality text{text-anchor:middle;font-family:var(--sans);font-weight:700;" +
-      "stroke:#111310;stroke-width:.3em;stroke-linejoin:round;paint-order:stroke;pointer-events:none}" +
-      "#mapDynamic .bus-punctuality-ok{fill:var(--good,#7dbb84)}" +
-      "#mapDynamic .bus-punctuality-late{fill:var(--bad,#f06e69)}" +
-      "#mapDynamic .bus-punctuality-early{fill:var(--accent,#ddb44f)}";
+      "svg#timetableOverlay{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:4;overflow:visible}" +
+      // On the board, not its texts: the glow is a copy (use) that only inherits.
+      "svg#timetableOverlay .departure-board{font-family:" + BOARD_FONT + ";font-weight:400;fill:" + AMBER + "}" +
+      "svg#timetableOverlay .db-halo{opacity:.8}" +
+      "svg#timetableOverlay .db-shadow{fill:#000;fill-opacity:.2}" +
+      "svg#timetableOverlay .db-case{fill:url(#dbCase)}svg#timetableOverlay .db-screen{fill:url(#dbScreen)}" +
+      "svg#timetableOverlay .db-unlit{fill:url(#dbUnlit)}svg#timetableOverlay .db-glass{fill:url(#dbGlass)}" +
+      "svg#timetableOverlay .departure-board.db-solid{font-weight:700}" +
+      "#mapWrap.over-place-name>svg,#mapWrap.over-place-name>svg *{cursor:pointer!important}";
     document.head.appendChild(st);
   }
 
   // The boards' forecasts at one stop, for the passengers' happiness
-  // (maps/passenger-happiness.js), whether or not the overlay is shown:
+  // (maps/passenger-happiness.js), whether or not a board is shown:
   // [{routeId, sched, expected}], one per bus of each running route. Kept
   // for a simulated minute: happiness needs them roughly, and cheaply
   // (owner, 2026-12-20).
@@ -781,7 +782,7 @@
     }
     const had = kept.get(stop);
     if (had && nowAbs >= had.at && nowAbs - had.at < KEEP_MIN) return had.list;
-    if (!on && memoAt !== nowAbs) { claimMemo = new Map(); readyMemo = new Map(); memoAt = nowAbs; }
+    if (memoAt !== nowAbs) { claimMemo = new Map(); readyMemo = new Map(); memoAt = nowAbs; }
     const out = [];
     routes.forEach(function(r) {
       if (!scheduled(r) || stopsOn(r.route).indexOf(stop) < 0) return;
@@ -796,12 +797,17 @@
     return out;
   }
 
-  // ---- A peek at one place's board (bucket list item 17) --------------
-  // A mouse resting on a stop shows its place's board; a finger held on a
-  // stop shows it until lifted, and that press does not also start a route.
-  // A plain tap keeps its meaning (starting or extending a route). Nothing
-  // while a route is being drawn: the stops are being picked then.
+  // ---- Showing one place's board (bucket list item 17; owner, 2026-12-27)
+  // A mouse on a place's name shows its board; a click or a tap on the name
+  // keeps it, and the next one, or one on the board, closes it. A mouse resting on a stop shows its
+  // place's board too, and a finger held on a stop until lifted, when that
+  // press does not also start a route. A plain tap on a stop keeps its
+  // meaning (starting or extending a route). Nothing while a route is being
+  // drawn: the stops and roads are being picked then.
   const HOLD_MS = 450, HOLD_SLOP_PX = 10;
+  // A press on a name that moves this far is a pan (PAN_THRESHOLD_PX in
+  // maps/map-view-controls.js) or, a pixel on, a route's drag.
+  const NAME_SLOP_PX = 4;
   function drawingRoute() {
     try { return typeof drawing !== "undefined" && !!drawing; } catch (e) { return false; }
   }
@@ -809,7 +815,7 @@
   // looked at, not just the top one: the route lines' drag strokes lie over
   // the stops (maps/route-drag-edit.js).
   function placeAt(x, y) {
-    if (typeof document.elementsFromPoint !== "function" || typeof STOP_TO_PLACE === "undefined") return null;
+    if (inSchematic() || typeof document.elementsFromPoint !== "function" || typeof STOP_TO_PLACE === "undefined") return null;
     const els = document.elementsFromPoint(x, y);
     for (let i = 0; i < els.length; i++) {
       const m = els[i].closest && els[i].closest("#map .stop-marker");
@@ -817,16 +823,59 @@
     }
     return null;
   }
-  function peek(place) {
-    if (place === peekPlace) return;
-    peekPlace = place;
+  // The place whose name is under a screen point, or null: with a finger, or
+  // a few pixels off, only where nothing else is meant. A stop drawn there
+  // wins over the name, and just beside the name so does a bus. None in the
+  // schematic view, which has no boards: a tap there is the map's.
+  const NAME_REACH_PX = 3, NAME_REACH_TOUCH_PX = 9;
+  function nameAt(x, y, pointerType) {
+    if (drawingRoute() || inSchematic()) return null;
+    const reach = pointerType === "mouse" ? NAME_REACH_PX : NAME_REACH_TOUCH_PX;
+    let best = null;
+    nameLabels().forEach(function(t) {
+      const r = nameRect(t);
+      if (!r) return;
+      const off = Math.hypot(Math.max(0, r.left - x, x - r.right), Math.max(0, r.top - y, y - r.bottom));
+      if (off <= reach && (!best || off < best.off)) best = { place: t.dataset.place, off: off };
+    });
+    if (!best) return null;
+    if (placeAt(x, y)) return null;
+    if (best.off > 0 && window.GoodServiceBusFollow && window.GoodServiceBusFollow.busAt(x, y)) return null;
+    return best.place;
+  }
+  // The place of the kept board under a screen point, the topmost, or null.
+  // Nothing under a board can be seen, so a press on it is the board's, also
+  // while a route is drawn.
+  function boardAt(x, y) {
+    let found = null;
+    if (pinned.size && layer && !inSchematic()) layer.querySelectorAll(".departure-board").forEach(function(g) {
+      if (!pinned.has(g.dataset.place)) return;
+      const r = g.querySelector(".db-case").getBoundingClientRect();
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) found = g.dataset.place;
+    });
+    return found;
+  }
+  function togglePin(place, mouse) {
+    // Closed under the mouse it stays closed until the mouse has left.
+    if (pinned.has(place)) { pinned.delete(place); closed = mouse ? place : null; peekPlace = null; }
+    else { pinned.add(place); closed = null; }
+    refresh();
+  }
+  let closed = null;
+  function peek(place, byName) {
+    if (place !== closed) closed = null;
+    if (closed) place = null;
+    if (place === peekPlace && !!byName === peekByName) return;
+    peekPlace = place; peekByName = !!byName;
     refresh();
   }
   function bindPeek() {
     const wrap = document.getElementById("mapWrap");
     if (!wrap || wrap.__timetablePeekBound) return;
     wrap.__timetablePeekBound = true;
-    let hover = null, hold = null, swallow = null;
+    let hover = null, hold = null, swallow = null, press = null;
+    // Not on a panel, which lies over names and stops.
+    function onMap(event) { return !!(event.target && event.target.closest && event.target.closest("#mapWrap > svg")); }
     wrap.addEventListener("pointermove", function(event) {
       if (event.pointerType === "mouse") {
         const queued = !!hover;
@@ -836,14 +885,18 @@
           const e = hover;
           hover = null;
           if (!e) return;  // the pointer left the map meanwhile
-          peek(e.buttons || drawingRoute() ? null : placeAt(e.clientX, e.clientY));
+          if (press) return;  // a click on a name: its board stays until the release
+          const board = !e.buttons && onMap(e) && boardAt(e.clientX, e.clientY);
+          const idle = !e.buttons && !drawingRoute() && onMap(e) && !board, name = idle ? nameAt(e.clientX, e.clientY, "mouse") : null;
+          wrap.classList.toggle("over-place-name", !!(name || board));
+          peek(name || (idle ? placeAt(e.clientX, e.clientY) : null), !!name);
         });
         return;
       }
       if (hold && hold.id === event.pointerId &&
           Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > HOLD_SLOP_PX) endHold(false);
     }, { capture: true, passive: true });
-    wrap.addEventListener("pointerleave", function(event) { if (event.pointerType === "mouse") { hover = null; peek(null); } });
+    wrap.addEventListener("pointerleave", function(event) { if (event.pointerType === "mouse") { hover = null; wrap.classList.remove("over-place-name"); peek(null); } });
     function endHold(lifted) {
       if (!hold) return;
       clearTimeout(hold.timer);
@@ -856,7 +909,37 @@
       }
       hold = null;
     }
+    // A press on a name that is lifted where it was toggles the board, and one
+    // on a kept board closes it. The
+    // release does it, before the route lines' own (maps/route-drag-edit.js),
+    // and the click that follows is swallowed. Moved, it is a pan or a drag
+    // as anywhere else.
+    window.addEventListener("pointermove", function(event) {
+      if (press && press.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= NAME_SLOP_PX) press = null;
+    }, true);
+    window.addEventListener("pointercancel", function() { press = null; }, true);
+    window.addEventListener("pointerup", function(event) {
+      const p = press;
+      press = null;
+      if (!p || p.id !== event.pointerId || (p.board ? !pinned.has(p.place) : drawingRoute())) return;
+      swallow = { x: p.x, y: p.y, name: true, until: Date.now() + 700 };
+      togglePin(p.place, event.pointerType === "mouse");
+    }, true);
+    // Asked by the route lines as a press on one ends: was it a name's?
+    window.placeNameTook = function() { return !!(swallow && swallow.name && Date.now() <= swallow.until); };
+    window.placeNameAt = function(x, y, pointerType) { return boardAt(x, y) || nameAt(x, y, pointerType); };
     wrap.addEventListener("pointerdown", function(event) {
+      const second = !event.isPrimary || event.button !== 0;
+      const board = second || !onMap(event) ? null : boardAt(event.clientX, event.clientY);
+      const name = board || (second || !onMap(event) ? null : nameAt(event.clientX, event.clientY, event.pointerType));
+      press = name ? { id: event.pointerId, x: event.clientX, y: event.clientY, place: name, board: !!board } : null;
+      if (press) {
+        hover = null;
+        // Moved, it pans the map: a route line under the board would have
+        // taken it for a drag of the route (review of #643).
+        if (board) { event.stopPropagation(); if (typeof window.mapPanFromBoard === "function") window.mapPanFromBoard(event); }
+        return;
+      }
       // A press drops a hover still waiting for its frame: a board drawn
       // between the press and its release cost the click (the stop tap that
       // starts a route) in check-route-draw-feedback.
@@ -877,12 +960,14 @@
     window.addEventListener("pointerup", function(event) { if (hold && hold.id === event.pointerId) endHold(true); }, true);
     window.addEventListener("pointercancel", function(event) { if (hold && hold.id === event.pointerId) endHold(false); }, true);
     // A new press is a new gesture: the held lift's click did not come.
-    window.addEventListener("pointerdown", function() { swallow = null; }, true);
+    // A second finger is a pinch, not a tap on a name; asked here, as the
+    // pinch stops the event at the map (maps/map-view-controls.js).
+    window.addEventListener("pointerdown", function() { swallow = null; press = null; }, true);
     window.addEventListener("click", function(event) {
       const s = swallow;
       swallow = null;
       if (!s || Date.now() > s.until || Math.hypot(event.clientX - s.x, event.clientY - s.y) > HOLD_SLOP_PX ||
-          placeAt(event.clientX, event.clientY) !== s.place) return;
+          (!s.name && placeAt(event.clientX, event.clientY) !== s.place)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
     }, true);
@@ -896,7 +981,7 @@
     if (!r || !bs || !scheduled(r) || typeof GRAPH === "undefined" || !GRAPH.places) return null;
     let nowAbs;
     try { nowAbs = simClockAbsoluteMinutes(); } catch (e) { return null; }
-    if (!on) { claimMemo = new Map(); readyMemo = new Map(); infoMemo = { at: null, list: null }; memoAt = nowAbs; }
+    claimMemo = new Map(); readyMemo = new Map(); infoMemo = { at: null, list: null }; memoAt = nowAbs;
     const rc = liveContextForRoute(r.route, r.buses);
     if (!rc || rc.frequency < 1) return null;
     // A stop is one-way, one edge in and one out, so a route passes it once
@@ -930,12 +1015,12 @@
     if (!r || !bs || bs.transition || !scheduled(r)) return null;
     let nowAbs;
     try { nowAbs = simClockAbsoluteMinutes(); } catch (e) { return null; }
-    // With the overlay off, fresh claims once a moment and timetable, shared
+    // Fresh claims once a moment and timetable, shared
     // by every bus asked about in it (a claim reads the buses around it).
     const key = [nowAbs, typeof lastFeasibleResult !== "undefined" ? lastFeasibleResult : null,
       typeof PROVISIONAL_TIMETABLE !== "undefined" ? PROVISIONAL_TIMETABLE : null,
       typeof TIMETABLE_CHANGES !== "undefined" && TIMETABLE_CHANGES ? TIMETABLE_CHANGES.count : null];
-    if (!on && (!nextStopKey || key.some(function(v, i) { return v !== nextStopKey[i]; }))) {
+    if (!nextStopKey || key.some(function(v, i) { return v !== nextStopKey[i]; })) {
       claimMemo = new Map(); readyMemo = new Map(); infoMemo = { at: null, list: null }; memoAt = nowAbs; nextStopKey = key;
     }
     const rc = liveContextForRoute(r.route, r.buses);
@@ -946,17 +1031,12 @@
     return { stop: v.stop, sched: ok ? c.sched : null, expected: ok ? c.expected : null };
   }
 
-  window.timetableOverlayBusLabel = busLabel;
-  window.timetableOverlayNoteDeparture = noteDeparture;
-  window.GoodServiceTimetableOverlay = { enabled: enabled, busNext: busNext, busNextStop: busNextStop,
-    busTrip: function(r, bs) { let nowAbs; try { nowAbs = simClockAbsoluteMinutes(); } catch (e) { return null; } return busTrip(r, bs, nowAbs); }, peek: peek, peekPlace: function() { return peekPlace; }, expectedDepartures: expectedDepartures, refresh: refresh, boardRows: boardRows, busDelay: busDelay, nextVisit: nextVisit, steadyRound: steadyRound, busClaim: function(r, bs, stop, nowAbs) { return busClaim(r, liveContextForRoute(r.route, r.buses), bs, stop, nowAbs); },
-    lastDeparture: function(routeId, stop) {
-      const r = routes.find(function(x) { return x.route && x.route.id === routeId; });
-      return r ? historyOf(r).departed[stop] || null : null;
-    } };
+  window.GoodServiceTimetableOverlay = { shown: function() { return boards.size > 0; }, pinned: function() { return Array.from(pinned.keys()); }, togglePin: togglePin, boardAt: boardAt, boardSize: boardSize, busNext: busNext, busNextStop: busNextStop,
+    busTrip: function(r, bs) { let nowAbs; try { nowAbs = simClockAbsoluteMinutes(); } catch (e) { return null; } return busTrip(r, bs, nowAbs); }, peek: peek, peekPlace: function() { return peekPlace; }, expectedDepartures: expectedDepartures, refresh: refresh, boardRows: boardRows, busDelay: busDelay, nextVisit: nextVisit, steadyRound: steadyRound, busClaim: function(r, bs, stop, nowAbs) { return busClaim(r, liveContextForRoute(r.route, r.buses), bs, stop, nowAbs); } };
   if (typeof window.addEventListener === "function") window.addEventListener("load", function() {
-    addStyle(); addSwitch(); bindPeek();
-    on = enabled(); syncButton();
+    addStyle(); bindPeek();
+    // Boards measured before their typeface was there are drawn again.
+    if (document.fonts && document.fonts.load) Promise.all([document.fonts.load("10px 'LED Matrix'"), document.fonts.load("700 10px 'LED Matrix'")]).then(function() { clear(); refresh(); }, function() {});
     if (!timer) timer = setInterval(refresh, REFRESH_MS);
     refresh();
   });

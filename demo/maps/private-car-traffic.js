@@ -2325,7 +2325,8 @@
     for(const k of graph.keys())if(!index.has(k))visit(k);
     return out.sort((a,b)=>b.length-a.length);
   }
-  function gridlockReroutes(c) {
+  // accept: a test the new way must pass (standReroutes: clear of the layover).
+  function gridlockReroutes(c,accept) {
     const p=c.path,off=p.vehicleLength/2-(p.rearAxleOffset||0),out=[];
     if(!c.origin.points||!c.destination.points||!c.destination.road||!p.cells||!p.cells.length)return out;
     if(c.dist<p.roadStart+p.vehicleLength||c.dist>p.roadEnd||c.mergeReservation||c.turnReservation||turnAt(p,c.dist-off))return out;
@@ -2344,6 +2345,7 @@
         if(!path.turningFeasible||path.totalLength<=c.dist)continue;
         const a=roadVehicleFootprint(p,c.dist),b=roadVehicleFootprint(path,c.dist);
         if(Math.hypot(a.x-b.x,a.y-b.y)>1e-5||Math.hypot(a.ux-b.ux,a.uy-b.uy)>1e-5)continue;
+        if(accept&&!accept(path))continue;
         out.push(path);if(out.length===2)break;
       }
     }
@@ -2606,17 +2608,45 @@
   // a bus's whole layover (16501, S25 just past a junction: a 13-minute hold,
   // three cars faded in 90 minutes; DECISIONS.md, 2026-12-22). The new route
   // keeps the watchdog's stand-still count, so the watchdog still ends a stand.
-  function standReroutes() {
+  // A layover is no red light: its clock says how long the road stays shut.
+  // A standing car whose way through the junction ahead is shut by a bus
+  // with LAYOVER_REROUTE_SECONDS or more on its layover clock (longer than
+  // any red) turns off at once, a way that junction does not shut (round the
+  // block, if it is bound for that road), and so does each car of the queue
+  // behind it. With no such way and a clock that outlasts the watchdog, it
+  // would stand until the watchdog fades it: the watchdog takes it now, in
+  // its own order and at its own pace, so that the lane behind it is not
+  // shut for 100 s first (5003 seed 1, 2026-12-26: a 20-minute layover just
+  // past a junction the loop line passes three times; buses stood 6 to 9
+  // minutes behind such cars). Standing a second, not a car creeping up a
+  // queue, which comes to rest every few frames.
+  const LAYOVER_REROUTE_SECONDS=20,LAYOVER_STAND_SECONDS=1;
+  function layoverShutSeconds(path,dist,key,layovers,now) {
+    let left=0;
+    for(const o of layovers)if(isFinite(keepBoxClearStop(path,dist,[o],key)))left=Math.max(left,(o.state.dwellDepartureAtMs-now)/1000);
+    return left;
+  }
+  function standReroutes(obstacles) {
+    const now=gameClockMs();
+    let layovers;
     for(const c of cars){
-      if(!c.released||c.status==='arrived'||c.fade!==undefined||c.standRerouted||!(c.stillFor>=STANDSTILL_REROUTE_SECONDS)||c.stillPath!==c.path)continue;
+      if(!c.released||c.status==='arrived'||c.fade!==undefined||c.standRerouted||c.stillPath!==c.path)continue;
+      const key='car:'+c.id;
+      let shut=0;
+      if(!(c.stillFor>=STANDSTILL_REROUTE_SECONDS)){
+        if(!(c.stillFor>=LAYOVER_STAND_SECONDS))continue;
+        if(!layovers)layovers=obstacles.filter(o=>o.state&&o.state.dwelling&&o.path&&!o.reservation&&o.state.dwellDepartureAtMs-now>=LAYOVER_REROUTE_SECONDS*1000);
+        if(!layovers.length||!(shut=layoverShutSeconds(c.path,c.dist,key,layovers,now)))continue;
+      }
       c.standRerouted=true;
-      const path=gridlockReroutes(c)[0];
+      const path=gridlockReroutes(c,shut?p=>!layoverShutSeconds(p,c.dist,key,layovers,now):null)[0];
       if(path){applyGridlockRoute(c,path);c.stillPath=path;recovery.stats.standReroutes++;}
+      else if(shut>=STANDSTILL_SECONDS-c.stillFor)c.stillFor=STANDSTILL_SECONDS;
     }
   }
   function updateGridlock(dt,obstacles) {
     recovery.time+=dt;
-    standReroutes();
+    standReroutes(obstacles);
     for(let i=obstacles.length-1;i>=0;i--)if(obstacles[i].gridlock)obstacles.splice(i,1);
     const all=gridlockActors(obstacles),byKey=new Map(all.map(a=>[a.key,a]));
     if(recovery.lease&&recovery.lease.kind==='reverse'){

@@ -5,12 +5,17 @@
  * rail had one too until the owner found it unnecessary, 2026-12-24). The
  * poster is a portrait sheet: the map's baked
  * overview with its colour taken out and darkened, so that only the routes
- * carry colour; the route lines, bold, laid by the game's own lane rules
+ * carry colour; the lines of the routes with a bus on them (one without is
+ * left out, 2026-12-27), bold, laid by the game's own lane rules
  * (routeSeparatedGeometry) at the poster's width; a light dot where a route
  * serves a stop and a bar where routes share one; the place names in one
  * quiet colour, moved clear of the lines; and a title block with the level,
  * the result, three plain facts and the route colours. No stop codes, no
- * arrows, no stops left unserved. It is drawn on a canvas of its own from the
+ * arrows, no stops left unserved. Round it, the card (2026-12-26 and
+ * 2026-12-27): a frame in the tier's colour, the map's number in the course
+ * in the top margin, and a window with a painted portrait of one building
+ * that stands by the network (none until the paintings come; see PORTRAITS).
+ * It is drawn on a canvas of its own from the
  * network itself, never from the screen, so the panels, the camera, the
  * window's size and the view shown do not matter.
  *
@@ -33,6 +38,27 @@
   const LINE = 14, CASING = 3, LANE = LINE + 2 * CASING, CORNER = 16;   // a route line, its dark edge, lane to lane
   const DOT = 4.6, NAME = 21;               // a stop's dot (radius), a place name's size
   const CITY_DIM = 0.38;                    // how far the grey city is darkened towards the sheet
+  // The card (owner, 2026-12-26 and 2026-12-27; DECISIONS.md): a frame in the
+  // tier's colour round the sheet, the map's number in the course in the top
+  // margin, and a window in the title block with a painted portrait of one
+  // building that stands by the network.
+  const FRAME = 42, PORTRAIT_W = 330, PORTRAIT_H = 220, NEAR = 4;
+  // The buildings that have a portrait, or will: rare, or a fine sight, and
+  // together on every course map. Rarest first (how many plots of the 19
+  // course maps show each, census of 2026-12-27; then the family's count,
+  // then the name). A network shows the first of these that stands within
+  // NEAR tiles of a stop it serves.
+  const PORTRAITS = ["civic-court", "kiosk-glass", "long-factory", "long-school", "long-terrace", "ref-civic-04",
+    "ref-industrial-wide-02", "ref-unique-01", "ref-com-wide-02", "civic-e-01", "commercial-parking", "ref-pavilion-01",
+    "sawtooth-workshop", "terrace-wide", "civic-e-02", "civic-s-02", "civic-n-01", "civic-n-02", "civic-w-03", "kiosk-slate",
+    "shops-n-01", "civic-w-01", "shops-s-01", "kiosk-w-01", "civic-s-01",
+    // Added 2026-12-29, last so that no other card changes: with the
+    // buildings' distances, gardens and roof looks, 1004 shows none of the
+    // others any more (DECISIONS.md, "The card's buildings after the city's
+    // new order").
+    "store-s-01"];
+  // The portraits painted so far (art-requests/card-portraits-18), by building.
+  const PORTRAIT_FILES = {};
   let dialog = null, blobUrl = null, blob = null, taking = 0, laid = null;
   // Each showing of the dialog has a number; closing it moves the number on,
   // so a picture still being drawn for a dialog since closed is thrown away
@@ -208,12 +234,17 @@
     return edges;
   }
 
+  // The routes that are on the picture: those with a bus. One without is only
+  // drawn on the map; nobody can ride it, and the score leaves it out too.
+  function runningRoutes() {
+    return routes.filter(function(r) { return r && r.route && r.buses > 0; });
+  }
   // The routes as lines on the sheet: each a list of points, its corners
   // rounded, and whether it closes. `to` turns a map point into a sheet point.
   function routeLines(k, to) {
     let list = [], geometry = [];
     try {
-      list = routes.filter(function(r) { return r && r.route && r.route.edges && r.route.edges.length; });
+      list = runningRoutes().filter(function(r) { return r.route.edges && r.route.edges.length; });
       // Laid by the game's own lane rules, on the middles of the roads.
       geometry = routeSeparatedGeometry(list.map(function(r) {
         let edges = null;
@@ -307,7 +338,7 @@
 
   // The place names: each at the middle of its place's stops, or the nearest
   // spot beside that where it covers no line, no stop and no other name.
-  function placeNames(ctx, to, lines, marks, field) {
+  function placeNames(ctx, to, lines, marks, field, reserved) {
     let places = {}, ids = { names: {}, places: {} };
     try { places = GRAPH.places || {}; ids = compactDisplayIds(); } catch (_) { return []; }
     const wanted = [];
@@ -319,7 +350,7 @@
       wanted.push({ text: text, x: c[0], y: c[1], w: ctx.measureText(text).width, h: NAME });
     });
     wanted.sort(function(a, b) { return a.y - b.y || a.x - b.x; });
-    const dots = samples(lines), keep = LINE / 2 + CASING + 5, placed = [];
+    const dots = samples(lines), keep = LINE / 2 + CASING + 5, placed = (reserved || []).slice();
     marks.forEach(function(m) { m.forEach(function(q) { dots.push([q.x, q.y]); }); });
     const free = function(x, y, w, h) {
       if (x < field.x - MARGIN * 0.45 || x + w > field.x + field.w + MARGIN * 0.45 || y < field.y - MARGIN * 0.5 || y + h > field.y + field.h + 24) return false;
@@ -373,6 +404,58 @@
     return Promise.race([all, new Promise(function(done) { setTimeout(done, 12000); })]).then(function() { over = true; });
   }
 
+  // The map's place in the course ("06 / 19") and its level's name; none
+  // outside the course (free play, a bus tier).
+  function courseNumber() {
+    try {
+      const e = COURSE_ENTRIES[currentLevelIndex];
+      if (!e || e.mapId !== String(sessionLevelPicks[currentLevelIndex].mapId)) return null;
+      return { text: String(currentLevelIndex + 1).padStart(2, "0") + " / " + COURSE_ENTRIES.length, name: String(e.name || "").toUpperCase() };
+    } catch (_) { return null; }
+  }
+  // The building the card shows: of those with a portrait (PORTRAITS), the
+  // rarest within NEAR tiles of a stop the network serves, then the nearest;
+  // with none so near, the nearest of them. Ties go to the plot's place, so
+  // the same network on the same map always shows the same building.
+  function cardSubject() {
+    try {
+      const fronts = window.cityBuildingAccessPlan().fronts, served = [];
+      runningRoutes().forEach(function(r) {
+        stopsOn(r.route).forEach(function(id) { const q = stopFootprintRect(id); if (q) served.push([q.cx / TILE, q.cy / TILE]); });
+      });
+      if (!served.length) return null;
+      let best = null;
+      BUILDINGS.forEach(function(b) {
+        const w = b.w || 1, h = b.h || 1, id = window.cityBuildingTextureChoice(b, fronts[[b.col, b.row, w, h].join(",")]).id;
+        const rank = PORTRAITS.indexOf(id);
+        if (rank < 0) return;
+        let d = Infinity;
+        served.forEach(function(p) { d = Math.min(d, Math.max(0, b.col - p[0], p[0] - (b.col + w)) + Math.max(0, b.row - p[1], p[1] - (b.row + h))); });
+        const key = d <= NEAR ? [0, rank, d, b.col, b.row] : [1, d, rank, b.col, b.row];
+        const before = best && key.findIndex(function(v, i) { return v !== best.key[i]; });
+        if (!best || (before >= 0 && key[before] < best.key[before])) best = { key: key, id: id, b: b, d: d };
+      });
+      if (!best) return null;
+      let place = "";
+      try { const ids = compactDisplayIds(), pl = window.cityPlotPlace(best.b); place = String(ids.names[pl] || ids.places[pl] || pl || ""); } catch (_) {}
+      return { id: best.id, col: best.b.col, row: best.b.row, d: best.d, place: place, file: PORTRAIT_FILES[best.id] || null };
+    } catch (_) { return null; }
+  }
+  function portraitImage(file, live) {
+    if (!file) return Promise.resolve(null);
+    return Promise.race([new Promise(function(done) {
+      const img = new Image();
+      img.onload = function() { done(live() ? img : null); };
+      img.onerror = function() { done(null); };
+      img.src = file;
+    }), new Promise(function(done) { setTimeout(function() { done(null); }, 5000); })]);
+  }
+  function tierColour(tier) {
+    let silver = "";
+    try { silver = getComputedStyle(document.documentElement).getPropertyValue("--silver").trim(); } catch (_) {}
+    return tier === "gold" ? GOLD : tier === "silver" ? (silver || "#c8cdd0") : "#6f766a";
+  }
+
   async function compose(live) {
     const box = mapBox();
     if (!(box.w > 0 && box.h > 0)) return null;
@@ -420,7 +503,11 @@
       ctx.strokeStyle = INK; ctx.lineWidth = 2 * DOT + 2; ctx.stroke();
     });
     ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = "500 " + NAME + "px " + family; spaced(ctx, 1.5);
-    const names = placeNames(ctx, to, lines, marks, field);
+    const parts = captionParts(), number = courseNumber(), subject = cardSubject();
+    const reserved = number ? [{ x: MARGIN - 10, y: 58, w: FIELD + 20, h: 40 }] : [];
+    const names = placeNames(ctx, to, lines, marks, field, reserved);
+    const portrait = subject ? await portraitImage(subject.file, live) : null;
+    if (!live()) return null;
     // What was laid where, for tools/check-network-picture.cjs.
     laid = { sheet: [canvas.width, canvas.height], field: field, line: LINE, names: names, marks: marks,
              lines: lines.map(function(l) { return { colour: l.colour, closed: l.closed, pts: l.pts }; }) };
@@ -429,7 +516,9 @@
       ctx.fillStyle = "#d6d9d0"; ctx.fillText(n.text, n.x, n.y);
     });
     // The title block: the level and three plain facts left, the result right.
-    const parts = captionParts(), top = MARGIN + mh + TITLE_GAP, left = MARGIN, right = SHEET_W - MARGIN;
+    const top = MARGIN + mh + TITLE_GAP, left = MARGIN, edge = SHEET_W - MARGIN;
+    const win = portrait ? { x: edge - PORTRAIT_W, y: top + 24, w: PORTRAIT_W, h: PORTRAIT_H } : null;
+    const right = win ? win.x - 40 : edge;
     ctx.fillStyle = RULE; ctx.fillRect(left, top, FIELD, 2);
     ctx.textBaseline = "alphabetic"; ctx.textAlign = "left"; spaced(ctx, 0);
     ctx.fillStyle = INK; ctx.font = "700 92px " + family; ctx.fillText(parts.level || "Good Service", left - 4, top + 118);
@@ -440,10 +529,9 @@
       lines.forEach(function(l, i) { ctx.fillStyle = l.colour; ctx.fillRect(left + i * 94, top + 204, 84, 14); });
     }
     ctx.textAlign = "right";
+    const colour = tierColour(parts.tier);
     if (parts.tier) {
-      let silver = "";
-      try { silver = getComputedStyle(document.documentElement).getPropertyValue("--silver").trim(); } catch (_) {}
-      ctx.fillStyle = parts.tier === "gold" ? GOLD : parts.tier === "silver" ? (silver || "#c8cdd0") : INK;
+      ctx.fillStyle = parts.tier === "pass" ? INK : colour;
       ctx.font = "700 40px " + family; spaced(ctx, 4);
       ctx.fillText(parts.tier === "pass" ? "PASSED" : parts.tier.toUpperCase(), right, top + 84);
     }
@@ -451,6 +539,35 @@
     if (parts.score) { ctx.fillStyle = INK; ctx.font = "620 40px " + family; ctx.fillText(parts.score, right, top + (parts.tier ? 134 : 84)); }
     if (parts.level) { ctx.fillStyle = MUTED; ctx.font = "620 25px " + family; spaced(ctx, 0.5); ctx.fillText("Good Service", right, top + 218); }
     spaced(ctx, 0);
+    // The portrait, framed in the tier's colour, with its place on a tag.
+    if (win) {
+      ctx.imageSmoothingQuality = "high";
+      const ratio = Math.max(win.w / portrait.naturalWidth, win.h / portrait.naturalHeight), sw = win.w / ratio, sh = win.h / ratio;
+      ctx.drawImage(portrait, (portrait.naturalWidth - sw) / 2, (portrait.naturalHeight - sh) / 2, sw, sh, win.x, win.y, win.w, win.h);
+      if (subject.place) {
+        const tag = subject.place.toUpperCase();
+        ctx.font = "500 16px " + family; spaced(ctx, 1.5); ctx.textAlign = "left"; ctx.textBaseline = "middle";
+        ctx.fillStyle = BG; ctx.fillRect(win.x, win.y + win.h - 28, ctx.measureText(tag).width + 20, 28);
+        ctx.fillStyle = INK; ctx.fillText(tag, win.x + 10, win.y + win.h - 13);
+        spaced(ctx, 0); ctx.textBaseline = "alphabetic";
+      }
+      ctx.strokeStyle = colour; ctx.lineWidth = 2; ctx.strokeRect(win.x - 1, win.y - 1, win.w + 2, win.h + 2);
+    }
+    // The frame: double and gold at gold, single at silver, a quiet line at a
+    // pass, with a square at each corner; then the number in the top margin.
+    const W = canvas.width, H = canvas.height, mark = parts.tier === "gold" ? 22 : 16;
+    ctx.strokeStyle = colour; ctx.lineWidth = parts.tier === "gold" || parts.tier === "silver" ? 3 : 2;
+    ctx.strokeRect(FRAME, FRAME, W - 2 * FRAME, H - 2 * FRAME);
+    if (parts.tier === "gold") { ctx.lineWidth = 1; ctx.strokeRect(FRAME + 9, FRAME + 9, W - 2 * FRAME - 18, H - 2 * FRAME - 18); }
+    ctx.fillStyle = colour;
+    [[FRAME, FRAME], [W - FRAME, FRAME], [FRAME, H - FRAME], [W - FRAME, H - FRAME]].forEach(function(p) { ctx.fillRect(p[0] - mark / 2, p[1] - mark / 2, mark, mark); });
+    if (number) {
+      ctx.textBaseline = "alphabetic"; ctx.font = "620 24px " + family; spaced(ctx, 3);
+      ctx.textAlign = "left"; ctx.fillStyle = parts.tier === "gold" || parts.tier === "silver" ? colour : MUTED; ctx.fillText(number.text, MARGIN, 88);
+      ctx.textAlign = "right"; ctx.fillStyle = MUTED; ctx.fillText(number.name, SHEET_W - MARGIN, 88);
+      spaced(ctx, 0);
+    }
+    laid.card = { frame: FRAME, colour: colour, tier: parts.tier, number: number, subject: subject, portrait: win, reserved: reserved };
     return canvas;
   }
 
@@ -542,5 +659,7 @@
     sync();
   })();
 
-  window.GoodServiceNetworkPicture = { open: open, close: close, taking: function() { return taking > 0; }, blob: function() { return blob; }, laid: function() { return laid; } };
+  window.GoodServiceNetworkPicture = { open: open, close: close, taking: function() { return taking > 0; }, blob: function() { return blob; }, laid: function() { return laid; },
+    // For the checks: the card's building, and the portraits by building (a check may lend one).
+    subject: cardSubject, portraits: PORTRAIT_FILES, portraitBuildings: PORTRAITS.slice() };
 })();

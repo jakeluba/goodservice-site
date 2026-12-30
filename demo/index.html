@@ -38,6 +38,20 @@
     font-weight: 100 900; font-style: normal; font-display: block;
     unicode-range: U+2699;
   }
+  /* The departure boards' lamps: Oxanium at their resolution (tools/led-font.py;
+     maps/timetable-overlay.js). */
+  @font-face {
+    font-family: 'LED Matrix';
+    src: url('assets/fonts/departure-board/led-matrix.woff2') format('woff2');
+    font-weight: 400; font-style: normal; font-display: block;
+    unicode-range: U+0020-007E;
+  }
+  @font-face {
+    font-family: 'LED Matrix';
+    src: url('assets/fonts/departure-board/led-matrix-solid.woff2') format('woff2');
+    font-weight: 700; font-style: normal; font-display: block;
+    unicode-range: U+0020-007E;
+  }
   /* Mirrors maps/ui-skin.css's own :root exactly (sanctioned duplication for
      load-order compatibility -- see UI_STYLE_GUIDE.md). ui-skin.css is linked
      as a real stylesheet below, so it still wins once loaded and stays the
@@ -160,7 +174,8 @@
   .od-note { color: var(--muted); font-size: 12px; margin: 0 0 8px; }
   /* A big map's table is wider than the panel. A soft edge marks the side
      with more columns, as on the route list (maps/layout-shell.css), and the
-     row letters stay in place (GUI review, 2026-12-25). */
+     row names stay in place (GUI review, 2026-12-25). Places go by the names
+     the map shows (2026-12-27), a column's written upwards to keep it narrow. */
   .od-matrix-scroll { overflow-x: auto; background:
     linear-gradient(to left, rgb(23,27,22) 30%, rgba(23,27,22,0)) right center / 40px 100% no-repeat local,
     radial-gradient(farthest-side at 100% 50%, rgba(242,239,231,.4), transparent) right center / 18px 100% no-repeat scroll; }
@@ -168,8 +183,9 @@
   .od-matrix { border-collapse: collapse; font-size: 13px; }
   .od-matrix th, .od-matrix td { border: 1px solid var(--border); padding: 4px 5px; text-align: center; vertical-align: top; min-width: 30px; }
   .od-matrix th { font-weight: 700; }
-  .od-matrix thead th { border-top: 0; }
-  .od-matrix th[scope=row] { border-left: 0; }
+  .od-matrix thead th { border-top: 0; vertical-align: bottom; }
+  .od-matrix th[scope=row] { border-left: 0; text-align: left; white-space: nowrap; }
+  .od-matrix th[scope=col] .od-place { display: inline-block; writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
   .od-matrix .od-corner { color: var(--muted); border: 0; font-weight: 400; }
   .od-matrix td.od-empty { background: rgba(255,255,255,0.03); }
   .od-cell-dem { display: block; color: var(--text); font-weight: 700; }
@@ -179,6 +195,10 @@
   .od-load-map svg { display: block; margin: 6px auto 0; }
   .od-load-key { color: var(--muted); font-size: 12px; margin: 6px 0 0; font-variant-numeric: tabular-nums; }
   .od-load-key b { font-weight: 700; }
+  .desire-modes { display: flex; gap: 6px; margin: 0 0 6px; }
+  .desire-modes .action-btn { flex: 0 0 auto; }
+  .desire-map { display: block; margin: 0 auto; }
+  .desire-modes .action-btn.active { border-color: var(--accent) !important; color: var(--accent) !important; }
   .card-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
   /* Popup panel titles pair a (sometimes multi-line) heading with a close
      button; pin the button itself to the top of the title row regardless
@@ -242,6 +262,8 @@
   .chip-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
   .chip-freq { font-family: var(--mono); font-size: 10px; color: var(--muted); white-space: nowrap; display: flex; flex-direction: column; line-height: 1.15; }
   .chip-spare { font-size: 9px; color: var(--muted); }
+  .route-no-timetable { color: var(--bad); }
+  .chip-spare.chip-spare-high, .chip-spare.chip-spare-high .route-time-value, .chip-spare.chip-spare-high .route-time-kind { color: var(--bad); }
   .chip button { width: 19px; height: 19px; border-radius: 6px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-weight: 700; cursor: pointer; font-size: 12px; line-height: 1; padding: 0; }
   .chip button:disabled { opacity: 0.3; cursor: not-allowed; }
   .chip .count { font-family: var(--mono); width: 14px; text-align: center; font-size: 11px; }
@@ -257,8 +279,12 @@
   .help-legend { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 0 0 8px; align-items: baseline; }
   .help-legend dt { text-align: center; min-width: 22px; color: var(--text); }
   .help-legend dd { margin: 0; color: var(--muted); }
-  .help-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-  .help-board { display: inline-block; font-size: 12px; padding: 1px 5px; background: #111310; border: 1px solid var(--border); white-space: nowrap; }
+  /* The keys, only where there is a mouse, and so a keyboard. */
+  @media not all and (pointer:fine) { .help-keys { display: none; } }
+  .help-legend dt svg { display: inline-block; vertical-align: -3px; }
+  .help-legend dt svg.help-people { vertical-align: -8px; }
+  /* As the boards on the map (maps/timetable-overlay.js). */
+  .help-board { display: inline-grid; grid-template-columns: auto 1fr auto; gap: 3px 6px; padding: 4px 5px; font: 700 14px/1 'LED Matrix',var(--mono); color: #ffb000; background: #140d05; border: 1px solid #2b2419; white-space: nowrap; text-align: left; }
   .hint { font-size: 12px; color: var(--muted); text-align: center; line-height: 1.5; margin: 10px 0 0; }
   .clock-badge {
     position: absolute; top: 10px; left: 10px; z-index: 9; pointer-events: none;
@@ -289,19 +315,19 @@
 <!-- Statically linked (render-blocking) so the real skin is what actually
      paints first, instead of being attached to the DOM well after window
      "load" the way it was before -- see the :root comment above. -->
-<link rel="stylesheet" href="maps/ui-skin.css?v=groups-20261226a">
-<link rel="stylesheet" href="maps/layout-shell.css?v=touchzoom-20261226a">
+<link rel="stylesheet" href="maps/ui-skin.css?v=allout-20261227a">
+<link rel="stylesheet" href="maps/layout-shell.css?v=loop-20261230a">
 </head>
 <body>
 <div id="app">
   <header id="topBar">
-    <h1>Line <span class="accent">Dispatch</span></h1>
+    <h1>Good <span class="accent">Service</span></h1>
     <div class="row" style="gap:8px;">
       <button class="icon-btn" id="menuBtn" aria-label="Levels" title="Levels"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="display:block"><path d="M3 12h18" stroke="currentColor" stroke-width="2.4"/><circle cx="5" cy="12" r="2.6" fill="currentColor"/><circle cx="12" cy="12" r="2.6" fill="currentColor"/><circle cx="19" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
       <button class="icon-btn" id="undoBtn" aria-label="Nothing to undo" title="Nothing to undo" disabled><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="display:block"><path d="M9 7H15a5 5 0 0 1 0 10H8" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M10 2.5 4.5 7 10 11.5Z" fill="currentColor"/></svg></button>
       <button class="icon-btn" id="yourNetworksBtn" aria-label="Your networks: none scored yet" title="Your networks: none scored yet" aria-expanded="false" disabled><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="display:block" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4 4.5v3.2h3.2"/><path d="M12 8v4.3l2.8 1.7"/></svg></button>
-      <button class="icon-btn" id="odBtn" aria-label="Who travels where" title="Who travels where">↔</button>
-      <button class="icon-btn" id="infoBtn" aria-label="How to play" title="How to play">?</button>
+      <button class="icon-btn" id="odBtn" aria-label="Who travels where" title="Who travels where (W)">↔</button>
+      <button class="icon-btn" id="infoBtn" aria-label="How to play" title="How to play (F1)">?</button>
       <button class="icon-btn" id="settingsBtn" aria-label="Settings">&#9881;</button>
       <div class="score-chip wait" id="scoreChip"><span id="scorePercent" class="score-percent" style="display:none;" title="Planner's best travel time divided by yours">—</span><span id="scoreNum">—</span><span class="score-unit">min</span><span id="scoreBest" class="score-best"></span><span id="scoreTier" class="score-tier"></span></div>
     </div>
@@ -328,17 +354,31 @@
         <p>Give a route buses with <b>+</b>, take them back with <b>&minus;</b>. More buses mean more departures per hour. The timetable is worked out for you: at two timing stops on each route, buses wait for their departure time to keep to it.</p>
         <p class="settings-head">On the map</p>
         <dl class="help-legend">
-          <dt><span class="help-dot"></span></dt><dd>A passenger, in the colour of the place they are going to.</dd>
-          <dt><span class="help-board">1 Main <s>47</s> 49</span></dt><dd>Departure board (Settings &#8250; Display &#8250; Timetable overlay): route, the place of the next timing stop it heads for, and its next departure. A late one shows its expected time beside the struck-out scheduled one; one no bus will run says Cancelled.</dd>
-          <dt><span class="help-board">+2</span></dt><dd>How far a bus is from its timetable, in whole minutes: +2 late, &minus;1 early, 0 on time.</dd>
+          <dt><svg class="help-people" viewBox="-4 -4.5 16.5 8.5" width="50" height="26" aria-hidden="true"><g transform="translate(0 0)"><path d="M-3.16 -1.01L-3.18 -1.10L-2.93 -2.32L-2.24 -3.35L-1.21 -4.04L0.01 -4.28L1.23 -4.04L2.26 -3.35L2.95 -2.32L3.16 -1.26L3.17 -1.25L3.60 -1.06L4.02 -0.04L3.60 0.98L2.58 1.40L2.46 1.34L2.07 2.30L0.98 2.75L-0.00 2.34L-0.98 2.75L-2.07 2.30L-2.35 1.60L-2.53 1.67L-3.55 1.25L-3.97 0.23L-3.55 -0.79L-3.19 -0.95Z" fill="#0E1A24"/><path d="M2.30 -1.10L2.28 -1.04L2.31 -1.03L2.31 -1.03L2.59 -0.59L2.97 -0.42L3.12 -0.04L2.97 0.34L2.58 0.50L2.20 0.34L2.02 -0.01L1.99 -0.03L1.63 0.52L1.46 0.63L1.62 1.21L1.43 1.66L0.98 1.85L0.53 1.66L0.42 1.11L0.01 1.19L-0.42 1.10L-0.53 1.66L-0.98 1.85L-1.43 1.66L-1.62 1.21L-1.45 0.62L-1.61 0.52L-1.87 0.13L-2.00 0.31L-2.15 0.61L-2.53 0.77L-2.91 0.61L-3.07 0.23L-2.91 -0.15L-2.59 -0.31L-2.29 -0.82L-2.29 -0.82L-2.23 -0.86L-2.28 -1.10L-2.10 -1.97L-1.61 -2.71L-0.86 -3.21L0.01 -3.38L0.89 -3.21L1.63 -2.71L2.12 -1.97Z" fill="#FFD37A"/></g><g transform="translate(8.5 0)"><path d="M3.15 -0.99L2.88 0.29L2.56 0.72L2.68 1.06L2.25 2.10L1.22 2.52L0.18 2.10L0.18 2.09L-0.27 2.13L-1.22 2.52L-2.25 2.10L-2.68 1.06L-2.58 0.79L-3.09 -0.34L-3.09 -1.65L-2.55 -2.85L-2.51 -2.88L-2.34 -3.43L-1.69 -4.11L-0.59 -4.64L0.62 -4.64L1.72 -4.11L2.40 -3.40L2.68 -2.55L2.88 -2.28Z" fill="#0E1A24"/><path d="M2.25 -0.99L2.05 -0.08L1.61 0.53L1.78 1.06L1.62 1.46L1.22 1.62L0.82 1.46L0.74 1.12L0.69 1.15L-0.24 1.24L-0.73 1.09L-0.82 1.46L-1.22 1.62L-1.62 1.46L-1.78 1.06L-1.61 0.53L-1.82 0.33L-2.21 -0.53L-2.21 -1.46L-1.82 -2.32L-1.79 -2.35L-1.61 -2.90L-1.13 -3.41L-0.39 -3.76L0.42 -3.76L1.15 -3.41L1.67 -2.87L1.86 -2.29L1.86 -2.18L2.05 -1.91Z" fill="#7DF9FF"/></g></svg></dt><dd>Passengers, each in the colour of the place they are going to. Dots in the schematic view.</dd>
+          <dt><span class="help-board"><span>1</span><span>Main</span><span>5min</span><span>2</span><span>Park</span><span>12min</span></span></dt><dd>Departure board: tap a place's name to open it, and tap the name or the board to close it. Each row is a route, the place of the next timing stop it heads for, and the minutes until its bus is expected to leave.</dd>
         </dl>
         <p class="settings-head">Tools</p>
         <dl class="help-legend">
           <dt>&#8596;</dt><dd>Who travels where, and which routes they take.</dd>
           <dt>&#9638;</dt><dd>Each route's timetable.</dd>
-          <dt><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 7H15a5 5 0 0 1 0 10H8" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M10 2.5 4.5 7 10 11.5Z" fill="currentColor"/></svg></dt><dd>Undo the last change.</dd>
+          <dt><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M9 7H15a5 5 0 0 1 0 10H8" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M10 2.5 4.5 7 10 11.5Z" fill="currentColor"/></svg></dt><dd>Undo the last change. Press it again to redo it.</dd>
+          <dt><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"><path d="M4.5 12a7.5 7.5 0 1 0 2.4-5.5"/><path d="M4 4.5v3.2h3.2"/><path d="M12 8v4.3l2.8 1.7"/></svg></dt><dd>Your networks: the ones you have tried on this map, to bring one back.</dd>
           <dt>&#9881;</dt><dd>Settings, including tips for the first levels.</dd>
         </dl>
+        <div class="help-keys">
+          <p class="settings-head">Keys</p>
+          <dl class="help-legend">
+            <dt>F1</dt><dd>How to play.</dd>
+            <dt>Esc</dt><dd>Close or cancel what is open, then the title.</dd>
+            <dt>Ctrl+Z</dt><dd>Undo the last change.</dd>
+            <dt>Ctrl+Y</dt><dd>Redo it.</dd>
+            <dt>+ &minus;</dt><dd>Zoom.</dd>
+            <dt>T</dt><dd>Timetables.</dd>
+            <dt>W</dt><dd>Who travels where.</dd>
+            <dt>N</dt><dd>Your networks.</dd>
+            <dt>M</dt><dd>Sound off and on.</dd>
+          </dl>
+        </div>
       </div>
     </div>
     <div id="odPanel" class="info-panel hidden">
@@ -394,14 +434,15 @@
   </div>
 </div>
 
-<script src="maps/skills.js?v=lessons-20261208a"></script>
+<script src="maps/skills.js?v=loops23-20261226c"></script>
 <script src="maps/place-names.js?v=names-20261123b"></script>
 <script src="maps/demo.js?v=order-20261213a"></script>
-<script src="maps/index.js?v=shadow-edge-20261227a"></script>
-<script src="maps/progress.js?v=stamp-20261226a"></script>
+<script src="maps/course-pool.js?v=pace-20261230a"></script>
+<script src="maps/index.js?v=overboard-20261230a"></script>
+<script src="maps/progress.js?v=pace-20261230b"></script>
 <script src="maps/goals.js?v=panels-20261214a"></script>
-<script src="maps/happiness-yardsticks.js?v=med10-20261223a"></script>
-<script src="maps/passenger-happiness.js?v=nobadge-marks-20261227a"></script>
+<script src="maps/happiness-yardsticks.js?v=med10-loops-20261226a"></script>
+<script src="maps/passenger-happiness.js?v=pairs-20261229a"></script>
 <script>
 
 // =====================================================================
@@ -2800,9 +2841,11 @@ function busJunctionAdmissionStop(path,dist,obstacles,selfKey) {
 // junction. If it moves off once this one has entered, the entrant's claim
 // holds it at its line (acceptedJunctionOccupancyStop). The whole path to
 // beyond the junction must be clear, so the entrant never stops inside it.
-function stationaryClearOfMovement(gp,dist,movement,obs) {
+// upTo, gap (optional): the asking vehicle stops at upTo, short of the
+// movement's end, so only its way there counts (keepBoxClearStop).
+function stationaryClearOfMovement(gp,dist,movement,obs,upTo=Infinity,gap=ROAD_VEHICLE_GAP) {
   if (!(obs.speed<=0.01)) return false;
-  const end=movementClearDistance(gp,movement);
+  const end=Math.min(movementClearDistance(gp,movement),upTo);
   const sweep=junctionBodySweep(gp,Math.max(dist,movement.lineDist),end);
   // Most standing vehicles are nowhere near the sweep. Every body test starts
   // by comparing centre distance with both radii plus the gap, so a vehicle
@@ -2817,7 +2860,7 @@ function stationaryClearOfMovement(gp,dist,movement,obs) {
   const fp=obs.footprint||(obs.footprint=roadVehicleFootprint(obs.path,obs.dist));
   if(Math.hypot(Math.max(box.minX-fp.x,0,fp.x-box.maxX),Math.max(box.minY-fp.y,0,fp.y-box.maxY))>
     box.radius+Math.hypot(fp.halfLength,fp.halfWidth)+ROAD_VEHICLE_GAP+1e-6)return true;
-  return !sweep.some(body=>roadObstacleOverlaps(body,obs,ROAD_VEHICLE_GAP));
+  return !sweep.some(body=>roadObstacleOverlaps(body,obs,gap));
 }
 // Keep the box clear: do not cross a junction line while a stationary
 // vehicle stands in this vehicle's path through the junction (a queue
@@ -2826,8 +2869,43 @@ function stationaryClearOfMovement(gp,dist,movement,obs) {
 // movement that would have cleared the way.
 function keepBoxClearStop(gp,dist,obstacles,selfKey) {
   let stop=Infinity;
+  // A bus whose own stop lies inside a movement's sweep (a turn's fitted
+  // curve ends well past the box) stops there, clear of the box: it needs
+  // the road as far as its stop, not to the sweep's end. Behind the bus
+  // standing at that stop's other berth it needs to get within half a tile
+  // of its own, where it serves the stop (d1's rule), body to body. Before
+  // this a bus turning right into a stop two tiles past the junction stood
+  // at its line while the front berth was taken, its own berth free (5501
+  // S09, owner, DECISIONS.md 2026-12-29).
+  let own;
+  const reach=function(movement,nid){
+    if(own===undefined){
+      own=null;
+      const self=obstacles.find(o=>o.key===selfKey),st=self&&self.state;
+      if(st && !st.dwelling && (gp.stopList||[]).length){
+        own=st.d1ServiceTarget||nextStopAhead(gp,dist);
+        if(!st.d1ServiceTarget && justServedStopAhead(st,own)) own=nextStopAhead(gp,own.frontDist);
+      }
+    }
+    if(!own || !(own.frontDist<movementClearDistance(gp,movement))) return null;
+    const to=nid===own.nid ? {upTo:own.frontDist-TILE/2,gap:0} : {upTo:own.frontDist,gap:ROAD_VEHICLE_GAP};
+    // Only where the bus, stopped as early as that, has its tail out of the
+    // marked box: a pair of berths is shifted on only as far as the road
+    // past the stop allows (d1StopBerths), so a rear berth can lie on the
+    // junction, and a bus for that one waits at its line as before.
+    return to.upTo-roadVehicleLength(gp)>=movement.clearDist-1e-6 ? to : null;
+  };
+  const clearOf=function(movement,obs,nid){
+    const to=reach(movement,nid);
+    return to ? stationaryClearOfMovement(gp,dist,movement,obs,to.upTo,to.gap) : stationaryClearOfMovement(gp,dist,movement,obs);
+  };
   for (const movement of (gp.junctionMovements||[])) {
-    if (dist>movement.lineDist+1e-6 || movement.lineDist-dist>LOOKAHEAD_DISTANCE) continue;
+    // At its line still when a hair past it: a car released by one rule and
+    // held at once by the red light came to rest 0.0014 px over the line, and
+    // on its green went into the box behind a bus on its way to a stop there
+    // (5003 seed 1, 2026-12-26). TILE*.025 is the room below which no vehicle
+    // sets off (advanceRoadVehicle's driverReady).
+    if (dist>movement.lineDist+TILE*.025 || movement.lineDist-dist>LOOKAHEAD_DISTANCE) continue;
     const centre=pointAtDistance(gp,(movement.lineDist+movement.clearDist)/2);
     const reach=(movement.clearDist-movement.lineDist)/2+TILE*2+movementClearDistance(gp,movement)-movement.clearDist;
     for (const obs of obstacles) {
@@ -2837,7 +2915,7 @@ function keepBoxClearStop(gp,dist,obstacles,selfKey) {
       if (obs.key===selfKey || !obs.path || (obs.reservation && !obs.pullingOut) || !(obs.speed<=0.01)) continue;
       const f=obs.footprint||roadVehicleFootprint(obs.path,obs.dist);
       if (Math.hypot(f.x-centre.x,f.y-centre.y)>reach) continue;
-      if (!stationaryClearOfMovement(gp,dist,movement,obs)) { stop=Math.min(stop,movement.lineDist); break; }
+      if (!clearOf(movement,obs,obs.state&&obs.state.dwelling?obs.state.dwellStopNid:null)) { stop=Math.min(stop,movement.lineDist); break; }
     }
     if (stop<=movement.lineDist) continue;
     // A bus on its way stands next at its stop: following it in when that
@@ -2846,10 +2924,23 @@ function keepBoxClearStop(gp,dist,obstacles,selfKey) {
     // junction, the bus laid over 8.5 minutes just past it, and the car's
     // tail locked the crossing). Only a bus ahead of us: one behind cannot
     // reach that stop before we have gone.
+    // A standing bus is on its way too when we give way to it here: it goes
+    // first, then stands at that stop (5003 seed 1, 2026-12-26: a car waiting
+    // to turn left set off with the oncoming bus on their green, the bus
+    // turned into the car's exit and laid over there, and the car stood in the
+    // junction until the watchdog faded it, with a queue and a bus behind it).
+    // Not a bus that stands because of us.
     const here=pointAtDistance(gp,dist),ahead=headingVectorAtDistance(gp,dist);
+    let self;
     for (const obs of obstacles) {
       const st=obs.state;
-      if (obs.key===selfKey || !obs.path || !st || st.dwelling || obs.speed<=0.01 || !(obs.path.stopList||[]).length) continue;
+      if (obs.key===selfKey || !obs.path || !st || st.dwelling || !(obs.path.stopList||[]).length) continue;
+      if (obs.speed<=0.01) {
+        if (!obs.path.junctionMovements.some(other=>other.junctionId===movement.junctionId && movementYieldsTo(movement,other) &&
+          obs.dist<=movementClearDistance(obs.path,other)+SAFETY_RADIUS && obs.dist>=other.lineDist-LOOKAHEAD_DISTANCE)) continue;
+        if (self===undefined) self=obstacles.find(o=>o.key===selfKey)||null;
+        if (self && (heldAtAdmissionBy(obs,self) || heldByBody(obs,self))) continue;
+      }
       const now=obs.footprint||roadVehicleFootprint(obs.path,obs.dist);
       if (Math.hypot(now.x-centre.x,now.y-centre.y)>reach || (now.x-here.x)*ahead.x+(now.y-here.y)*ahead.y<=0) continue;
       let next=st.d1ServiceTarget||nextStopAhead(obs.path,obs.dist);
@@ -2857,7 +2948,7 @@ function keepBoxClearStop(gp,dist,obstacles,selfKey) {
       const at={path:obs.path,dist:next.frontDist,speed:0};
       const f=at.footprint=roadVehicleFootprint(obs.path,next.frontDist);
       if (Math.hypot(f.x-centre.x,f.y-centre.y)>reach) continue;
-      if (!stationaryClearOfMovement(gp,dist,movement,at)) { stop=Math.min(stop,movement.lineDist); break; }
+      if (!clearOf(movement,at,next.nid)) { stop=Math.min(stop,movement.lineDist); break; }
     }
   }
   return stop;
@@ -3308,7 +3399,15 @@ function acceptedJunctionOccupancyStop(gp,dist,obstacles,selfKey,cap=Infinity) {
         // the remaining-sweep comparisons below dominate the cost.
         if(yields||clearingSignal){
           const conflict=junctionConflictWindow(obs.path,claim,gp,movement);
-          if((!clearingSignal&&cur<conflict.first-TILE*.025)||cur>conflict.last+TILE*.025)continue;
+          // An entrant still short of the crossing can wait there for us, as
+          // a car in the box waits to reserve its turn. A moving bus over its
+          // line does not stop again before the crossing: priority traffic
+          // waits for it at the line, or it drives into the bus's way and
+          // the two hold each other (9501 seed 3, 2026-12-27: a car stopped
+          // in the box against the bus's turn claim, the bus then against
+          // the car, 9.4 minutes).
+          const committedBus=!obs.path.motion&&String(obs.key).startsWith("bus:")&&obs.speed>.01;
+          if((!clearingSignal&&!committedBus&&cur<conflict.first-TILE*.025)||cur>conflict.last+TILE*.025)continue;
         }
         if(opposing){
           if(!isFinite(junctionConflictWindow(obs.path,claim,gp,movement).first))continue;
@@ -3834,6 +3933,10 @@ function spareTimeMinutes(route, buses, frequency) {
   // not "unused" time for this gameplay hint.
   return Math.max(0, 60.0 * buses / frequency - physicalMinRoundTrip(route));
 }
+// Spare time the route controls mark: more than a quarter of the wait between
+// buses (DECISIONS.md 2026-12-30, "Spare time over a quarter of the headway").
+const SPARE_HIGH_SHARE = 0.25;
+function spareHigh(spare, frequency) { return frequency > 0 && spare > SPARE_HIGH_SHARE * 60 / frequency + 1e-9; }
 function secondAnchorFor(route,anchor) {
   const stops=route.stopPositions||[];
   if(stops.length<2)return "";
@@ -4754,7 +4857,7 @@ function originEventIntervals(originPlace, policy, places, costOnly) {
   for(let j=0;j<nc;j++){candPhase[j]=events[candidates[j]].phase;candValue[j]=values[candidates[j]];}
   let integral=0;const groups=[];
   for(let i=0;i<phases.length;i++){
-    const start=phases[i],next=phases[(i+1)%phases.length];let gap=mod(next-start,60);if(gap<=1e-12)gap=60;
+    const start=phases[i],next=phases[(i+1)%phases.length];let gap=mod(next-start,60);if(phases.length===1)gap=60;  // a lone phase is an hour from itself; two a rounding step apart are 1e-12 apart (DECISIONS.md 2026-12-29)
     // mod(x,60) and Math.min written out: the same arithmetic, no calls.
     let best=Infinity;
     for(let j=0;j<nc;j++){let delta=((candPhase[j]-start)%60+60)%60;if(delta<=1e-12)delta=60;const t=delta+candValue[j];if(t<best)best=t;}
@@ -5923,7 +6026,7 @@ function syncRouteDisplaySettings() {
 // and a line of help on the left, an on/off switch on the right. The button
 // keeps its id, handler, text and aria-pressed; its text is hidden and the
 // name labels it. Modules that add their own switch (map labels, colour-blind
-// mode, timetable overlay) build their row with this too.
+// mode) build their row with this too.
 function settingsSwitchRow(btn, name, desc) {
   const row = document.createElement("div");
   row.className = "setting-row";
@@ -5975,7 +6078,14 @@ function confirmResetProgress(btn) {
   btn.classList.remove("confirming");
   btn.textContent = "Progress reset";
   resetProgressTimer = setTimeout(function() { btn.textContent = "Reset progress"; }, 2000);
-  window.GoodServiceProgress.reset();
+  // A new run can have other maps of the pool (maps/course-pool.js), and
+  // maps load with the page.
+  if (window.GoodServiceProgress.reset()) {
+    // The new run starts empty: the network kept for a reload goes (maps/network-keep.js).
+    if (window.GoodServiceNetworkKeep) window.GoodServiceNetworkKeep.forget();
+    location.reload(); return;
+  }
+  if (window.GoodServiceNetworkKeep) window.GoodServiceNetworkKeep.forget(true);
   // The panel stays open: its summary now says nothing is passed (review of #364).
   if (window.GoodServiceMenu && window.GoodServiceMenu.progressSummary) window.GoodServiceMenu.progressSummary();
   loadLevel(0).catch(function(err){ console.error("FATAL: level failed PAR witness verification", err); });
@@ -7392,7 +7502,7 @@ function showRefusalAt(col, row, message) {
     if (!p) return false;
     const x = m.a * p.x + m.c * p.y + m.e, y = m.b * p.x + m.d * p.y + m.f, R = 14;
     const wrapRect = wrap.getBoundingClientRect();
-    const blockers = ["layoutTopHud", "layoutRightRail", "layoutBottomFloat", "tutorialCoach", "blockedActionHint"]
+    const blockers = ["layoutTopHud", "layoutRightRail", "layoutRailActions", "layoutBottomFloat", "tutorialCoach", "blockedActionHint"]
       .map(function(id) { const el = document.getElementById(id); return el ? el.getBoundingClientRect() : null; })
       .filter(function(r) { return r && r.width > 0 && r.height > 0; });
     const rect = { left: x - R, top: y - R, right: x + R, bottom: y + R, width: 2 * R, height: 2 * R };
@@ -7979,7 +8089,7 @@ function updateBusTransitionStatus() {
   let messages=null;
   for(let i=0;i<routes.length;i++) {
     const id=routes[i].id;let count=0,moved=0;
-    for(const e of RETIRING_ROUTES)if(e.replacesRouteId===id){if(e.reassigned)moved++;else count++;}
+    for(const e of RETIRING_ROUTES)if(e.replacesRouteId===id&&!e.noTimetable){if(e.reassigned)moved++;else count++;}
     if(count){if(!messages)messages=[];messages.push("Route "+routeNumberOf(routes[i])+": "+count+" bus"+(count===1?" could":"es could")+
       " not reach the new route, so "+(count===1?"it is":"they are")+" letting passengers off at the next stop."+
       " A replacement follows once "+(count===1?"it has":"they have")+" left.");
@@ -7992,6 +8102,10 @@ function updateBusTransitionStatus() {
     // A returning bus given to this route: it joins once its riders are off.
     if(moved){if(!messages)messages=[];messages.push("Route "+routeNumberOf(routes[i])+": "+(moved===1?"its new bus joins":moved+" new buses join")+
       " after letting passengers off at the next stop.");}
+    // A route with too few buses for any timetable keeps them off the road.
+    if(routes[i].buses>0&&!routeFitsTimetable(routes[i])){if(!messages)messages=[];
+      messages.push("Route "+routeNumberOf(routes[i])+": "+(routes[i].buses===1?"its bus stays":"its buses stay")+
+      " off the road until a timetable fits: give it more buses or shorten it.");}
     // A bus waiting off the road for the timetable (ensureBusStates). Said
     // only after half a second, so a preview that lands at once never flashes it.
     const waiting=TIMETABLE_ENTRY_PENDING&&busEntryWaitsForTimetable(routes[i])?routeBusesNotYetEntered(routes[i]):0;
@@ -8019,7 +8133,11 @@ function transitionSharedStart(cells, joinIndex, target, goal, from) {
 // Such a path is kept only as a fallback: a path that passes no stop of the
 // new route unserved wins if it costs at most serveMargin more. Without
 // serveMargin the cheapest legal path wins, as before.
-function transitionSearch(prefix, place, target, currentDist, serveMargin) {
+// gap (optional, with serveMargin): {bad(nid, cost), margin}, from
+// busGapJoinChoice. The nearest join that passes no stop unserved is taken
+// if neither reading calls it badly timed; else the joins up to `margin`
+// minutes' drive beyond it are read too (DECISIONS.md 2026-12-29).
+function transitionSearch(prefix, place, target, currentDist, serveMargin, gap) {
   const heap=[], best=new Map(), tailLength=Math.ceil(VEHICLE_LENGTH/TILE)+3;
   let distance=0,dropIndex=place?-1:null,direction=null;
   prefix.forEach(function(t,i){
@@ -8049,10 +8167,12 @@ function transitionSearch(prefix, place, target, currentDist, serveMargin) {
     const k=mod(s.following+1,routeN);
     return sameTile(next,routeCells[k]) ? {skipped:s.skipped,following:k} : {skipped:true,following:null};
   };
-  let fallback=null;
+  let fallback=null, chosen=null, nearest=null;
+  const tried=gap?new Set():null;
   while(heap.length) {
     const s=heapPopPath(heap,0), seq=s.tileSeq, at=seq[seq.length-1];
-    if(fallback && s.pathCost>fallback.cost+serveMargin+1e-9) return fallback.plan;
+    if(chosen && s.pathCost>nearest+gap.margin+1e-9) return chosen.second||chosen.plan;
+    if(fallback && !chosen && s.pathCost>fallback.cost+serveMargin+1e-9) return fallback.plan;
     const nid=STOP_TILE_TO_NAME[tileKey(at)];
     if(s.dropIndex===-1 && s.distance+TILE/2>currentDist+1e-6 && STOP_TO_PLACE[nid]===place) {
       s.dropIndex=s.index;
@@ -8073,6 +8193,7 @@ function transitionSearch(prefix, place, target, currentDist, serveMargin) {
     // preserve body, heading and curvature as well as the front coordinate.
     if(s.dropIndex!==-1) for(const goal of goals) {
       if(nid!==goal.nid) continue;
+      if(tried && tried.has(nid)) continue;  // reached sooner already
       const cells=target.gridPath.cells, n=cells.length-1;
       const tail=seq;
       if(tail.length<tailLength) continue;
@@ -8092,7 +8213,24 @@ function transitionSearch(prefix, place, target, currentDist, serveMargin) {
       let passes=false;
       for(let i=prefix.length;i<shared && !passes;i++)
         passes=i!==s.dropIndex && targetStops.has(STOP_TILE_TO_NAME[tileKey(full[i])]);
-      if(!passes) return plan;
+      if(!passes && !gap) return plan;
+      if(!passes) {
+        // Along the route through a join already read: the same drive, not
+        // another join.
+        let same=false;
+        for(let i=shared;i<s.index && !same;i++) same=tried.has(STOP_TILE_TO_NAME[tileKey(full[i])]);
+        if(same) continue;
+        tried.add(nid);
+        if(nearest===null) nearest=s.pathCost;
+        // The nearest join neither reading calls badly timed. With none
+        // in reach, the nearest that one reading calls so, if both call the
+        // nearest so; else the nearest after all.
+        const bad=gap.bad(nid,s.pathCost);
+        if(bad===0) return plan;
+        if(!chosen) chosen={plan:plan,bad:bad};
+        else if(bad<chosen.bad && !chosen.second) chosen.second=plan;
+        continue;
+      }
       if(!fallback) fallback={plan:plan,cost:s.pathCost};
       continue;
     }
@@ -8126,7 +8264,67 @@ function transitionSearch(prefix, place, target, currentDist, serveMargin) {
         clearance:nextClearance,direction:nextDirection},0);
     }
   }
-  return fallback ? fallback.plan : null;
+  return chosen ? chosen.second||chosen.plan : fallback ? fallback.plan : null;
+}
+// Whether the join of a bus coming over from another route is badly timed,
+// read two ways (owner, DECISIONS.md 2026-12-29, "A badly timed join"):
+// - By the buses: it would land less than half a headway from another bus
+//   of the route, ahead or behind. Each running bus has a place on the
+//   timetable's lap, in minutes (when the timetable has a bus at the stop it
+//   comes to next, less the drive there); a join `cost` minutes away puts
+//   the new bus at that stop's place less the drive.
+// - By the timetable: it would be ready at its first timing stop more than
+//   a quarter of a headway from the nearest slot there no running bus
+//   covers (coveredAnchorSlots, as a new bus enters), early or late.
+// bad() counts the readings that call a join bad. Measured on 217 joins
+// taken at random: none bad, 0 of 52 waited over 6 minutes at the timing
+// stop; one, 22%; both, 58%. Against the nearest slot, covered or not, the
+// second reading told nothing. A bus already driving over with a way
+// planned counts as a bus of the route, by its join. Null (the nearest
+// join) with no timetable or no such bus. The search goes up to 12 minutes'
+// drive, or a headway, beyond the nearest join.
+const JOIN_GAP_MARGIN_MIN = 12;
+function busGapJoinChoice(r, bs) {
+  const rc = liveContextForRoute(r.route, r.buses), gp = r.route.gridPath;
+  if (!rc || rc.frequency < 1) return null;
+  // The buses running, and those already driving over with a way planned
+  // (two buses given to a route together must not make for the same slot).
+  const others = {route: r.route, buses: r.buses, busStates: (r.busStates || []).filter(function(o){
+    const tr = o.transition;
+    return o !== bs && Number.isFinite(o.dist) && (!tr || (tr.plan && !tr.replan && !tr.failed));
+  })};
+  if (!others.busStates.length) return null;
+  const nowAbs = simClockAbsoluteMinutes(), headway = 60 / rc.frequency, lap = roundTripTime(rc);
+  const claims = coveredAnchorSlots(others, rc, nowAbs, nowAbs + 2*lap + headway);
+  const places = others.busStates.map(function(o){
+    if (o.transition) {
+      const join = o.transition.plan.join;
+      return scheduledArrivalTime(rc, join.nid) - forecastDrivingMinutes(o.transition.route.gridPath, o.dist, join.frontDist) - CITY_STOP_APPROACH_DELAY;
+    }
+    if (o.dwelling && o.dwellStopNid && gp.frontStopDist[o.dwellStopNid] !== undefined) {
+      const held = o.dwellIsPrimary && Number.isFinite(o.dwellRegulationTargetAbs) ? Math.max(0, o.dwellRegulationTargetAbs - nowAbs) : 0;
+      return scheduledDepartureTime(rc, o.dwellStopNid) - held;
+    }
+    const next = nextStopAhead(gp, o.dist);
+    return scheduledArrivalTime(rc, next.nid) - forecastDrivingMinutes(gp, o.dist, next.frontDist) - CITY_STOP_APPROACH_DELAY;
+  });
+  const read = function(nid, cost){
+    const mine = scheduledArrivalTime(rc, nid) - cost;
+    let room = Infinity, offSlot = 0;
+    places.forEach(function(x){ room = Math.min(room, mod(x - mine, lap), mod(mine - x, lap)); });
+    const f = forecastNextAnchor(others, {dist: gp.frontStopDist[nid] - 2, dwelling: false, dwellStopNid: null, transition: null}, rc, nowAbs + cost);
+    if (f && Number.isFinite(f.readyAbs)) {
+      offSlot = headway;
+      absoluteSlotsAtStop(rc, f.stop, f.readyAbs - headway, f.readyAbs + lap + headway).forEach(function(t){
+        if (!claims.some(function(c){ return c.stop === f.stop && Math.abs(c.slot - t) < 1e-6; })) offSlot = Math.min(offSlot, Math.abs(t - f.readyAbs));
+      });
+    }
+    return {room: room, offSlot: offSlot};
+  };
+  return {margin: Math.min(JOIN_GAP_MARGIN_MIN, headway), read: read, bad: function(nid, cost){
+    const w = read(nid, cost);
+    return (w.room < headway / 2 ? 1 : 0) + (w.offSlot > headway / 4 ? 1 : 0);
+  }};
 }
 // The joining path of a bus the edit left on its route's road: the route
 // itself, to its next stop. Null if its body, or the road it is committed to,
@@ -8277,7 +8475,8 @@ function planBusRouteTransition(r,bs,alongOnly) {
   // route's headway: about how long those passengers would wait otherwise.
   const servedAhead=nextStopAhead(old,bs.dist), justServed=justServedStopAhead(bs,servedAhead)?servedAhead.nid:null;
   const plan=transitionAlongRoute(prefix,tr.place,r.route,dist,justServed) || (alongOnly?null:
-    transitionSearch(prefix,tr.place,r.route,dist,physicalMinRoundTrip(r.route)/Math.max(1,r.buses||1)));
+    transitionSearch(prefix,tr.place,r.route,dist,physicalMinRoundTrip(r.route)/Math.max(1,r.buses||1),
+      tr.fromOffMap && !tr.place ? busGapJoinChoice(r,bs) : null));
   // No legal connection: mark it; the caller retires the bus on its current,
   // unchanged physical path (retireFailedTransitions). A forecast plans on a
   // copy, so this must not act on the bus itself.
@@ -8345,7 +8544,6 @@ function advanceBusRouteTransitions() {
         const moved=dist-bs.dist;
         bs.dist=dist;
         if(Number.isFinite(bs.committedLightStopDist)) bs.committedLightStopDist+=moved;
-        if(Number.isFinite(bs.passFrom)) bs.passFrom+=moved;
         bs.transition=null; bs.lastRenderedSig=null;
         if(tr.fromOffMap) updateBusTransitionStatus();
         return;
@@ -8353,7 +8551,7 @@ function advanceBusRouteTransitions() {
     }
     // Riders getting off at the join finish before it opens for service.
     const alighting=bs.vacateSeats && bs.vacateSeats.length && (bs.seatAnimating || gameClockMs()<bs.dwellUntil);
-    if(tr.plan && bs.dwelling && bs.dwellStopNid===tr.plan.join.nid && !alighting &&
+    if(tr.plan && bs.dwelling && bs.dwellStopNid===tr.plan.join.nid && !alighting && !(bs.pullUp>0) &&
        bs.dist>=tr.plan.join.frontDist-2.5*TILE-1e-6 && !tr.place) {
       // Same incoming geometry and same berth displacement on both paths.
       bs.dist+=tr.plan.goal.frontDist-tr.plan.join.frontDist;
@@ -8409,18 +8607,23 @@ function simulatedRoutes() {
   simulatedRouteCache={routes:routes,retiring:RETIRING_ROUTES,retiringLength:RETIRING_ROUTES.length,entries:entries,result:view};
   return view;
 }
-function retireBus(bs, liveRoute, homeRouteId, replaced) {
+function retireBus(bs, liveRoute, homeRouteId, replaced, noTimetable) {
   // replacesRouteId: the route keeps this bus in its allocation and gets a
-  // replacement once it leaves (a failed transition, retireFailedTransitions).
+  // replacement once it leaves (a failed transition, retireFailedTransitions;
+  // or, noTimetable, a route whose buses fit no timetable, ensureBusStates:
+  // the bus is still the route's, only off the road).
   const entry = { id: "retiring-" + (++retiringSerial), route: liveRoute, buses: 1, busStates: [bs],
                   color: RETIRING_BUS_COLOUR, visible: true, retiring: true, homeRouteId: homeRouteId,
-                  replacesRouteId: replaced ? homeRouteId : null, failedTransition: !!replaced };
+                  replacesRouteId: replaced ? homeRouteId : null, failedTransition: !!replaced && !noTimetable,
+                  noTimetable: !!noTimetable };
   // No timetable identity any more: it serves no schedule and boards nobody.
   bs.lastRegisteredDelay = null; bs.lastScheduledDepartureAbs = null; bs.lastDepartureStopNid = null;
   bs.dwellDepartureAtMs = null; bs.dwellTargetSlot = null; bs.expectedTransferIds = null;
   bs.retiredDone = false;
   bs.lastRenderedSig = null;  // repaint in grey
   if (bs.dwelling) {
+    // Everyone gets off now: a bus driving up to the front berth stops for it.
+    bs.pullUp = 0; bs.speed = 0; bs.accelRate = 0;
     commitDwellPassengerService(bs);
     unloadRetiringBusAtStop(bs, entry, bs.dwellStopNid);
   }
@@ -8616,8 +8819,8 @@ let travelerIdCounter = 0;
 // restarts only the visual simulation; the analytical score is unaffected.
 let travelerNetworkSignature = null;
 // When this map's passengers began to judge the service: the game clock
-// (gameClockMs) when the first bus went out, null before it. A trip that
-// began before then is timed from then, and while buses are still to place
+// (gameClockMs) when the first bus went out, null before it. Nobody is
+// judged before then, and while buses are still to place
 // only buses out / fleet of the late count as unhappy (owner, 2026-12-26;
 // DECISIONS.md "One rule: passengers judge by buses out / fleet", which
 // replaced waiting for a network to reach every place). Set once a map
@@ -8731,11 +8934,11 @@ function resetVisualSimulationForNetworkChange() {
   if (typeof flushSimulationStep === "function") flushSimulationStep();  // never edit under a step in flight (nextAnimationFrame)
   TIMETABLE_CHANGES = {count:TIMETABLE_CHANGES.count + 1, atMs:gameClockMs()};
   // Any timetable/network edit invalidates schedule-control history, but
-  // never the physical position of an existing bus. Both anchor history and
-  // each bus's delay/trip identity are cleared together: the first bus ready
-  // to depart after the reset will be assigned afresh to the nearest current
-  // schedule departure.
-  layoverScheduleState = {};
+  // never the physical position of an existing bus. Each bus's delay/trip
+  // identity is cleared and the slots are read afresh, but when a bus last
+  // left each stop is kept for a route still drawn as it was: the first bus
+  // ready at a timing stop is spaced from that departure (keptStopDepartures).
+  layoverScheduleState = keptStopDepartures();
   // Network/timetable edits may invalidate passenger routing, but they must
   // NEVER relocate a bus that already exists. Bus position and live operating
   // state are physical simulation state, not derived scoring state.
@@ -9603,7 +9806,7 @@ function fastStartObjective(contexts, cp, rides) {
     let integral = 0;
     for (let k = 0; k < phases.length; k++) {
       const start = phases[k], next = phases[(k + 1) % phases.length];
-      let gap = mod(next - start, 60); if (gap <= 1e-12) gap = 60;
+      let gap = mod(next - start, 60); if (phases.length === 1) gap = 60;
       let best = Infinity;
       for (let j = 0; j < nc; j++) { let delta = mod(ph[j] - start, 60); if (delta <= 1e-12) delta = 60; const v = delta + vals[j]; if (v < best) best = v; }
       integral += gap * best - 0.5 * gap * gap;
@@ -11791,10 +11994,11 @@ function drawNetworkLayers(svg) {
 
 // The fleet strip (UI_STYLE_GUIDE.md §9): one bus pictogram per free bus,
 // then a grey one per bus still returning (it can be given a route with +
-// already), and a one-word caption, so the strip says what it counts (owner's
+// already), and a short caption, so the strip says what it counts (owner's
 // bucket list, item 13: nobody noticed the free buses). While a bus is free
 // the strip and every route's + are in the accent colour (maps/ui-skin.css,
-// maps/layout-shell.css), pointing at where it goes.
+// maps/layout-shell.css), pointing at where it goes. With every bus on a
+// route it is a tick and "all buses out".
 function renderFleetAvailability() {
   const freeBuses = freeFleetCount();
   const returning = typeof retiringBusCount === "function" ? retiringBusCount() : 0;
@@ -11803,7 +12007,7 @@ function renderFleetAvailability() {
   remainingFleet.classList.add("fleet-icons");
   remainingFleet.classList.toggle("fleet-empty", freeBuses === 0 && returning === 0);
   remainingFleet.classList.toggle("fleet-free", freeBuses > 0);
-  remainingFleet.setAttribute("data-caption", freeBuses > 0 ? (freeBuses === 1 ? "bus free" : "buses free") : returning > 0 ? "returning" : "");
+  remainingFleet.setAttribute("data-caption", freeBuses > 0 ? (freeBuses === 1 ? "bus free" : "buses free") : returning > 0 ? "returning" : "all buses out");
   const label = freeBuses + " of " + budget + " buses free" + (returning ? ", " + returning + " returning" : "");
   remainingFleet.setAttribute("aria-label", label);
   remainingFleet.title = label;
@@ -12282,43 +12486,73 @@ const freeBuses = renderFleetAvailability();
     prefix.className = "chip-route-prefix";
     prefix.textContent = n + ". ";
     mainLine.appendChild(prefix);
-    if (routeFrequency > 0) {
+    const noTimetable = r.buses > 0 && routeFrequency === 0;
+    if (routeFrequency > 0 || noTimetable) {
+      // "every" above the wait; "too few" above "buses" the same way, so the
+      // narrow desktop column breaks there.
       const every = document.createElement("span");
-      every.className = "route-time-kind";
-      every.textContent = "every ";
+      every.className = "route-time-kind" + (noTimetable ? " route-no-timetable" : "");
+      every.textContent = routeFrequency > 0 ? "every " : (Math.floor(60 * r.buses / physicalMinRoundTrip(r.route)) < 1 ? "too few " : "no ");
       mainLine.appendChild(every);
     }
     const value = document.createElement("span");
     value.className = "route-time-value";
-    value.textContent = routeFrequency > 0 ? routeHeadwayText(routeFrequency) : (r.buses > 0 ? "\u2014" : "no buses");
+    // Buses but no timetable: they stay off the road (ensureBusStates), and
+    // the controls say why instead of a dash (owner, 2026-12-30): too few
+    // for one trip an hour, or (rarely) no whole-minute timetable at all.
+    const loopMin = physicalMinRoundTrip(r.route);
+    const tooFew = r.buses > 0 && routeFrequency === 0 && Math.floor(60 * r.buses / loopMin) < 1;
+    let needed = 0;
+    if (r.buses > 0 && routeFrequency === 0) for (let b = r.buses + 1; b <= r.buses + 20 && !needed; b++) if (fMax(r.route, b) >= 1) needed = b;
+    value.textContent = routeFrequency > 0 ? routeHeadwayText(routeFrequency) : (r.buses > 0 ? (tooFew ? "buses" : "timetable") : "no buses");
+    if (r.buses > 0 && routeFrequency === 0) value.classList.add("route-no-timetable");
     mainLine.appendChild(value);
     mainLine.title = routeFrequency > 0
       ? "A bus every " + routeHeadwayText(routeFrequency) + " (" + routeFrequency + " an hour)."
-      : (r.buses > 0 ? "No timetable fits this route with its buses." : "No buses on this route yet.");
+      : (r.buses > 0 ? (tooFew ? "One loop takes " + Math.ceil(loopMin) + " min: " + (r.buses === 1 ? "one bus" : r.buses + " buses") + " cannot run a trip an hour."
+          : "No whole-minute timetable fits this route with " + (r.buses === 1 ? "one bus" : r.buses + " buses") + ".") +
+        " " + (r.buses === 1 ? "It stays" : "They stay") + " off the road until " +
+        (needed ? "the route has " + needed + " buses, or is shorter." : "the route is shorter.")
+        : "No buses on this route yet.");
     freq.appendChild(mainLine);
     const timeLine = document.createElement("div");
     timeLine.className = "chip-spare";
     let timeValue = "";
     let timeKind = "";
     if (r.buses > 0 && routeFrequency > 0) {
-      const spare = Math.floor(spareTimeMinutes(r.route, r.buses, routeFrequency));
+      const spareExact = spareTimeMinutes(r.route, r.buses, routeFrequency);
+      const spare = Math.floor(spareExact);
       timeValue = spare + " min";
       timeKind = "spare per loop";
       timeLine.title = "Each loop has " + spare + " min more than its buses need to drive it and wait the minimum at the timing stops.";
+      // More than a quarter of the wait between buses (owner, 2026-12-30;
+      // DECISIONS.md "Spare time over a quarter of the headway"): rare in
+      // networks near the planner's, though not unknown.
+      if (spareHigh(spareExact, routeFrequency)) {
+        timeLine.classList.add("chip-spare-high");
+        timeLine.title += " That is over a quarter of the wait between buses: one more stop, or a bus moved to another route, may use it.";
+      }
     } else if (r.buses > 0) {
-      timeLine.textContent = "—";
+      // What one loop takes, so what is missing; or how many buses it needs.
+      timeValue = Math.ceil(loopMin) + " min";
+      timeKind = "loop";
+      timeLine.title = mainLine.title;
     } else {
       const minRoundTime = r.route.baseCycleTime + minimumLayover(r.route);
       timeValue = Math.ceil(minRoundTime) + " min";
-      timeKind = "per loop";
+      timeKind = "loop";
       timeLine.title = "One loop takes " + Math.ceil(minRoundTime) + " min, with the minimum wait at the timing stops.";
     }
     if (timeKind) {
       const number = document.createElement("span");
       number.className = "route-time-value";
-      number.textContent = timeValue + " ";
+      // A loop's whole time reads "loop 74 min", word first, so that it is
+      // not taken for "6 min spare per loop" (owner, 2026-12-30).
+      const loopFirst = timeKind === "loop";
+      number.textContent = timeValue + (loopFirst ? "" : " ");
       const kind = document.createElement("span");
       kind.className = "route-time-kind";
+      if (loopFirst) timeKind = "loop ";
       // "spare" and "per loop" as two parts, so the narrow desktop column
       // breaks the descriptor there and nowhere else.
       timeKind.split(/(?= per loop$)/).forEach(function(part) {
@@ -12326,8 +12560,8 @@ const freeBuses = renderFleetAvailability();
         piece.textContent = part;
         kind.appendChild(piece);
       });
-      timeLine.appendChild(number);
-      timeLine.appendChild(kind);
+      if (loopFirst) { timeLine.appendChild(kind); timeLine.appendChild(number); }
+      else { timeLine.appendChild(number); timeLine.appendChild(kind); }
     }
     freq.appendChild(timeLine);
     chip.appendChild(freq);
@@ -12608,8 +12842,10 @@ const freeBuses = renderFleetAvailability();
         statusLine.textContent = globallyCertified
           ? "BUG: you found a legal network " + (par-val).toFixed(2) +
             " min below the globally certified optimum. The exact network is saved in LAST_PAR_VIOLATION."
-          : "You beat the planner's best by " + (par-val).toFixed(2) +
-            " min. The exact network is saved in LAST_PAR_VIOLATION.";
+          : "You beat the planner's best by " + (par-val).toFixed(2) + " min." +
+            // Where the network is kept is for Developer mode: a player read
+            // the variable's name on a phone (playtest of 2026-12-17).
+            (typeof showDebugTimes !== "undefined" && showDebugTimes ? " The exact network is saved in LAST_PAR_VIOLATION." : "");
         levelComplete = true;
       } else {
         scoreChip.className = "score-chip " + (meetsPar ? "ok" : "wait");
@@ -12619,15 +12855,18 @@ const freeBuses = renderFleetAvailability();
         // On a map judged by happy passengers the score line is no pass line.
         const nearPass = !meetsPar && !happinessJudged() && typeof nearPassText === "function" ? nearPassText(currentMapId(), par, val) : "";
         statusLine.textContent = meetsPar
-          ? (globallyCertified ? "You matched the planner's proven optimum. Nice work!"
-                               : "You matched the planner's best. Nice work!") +
+          ? (globallyCertified ? "You matched the planner's proven optimum."
+                               : "You matched the planner's best.") +
             // A match passes once the passengers are happy (owner, 2026-12-23).
-            (happinessJudged() && !window.GoodServiceHappiness.passed() ? " The map passes when the passengers are happy." : "")
+            // One or the other, to fit the two lines a phone has (2026-12-27).
+            (happinessJudged() && !window.GoodServiceHappiness.passed() ? " The map passes when the passengers are happy." : " Nice work!")
           : nearPass;
         // Buses queueing for a stop explain a score short of the best; on a
         // match there is nothing left to improve (GUI review, 2026-12-25).
-        if (hasPlatformConflict && !meetsPar) statusLine.textContent = (statusLine.textContent ? statusLine.textContent + " " : "") +
-          platformConflictMessage(result) +
+        // The message is empty where no bus really waits (maps/index.js).
+        const queueText = hasPlatformConflict && !meetsPar ? platformConflictMessage(result) : "";
+        if (queueText) statusLine.textContent = (statusLine.textContent ? statusLine.textContent + " " : "") +
+          queueText +
           " Included overlap delay: " + Number(result.platformDelay||0).toFixed(2) + " min/passenger.";
         if (meetsPar) {
           levelComplete = true;
@@ -12698,12 +12937,20 @@ const freeBuses = renderFleetAvailability();
   if (drawingStatus) statusLine.textContent = drawingStatus;
   // A pass (maps/goals.js) opens the next map; a match is a pass too, on a
   // judged map once the passengers are happy.
-  if (levelPassed && currentLevelIndex < total - 1) {
+  // Where Next leads: the next map, or further on after a quick pass
+  // (maps/course-pace.js; maps/progress.js nextFrom).
+  const nextIndex = levelPassed && window.GoodServiceProgress && typeof window.GoodServiceProgress.nextFrom === "function" && !(typeof isFreePlay === "function" && isFreePlay()) ?
+    window.GoodServiceProgress.nextFrom(currentLevelIndex, currentMapId(), total) : currentLevelIndex + 1;
+  if (levelPassed && nextIndex < total) {
     nextBtn.style.display = "inline-block";
-    // The next map of this level, or the first of the next (maps/course.js).
-    nextBtn.textContent = courseEntry(currentLevelIndex + 1).level === courseEntry(currentLevelIndex).level ? "Next map \u2192" : "Next Level \u2192";
+    // The next map of this level, or the first of the next (maps/course.js);
+    // a map further on by its number, so the player sees which were passed
+    // over.
+    const nextEntry = courseEntry(nextIndex);
+    nextBtn.textContent = nextIndex > currentLevelIndex + 1 ? "Skip to " + (nextEntry.level + 1) + (nextEntry.maps > 1 ? "." + (nextEntry.map + 1) : "") + " \u2192" :
+      nextEntry.level === courseEntry(currentLevelIndex).level ? "Next map \u2192" : "Next Level \u2192";
     nextBtn.disabled = false;
-    nextBtn.onclick = function(){ loadLevel(currentLevelIndex + 1).catch(function(err){ console.error("FATAL: level failed PAR witness verification", err); }); };
+    nextBtn.onclick = function(){ loadLevel(nextIndex).catch(function(err){ console.error("FATAL: level failed PAR witness verification", err); }); };
   } else if (levelPassed && typeof tierModeRequested === "function" && tierModeRequested()) {
     // The tools' tier mode has no course, so no end screen (review of #364).
     nextBtn.style.display = "inline-block";
@@ -12803,7 +13050,7 @@ function renderODPanel() {
     return r ? r.color : "var(--text)";
   };
   const placeHead = function(p){
-    return "<th scope='col' style='color:" + (PLACE_COLORS[p] || "var(--text)") + ";' title='" + odEscape(placeLabel(p)) + "'>" + odEscape(ids.places[p] || p) + "</th>";
+    return "<th scope='col' style='color:" + (PLACE_COLORS[p] || "var(--text)") + ";'><span class='od-place'>" + odEscape(placeLabel(p)) + "</span></th>";
   };
   // In the player's words, with the small figures explained (GUI review,
   // 2026-12-25).
@@ -12819,7 +13066,7 @@ function renderODPanel() {
       const dem = o === d ? 0 : Number(DEMAND[o + "|" + d] || 0);
       if (dem <= 0) { html += "<td class='od-empty'></td>"; return; }
       const od = byPair[o + "|" + d];
-      let paths = "", title = (ids.places[o] || o) + " \u2192 " + (ids.places[d] || d) + ": " + dem.toFixed(1) + "/h";
+      let paths = "", title = placeLabel(o) + " \u2192 " + placeLabel(d) + ": " + dem.toFixed(1) + "/h";
       if (od && od.unreachable) {
         paths = "<span class='od-cell-paths od-unreached'>\u2014</span>";
         title += "\nunreachable";
@@ -12894,11 +13141,33 @@ function layoverScheduleSignature(route, buses, stopNid) {
           Number(rc.layoverFraction || 0).toFixed(12),
           scheduledDepartureTime(rc, stopNid).toFixed(12)].join("|");
 }
-function resetLayoverScheduleForRoute(routeId) {
-  const prefix = routeId + ":";
-  Object.keys(layoverScheduleState).forEach(function(key){
-    if (key.indexOf(prefix) === 0) delete layoverScheduleState[key];
+// A changed timetable keeps what is real: when a bus last left each stop of
+// a route that is still drawn as it was, if that bus is still on the route.
+// Only the slots are read afresh (the signature). A reshaped route is a new
+// route with a new id, so its record goes; so does the departure of a bus
+// since taken off, which nobody follows (5501: the one bus left on an hourly
+// route held 59 minutes behind it). Owner, DECISIONS.md 2026-12-28.
+function keptStopDepartures(routeId) {
+  const onRoute = {}, kept = {};
+  routes.forEach(function(r){
+    if (!r.route || !(Number(r.buses) > 0)) return;
+    const keys = onRoute[r.route.id] = {};
+    (r.busStates || []).forEach(function(bs){ keys[busObstacleKey(bs)] = true; });
   });
+  Object.keys(layoverScheduleState).forEach(function(key){
+    const id = key.slice(0, key.indexOf(":")), st = layoverScheduleState[key];
+    if (routeId !== undefined && id !== String(routeId)) kept[key] = st;  // another route's: as it is
+    else if (onRoute[id] && onRoute[id][st.lrdBus] && Number.isFinite(st.lrdAbs))
+      kept[key] = {lrdAbs: st.lrdAbs, lrdBus: st.lrdBus, signature: null};
+  });
+  return kept;
+}
+function noteStopDeparture(route, bs, nowAbs) {
+  const key = layoverScheduleKey(route, bs.dwellStopNid), st = layoverScheduleState[key] || (layoverScheduleState[key] = {signature: null});
+  st.lrdAbs = nowAbs; st.lrdBus = busObstacleKey(bs);
+}
+function resetLayoverScheduleForRoute(routeId) {
+  layoverScheduleState = keptStopDepartures(routeId);
   const wrapper = routes.find(function(r){ return r.route && r.route.id === routeId; });
   if (wrapper) (wrapper.busStates || []).forEach(function(bs){
     bs.lastRegisteredDelay = null;
@@ -12916,14 +13185,14 @@ function syncLayoverScheduleState(route, buses, stopNid, nowAbs) {
   const sig = layoverScheduleSignature(route, buses, stopNid);
   let st = layoverScheduleState[key];
   if (!st || st.signature !== sig) {
-    // A new timetable discards any actual-departure history from the old one.
+    // A new timetable keeps the last actual departure from this stop.
     const nsd = nextScheduledSlotAbsolute(route, buses, stopNid, nowAbs);
     if (nsd === null) { delete layoverScheduleState[key]; return null; }
     // Both anchors use the previous and next scheduled slots; their actual
     // departures (LRD) are tracked independently from the timetable.
     const prior = previousScheduledSlotAbsolute(route,buses,stopNid,nowAbs);
     st = { lsdAbs: prior === null ? nsd : prior, nsdAbs: nsd,
-           lrdAbs: null, signature: sig };
+           lrdAbs: st && Number.isFinite(st.lrdAbs) ? st.lrdAbs : null, lrdBus: st ? st.lrdBus : undefined, signature: sig };
     layoverScheduleState[key] = st;
   }
   let guard = 0;
@@ -12979,74 +13248,17 @@ function midpointSnappedAnchorDeparture(route, buses, stopNid, readyAbs, previou
   return nearestSchedulePair(lsd,nsd,midpoint,true);
 }
 
-// What the departure midpoint-and-snap starts from when nothing has left
-// this anchor since the timetable changed: the slot here of the trip the bus
-// ahead on the loop is running. Without it the first bus took the slot
-// nearest its ready time whatever its partner was doing; ready just short of
-// half a headway late, that was the trip the bus ahead was already running,
-// and the two ran half a lap bunched (DECISIONS.md 2026-12-26).
-// The trip is read from where the bus ahead is, as a real previous departure
-// is an actual one: when it reaches its next stop against the timetable's
-// arrival there, or the slot it holds for at a timing stop. Null when the
-// route has no other bus on its loop. (readyAbs: when this bus is ready at
-// the anchor; the boards ask ahead of time.)
-function busAheadAnchorSlot(route, buses, stopNid, bs, mates, nowAbs, readyAbs=nowAbs) {
-  const gp = route && route.gridPath, rc = liveContextForRoute(route, buses);
-  if (!gp || !gp.stopList || !gp.stopList.length || !rc || rc.frequency < 1 || !bs || !mates) return null;
-  let ahead = null, gap = Infinity;
-  mates.forEach(function(o){
-    if (o === bs || o.transition || !Number.isFinite(o.dist)) return;
-    const g = mod(o.dist - bs.dist, gp.totalLength);
-    if (g < gap) { gap = g; ahead = o; }
-  });
-  if (!ahead) return null;
-  const lap = roundTripTime(rc);
-  let raw;
-  const held = ahead.dwelling && ahead.dwellIsPrimary && Number.isFinite(ahead.dwellRegulationTargetAbs)
-    ? layoverScheduleState[layoverScheduleKey(route, ahead.dwellStopNid)] : null;
-  if (held && held.signature === ahead.dwellRegulationSignature) {
-    raw = ahead.dwellRegulationTargetAbs - scheduledDepartureDelta(rc, stopNid, ahead.dwellStopNid);
-  } else {
-    let stop, arrivalAbs;
-    if (ahead.dwelling && ahead.dwellStopNid && Number.isFinite(ahead.dwellArrivalAbs)) {
-      stop = ahead.dwellStopNid; arrivalAbs = ahead.dwellArrivalAbs;
-    } else {
-      let next = ahead.d1ServiceTarget || nextStopAhead(gp, ahead.dist);
-      if (!ahead.d1ServiceTarget && justServedStopAhead(ahead, next)) next = nextStopAhead(gp, next.frontDist);
-      stop = next.nid;
-      arrivalAbs = nowAbs + forecastDrivingMinutes(gp, ahead.dist, next.frontDist) + CITY_STOP_APPROACH_DELAY;
-    }
-    // scheduledArrivalTime counts half a normal dwell after the bus stops.
-    raw = arrivalAbs + BASE_DWELL*0.5 -
-      mod(scheduledArrivalTime(rc, stop) - scheduledDepartureTime(rc, stopNid), lap);
-  }
-  if (!Number.isFinite(raw) || !Number.isFinite(readyAbs)) return null;
-  // Its last passage here before this bus is ready, not one still to come.
-  raw += lap * Math.floor((readyAbs - raw) / lap + 1e-9);
-  return initialAnchorScheduledDeparture(route, buses, stopNid, raw);
-}
-
-// The slot a bus leaves an anchor on: midpoint-and-snap from the last
-// departure there, or, with none since the timetable changed, from the trip
-// of the bus ahead. The departure boards forecast with it too
-// (maps/timetable-overlay.js).
-function anchorDepartureTarget(route, buses, stopNid, readyAbs, previousActualAbs, bs, mates, nowAbs) {
-  const previous = Number.isFinite(previousActualAbs) ? previousActualAbs
-    : busAheadAnchorSlot(route,buses,stopNid,bs,mates,nowAbs,readyAbs);
-  return midpointSnappedAnchorDeparture(route,buses,stopNid,readyAbs,previous);
-}
-
 // Keep a bus's chosen timetable slot stable during late boarding and
 // transfer holds; only a changed timetable signature may reselect it.
-function latchedMidpointAnchorDeparture(bs, route, buses, stopNid, readyAbs, st, mates=null) {
+function latchedMidpointAnchorDeparture(bs, route, buses, stopNid, readyAbs, st) {
   const signature = st ? st.signature : null;
   if (bs.dwellRegulationSignature !== signature) {
     bs.dwellRegulationSignature = signature;
     bs.dwellRegulationTargetAbs = null;
   }
   if (Number.isFinite(readyAbs) && !Number.isFinite(bs.dwellRegulationTargetAbs)) {
-    bs.dwellRegulationTargetAbs = anchorDepartureTarget(
-      route,buses,stopNid,readyAbs,st ? st.lrdAbs : null,bs,mates,simClockAbsoluteMinutes()
+    bs.dwellRegulationTargetAbs = midpointSnappedAnchorDeparture(
+      route,buses,stopNid,readyAbs,st ? st.lrdAbs : null
     );
   }
   return bs.dwellRegulationTargetAbs;
@@ -13079,9 +13291,6 @@ function registerBusDepartureDelay(bs, rc, stopNid, actualAbs, scheduledAbs=null
   bs.lastRegisteredDelay = actualAbs - target;
   bs.lastScheduledDepartureAbs = target;
   bs.lastDepartureStopNid = stopNid;
-  // Departure boards (maps/timetable-overlay.js, display only).
-  if (typeof window !== "undefined" && window.timetableOverlayNoteDeparture)
-    window.timetableOverlayNoteDeparture(rc, stopNid, actualAbs, target);
   return bs.lastRegisteredDelay;
 }
 
@@ -13199,6 +13408,12 @@ function busSteeringTravelLimit(path,fromFront,toFront,dt) {
     const a=breaks[i-1],b=breaks[i],angle=busSteeringAngleAt(path,a),change=Math.abs(busSteeringAngleAt(path,b)-angle);
     if(change<=remaining+1e-12){remaining=Math.max(0,remaining-change);continue;}
     let lo=a,hi=b;for(let j=0;j<24;j++){const mid=(lo+hi)/2;if(Math.abs(busSteeringAngleAt(path,mid)-angle)<=remaining)lo=mid;else hi=mid;}
+    // No way on at all: the angle jumps here (two turns of a spliced path
+    // overlap, and one ends inside the other). No steering rate crosses a
+    // jump, so the bus would stand there for good (owner's playtest of
+    // 5501, 2026-12-27; 16501, 2026-12-22). Step over it: a snap of the
+    // wheels is the lesser fault.
+    if(lo-from<1e-4)return Math.min(toFront,lo+1e-3+ROTATION_OFFSET);
     return lo+ROTATION_OFFSET;
   }
   return toFront;
@@ -13334,32 +13549,48 @@ function d1RearBerthAlighting(stopNid, excludeBs) {
     });
   });
 }
-function d1BusApproachingStop(stopNid, excludeBs) {
+function d1BusApproachingStop(stopNid, excludeBs, obstacles) {
+  const standing=obstacles && excludeBs ? obstacles.filter(function(o){ return o.key===busObstacleKey(excludeBs) && !o.reservation; }) : [];
   for (const r of simulatedRoutes()) {
     if (!r.busStates || r.buses<=0) continue;
     const gp=r.route.gridPath;
     for (const bs of r.busStates) {
       if (bs===excludeBs || bs.dwelling) continue;
       const nxt=nextStopAhead(gp,bs.dist);
+      if (nxt.nid!==stopNid) continue;
       // 5 lengths from the marker: a bus queued at standstill gap behind the
       // rear berth stands about 3.1 lengths out, and behind a junction more.
-      if (nxt.nid===stopNid && nxt.frontDist-bs.dist <= VEHICLE_LENGTH*5) return true;
+      if (nxt.frontDist-bs.dist <= VEHICLE_LENGTH*5) return true;
+      // Further out, a bus the box rule holds at a junction line because of
+      // the bus at this stop: it will not come nearer until that bus has
+      // moved (5003, S09: it stood 5.1 lengths out; DECISIONS.md 2026-12-27).
+      if (standing.length && bs.speed<=0.01) {
+        const key=busObstacleKey(bs);
+        if (keepBoxClearStop(gp,bs.dist,obstacles.filter(function(o){ return o.key===key; }).concat(standing),key) <= nxt.frontDist) return true;
+      }
     }
   }
   return false;
+}
+// A bus at a stop that moves up to the front berth drives there (updateBusPhysics,
+// d1DriveUp): `pullUp` is the way it still has to go. From the first moment it
+// is the front bus of the pair, so an arrival takes the rear berth behind it.
+// It waits for its passengers to be off and on, and for free road: the front
+// bus releases its claim when it leaves, with its body still in the berth.
+function d1StartPullUp(bs,gp,obstacles,key,routeId,way) {
+  if (bs.seatAnimating || (gp.open && bs.dist+way>gp.totalLength)) return false;
+  const free=blockingDistanceAhead(gp,bs.dist,obstacles,key,routeId,null)-bs.dist;
+  if (free<way) return false;
+  bs.pullUp=way;
+  bs.frontBerth=true;
+  bs.berthFollower=false;
+  return true;
 }
 function d1MoveToFrontBerth(bs,gp,obstacles,key,routeId) {
   // The two chosen service positions are always one vehicle length apart.
   // When the rear bus advances after the leading bus clears, the same +2-tile
   // move works for all three legal pairs: [-2,0], [-1,+1], and [0,+2].
-  // The leading bus releases its claim on departure, before its body has
-  // left the berth: step forward only into free road, else retry next frame.
-  const free=blockingDistanceAhead(gp,bs.dist,obstacles,key,routeId,null)-bs.dist;
-  if (free<VEHICLE_LENGTH) return;
-  bs.dist=mod(bs.dist+VEHICLE_LENGTH,gp.totalLength);
-  bs.angle=headingAngleDeg(headingVectorAtDistance(gp,bs.dist-ROTATION_OFFSET));
-  bs.frontBerth=true;
-  bs.berthFollower=false;
+  d1StartPullUp(bs,gp,obstacles,key,routeId,VEHICLE_LENGTH);
 }
 function d1PromoteToFrontBerth(bs,gp,obstacles,key,routeId) {
   // Only a bus standing at the stop's ordinary marker: the leading berth of
@@ -13372,15 +13603,24 @@ function d1PromoteToFrontBerth(bs,gp,obstacles,key,routeId) {
   if (!ordinary) return;
   const shift=d1StopBerths(gp,ordinary).shiftTiles;
   if (shift>0) {
-    // Step forward only into free road; otherwise retry next frame.
-    const free=blockingDistanceAhead(gp,bs.dist,obstacles,key,routeId,null)-bs.dist;
-    if (free<shift*TILE) return;
-    bs.dist=mod(bs.dist+shift*TILE,gp.totalLength);
-    bs.angle=headingAngleDeg(headingVectorAtDistance(gp,bs.dist-ROTATION_OFFSET));
+    if (!d1StartPullUp(bs,gp,obstacles,key,routeId,shift*TILE)) return;
   }
   bs.frontBerth=true;
   bs.berthFollower=false;
   bs.d1BerthShiftTiles=shift;
+}
+// One step of that drive, under the road rules every bus obeys.
+function d1DriveUp(bs,gp,dt,obstacles,key,routeId) {
+  const target=Math.min(busCorneringTarget(gp,bs.dist),brakingSpeedLimit(bs.pullUp,0));
+  const step=Math.min(bs.pullUp,advanceRoadVehicle(bs,gp,dt,obstacles,key,routeId,null,target)-bs.dist);
+  const arrived=bs.pullUp-step<=0.05;
+  bs.dist+=arrived ? bs.pullUp : step;
+  bs.pullUp=arrived ? 0 : bs.pullUp-step;
+  if (arrived) { bs.speed=0; bs.accelRate=0; }
+  // As on arrival at a stop: a position past the end of the loop is on the
+  // next lap.
+  if (bs.dist>=gp.totalLength) bs.dist-=gp.totalLength;
+  bs.angle=headingAngleDeg(headingVectorAtDistance(gp,bs.dist-ROTATION_OFFSET));
 }
 function d1HasScheduledOverlap(r,stopNid,arrivalClock) {
   if (r.transition || r.retiring) return false;
@@ -13835,9 +14075,15 @@ function busEntryWaitsForTimetable(r) {
   if (f >= 1 && simClockAbsoluteMinutes() - p.sinceAbs >= 60 / f) return false;
   return true;
 }
+// A route whose buses can run no timetable (too few for one trip an hour on
+// its loop, or no whole-minute timetable at all) keeps them off the road: a
+// bus there would carry nobody (owner, 2026-12-30; DECISIONS.md "A route
+// with no timetable keeps its buses off the road").
+function routeFitsTimetable(r) { return r.buses > 0 && fMax(r.route, r.buses) >= 1; }
 // Buses this route still has to put on the road (allocated, not running, not
 // held by a grey bus that is about to hand over).
 function routeBusesNotYetEntered(r) {
+  if (!routeFitsTimetable(r)) return 0;
   const held = RETIRING_ROUTES.filter(function(e){ return e.replacesRouteId === r.id; }).length;
   return Math.max(0, r.buses - held - (r.busStates || []).length);
 }
@@ -13859,24 +14105,45 @@ function scheduledAnchorDelta(rc, from, to) {
 }
 // Every anchor departure the route's running buses will take over the next
 // round trip, and the one each took before: the trip slots already covered.
+// Two buses do not take one slot. Where a bus's next slot is one a bus before
+// it covers, it will take the following one: the regulation sends the later
+// of two buses at a timing stop to the next departure. Buses holding a slot come
+// first, then the others in the order they are ready. (5002's loop line,
+// its buses given one at a time: two were counted on one trip, so the fifth
+// entered on a trip one of them then took, and a trip stayed empty.
+// DECISIONS.md 2026-12-27.)
 function coveredAnchorSlots(r, rc, nowAbs, horizonAbs) {
   const anchors = [rc.route.anchor1, rc.route.anchor2].filter(function(s,i,a){ return s && a.indexOf(s) === i; });
-  const claims = [];
+  const claims = [], next = [];
   (r.busStates || []).forEach(function(bs){
     const f = forecastNextAnchor(r, bs, rc, nowAbs);
     if (!f || !Number.isFinite(f.readyAbs)) return;
-    let stop = f.stop;
-    let slot = (bs.dwelling && bs.dwellIsPrimary && bs.dwellStopNid === stop && Number.isFinite(bs.dwellRegulationTargetAbs))
-      ? bs.dwellRegulationTargetAbs : nearestSlotAtStop(rc, stop, f.readyAbs);
+    const held = bs.dwelling && bs.dwellIsPrimary && bs.dwellStopNid === f.stop && Number.isFinite(bs.dwellRegulationTargetAbs);
+    const slot = held ? bs.dwellRegulationTargetAbs : nearestSlotAtStop(rc, f.stop, f.readyAbs);
+    if (slot !== null) next.push({stop: f.stop, slot: slot, held: held, readyAbs: f.readyAbs});
+  });
+  next.sort(function(a, b){ return (b.held ? 1 : 0) - (a.held ? 1 : 0) || a.readyAbs - b.readyAbs; });
+  const covered = function(stop, slot){
+    return claims.some(function(c){ return c.stop === stop && Math.abs(c.slot - slot) < 1e-6; });
+  };
+  next.forEach(function(n){
+    let stop = n.stop, slot = n.slot;
+    // The following slot is the next departure on the timetable, which is in
+    // whole minutes: at 8 an hour 0, 8, 15, 23..., not a headway of 7.5 on
+    // (review of #615).
+    for (let guard = 0; !n.held && slot !== null && covered(stop, slot) && guard < 64; guard++) {
+      const later = absoluteSlotsAtStop(rc, stop, slot + 1e-6, slot + 60);
+      slot = later.length ? later[0] : null;
+    }
     if (slot === null) return;
     const other = function(a){ return anchors.length > 1 ? anchors[1 - anchors.indexOf(a)] : a; };
     const back = other(stop), b = nearestSlotAtStop(rc, back, slot - scheduledAnchorDelta(rc, back, stop));
     if (b !== null) claims.push({stop: back, slot: b});
     for (let guard = 0; slot !== null && slot <= horizonAbs + 1e-9 && guard < 64; guard++) {
       claims.push({stop: stop, slot: slot});
-      const next = other(stop);
-      slot = nearestSlotAtStop(rc, next, slot + scheduledAnchorDelta(rc, stop, next));
-      stop = next;
+      const nextStop = other(stop);
+      slot = nearestSlotAtStop(rc, nextStop, slot + scheduledAnchorDelta(rc, stop, nextStop));
+      stop = nextStop;
     }
   });
   return claims;
@@ -14035,7 +14302,7 @@ function reenterOffMapBus(r, off) {
   Object.assign(bs, { dist: dist, speed: 0, accelRate: 0, dwelling: false, dwellUntil: 0, dwellStopNid: null,
     dwellIsPrimary: false, retiredDone: false, seatAnimating: false, boardStopNid: null, boardRevealedCount: 0,
     d1ServiceTarget: null, committedLightStopDist: null, giveWayHolding: false, redLightBoxHold: false,
-    frontBerth: false, berthFollower: false, d1BerthShiftTiles: null, lastRenderedSig: null,
+    frontBerth: false, berthFollower: false, d1BerthShiftTiles: null, pullUp: 0, lastRenderedSig: null,
     lastRegisteredDelay: null, lastScheduledDepartureAbs: null, lastDepartureStopNid: null,
     dwellDepartureAtMs: null, dwellTargetSlot: null, expectedTransferIds: null });
   bs.angle = headingAngleDeg(headingVectorAtDistance(gp, dist - ROTATION_OFFSET));
@@ -14063,7 +14330,8 @@ function ensureBusStates(r) {
   while (freeFleetCount() < 0 && routeBusesNotYetEntered(r) > 0 && reassignReturningBus(r.id)) {}
   const pending = RETIRING_ROUTES.filter(function(e){ return e.replacesRouteId === r.id; });
   while (pending.length && r.busStates.length + pending.length > r.buses) pending.pop().replacesRouteId = null;
-  const liveTarget = r.buses - pending.length;
+  // No timetable fits: none on the road, and one running leaves in grey.
+  const liveTarget = routeFitsTimetable(r) ? r.buses - pending.length : 0;
   while (r.busStates.length < liveTarget) {
     // bs.dist is the FRONT-bumper coordinate everywhere else in physics.
     // Without a timetable slot (timetabledEntryDist), preference order: bring back a specific bus this route just lost, else
@@ -14173,6 +14441,9 @@ function ensureBusStates(r) {
     };
     r.busStates.push(bs);
   }
+  // Buses leaving a route that fits no timetable stay its own, as many as it
+  // has (held for it, not free: review of #652); the rest are deallocated.
+  let heldForRoute = RETIRING_ROUTES.filter(function(e){ return e.replacesRouteId === r.id; }).length;
   while (r.busStates.length > liveTarget) {
     // Remove the emptiest non-dwelling bus (fewest occupied seats); if every
     // bus is dwelling, the emptiest overall. Ties go to the most recently
@@ -14186,7 +14457,9 @@ function ensureBusStates(r) {
     const removed = r.busStates.splice(removeIdx, 1)[0];
     // It drives on to its next stop in grey and unloads there; its final
     // position is remembered when it actually leaves (removeFinishedRetiringBuses).
-    retireBus(removed, busSimulationRoute(r,removed), r.id);
+    const hold = !routeFitsTimetable(r) && heldForRoute < r.buses;
+    if (hold) heldForRoute++;
+    retireBus(removed, busSimulationRoute(r,removed), r.id, hold, hold);
     removed.transition=null;
   }
 }
@@ -14507,46 +14780,73 @@ function advanceRoadVehicle(bs, gp, dt, obstacles, key, routeId, stopNid, target
   return newDist;
 }
 
-// Watchdog, the backstop behind gridlock recovery (DECISIONS.md 2026-11-11):
-// a bus that has stood still for BUS_STANDSTILL_SECONDS outside a stop drives
-// through the buses that hold it, until it has moved a body length and a half
-// and is clear of them. Only buses of other routes that are stuck as long
-// themselves: never a dwelling bus, nor one of its own route (that is a queue).
-// Cars stuck that long are faded by the car watchdog instead.
-const BUS_STANDSTILL_SECONDS = 100;
+// How long a bus has stood still outside a stop, for the last resort below
+// (busLastResortStep). The bus watchdog that read it first, which let a bus
+// through stuck buses of other routes after 100 s, was removed on
+// 2026-12-27: the last resort comes sooner and passes anything.
 // Called for every bus every frame, dwelling ones included: a dwell resets
 // it, so a bus that crept onto its stop is not still "stuck" when it leaves.
 function busStandstillTimer(bs, dt) {
   const moved = bs.stillDist === undefined ? Infinity : Math.abs(bs.dist - bs.stillDist);
   if (bs.dwelling || moved > TILE * 0.05) { bs.stillDist = bs.dist; bs.stillFor = 0; }
   else bs.stillFor += dt;
+  // At a stop the last resort is over: nothing of it is left for after the dwell.
+  if (bs.dwelling) busLastResortStandDown(bs);
 }
-function busStandstillObstacles(bs, gp, key, routeId, obstacles) {
-  const passable = o => o.key !== key && o.state && !o.reservation && !String(o.key).startsWith("car:") &&
-    !o.dwelling && o.routeId !== routeId && (o.state.stillFor || 0) >= BUS_STANDSTILL_SECONDS;
-  if (bs.passFrom === undefined || bs.passFrom === null) {
-    if (bs.stillFor < BUS_STANDSTILL_SECONDS || !obstacles.some(passable)) return obstacles;
-    // Only the buses that can be holding it: within its lookahead (collision,
-    // or a junction rule at the junction it waits for), not any stuck bus.
-    const mine = roadVehicleFootprint(gp, bs.dist);
-    const holding = obstacles.filter(o => { if (!passable(o)) return false;
-      const f = o.footprint || roadVehicleFootprint(o.path, o.dist);
-      return Math.hypot(f.x - mine.x, f.y - mine.y) <= LOOKAHEAD_DISTANCE + VEHICLE_LENGTH; });
-    if (!holding.length) return obstacles;
-    bs.passFrom = bs.dist; bs.passing = new Set(holding.map(o => o.key));
+// The last resort ends, and a stand that was a queue for a stop does not
+// count towards the next one.
+function busLastResortStandDown(bs) {
+  bs.lastResortLeft = null; bs.lastResortPass = false; bs.lastResortSince = bs.stillFor || 0;
+}
+// Last resort, behind every rule, gridlock recovery and the car watchdog
+// (owner, 2026-12-27), in two steps. It asks nothing about the cause: the
+// faults that froze a bus for good (16501, 5501) were ones no rule knew of.
+//  1. A bus that has stood BUS_LAST_RESORT_MINUTES outside a stop drives on
+//     slowly past every rule, light and limit of its own, but stops for any
+//     vehicle in its way: no vehicle is driven through.
+//  2. One that has stood BUS_LAST_RESORT_PASS_MINUTES (step 1 could not
+//     move it: a vehicle stands in its way) drives through that too.
+// Either lasts a body length and a half or as far as the stop, then the bus
+// drives by the rules again. Not behind a bus standing at a stop, at its
+// tail or a junction back from it, nor held short of an occupied stop: that is a queue, it ends, and the time stood in
+// it does not count (lastResortSince), so the bus that leaves a queue has
+// both steps before it. Not while gridlock recovery has an order for the
+// bus either: it obeys that. The playtest log has recorded the stand at 2
+// and 6 minutes by then, and the soak sweep fails at 5, so a fault it
+// rescues is still seen. Null: drive by the rules.
+const BUS_LAST_RESORT_MINUTES = 6.5, BUS_LAST_RESORT_PASS_MINUTES = 8;
+const BUS_LAST_RESORT_SPEED = 20;  // px/sec: five seconds to get clear
+function busLastResortStep(bs, gp, dt, key, routeId, stop, obstacles) {
+  if (bs.lastResortSince > (bs.stillFor || 0)) bs.lastResortSince = 0;  // the timer restarted
+  const stood = ((bs.stillFor || 0) - (bs.lastResortSince || 0)) / PAD_SECONDS_PER_MIN;
+  const active = bs.lastResortLeft > 0;
+  if (!active && !(stood >= BUS_LAST_RESORT_MINUTES)) return null;
+  const self = obstacles.filter(o => o.key === key);
+  // A queue for a stop: a bus standing at one is in the way, or leaves no
+  // room beyond a junction ahead (the box rule holds traffic at its line:
+  // this bus, or the vehicle it stands behind). Only a junction on the way
+  // to the bus's next stop: one beyond it is not what the bus waits for.
+  if (obstacles.some(o => o.key !== key && o.dwelling && !o.reservation &&
+      (isFinite(blockingDistanceAhead(gp, bs.dist, self.concat([o]), key, routeId, stop.nid)) ||
+       keepBoxClearStop(gp, bs.dist, self.concat([o]), key) <= stop.frontDist))) {
+    busLastResortStandDown(bs); return null;
   }
-  const travelled = gp.open ? bs.dist - bs.passFrom : mod(bs.dist - bs.passFrom, gp.totalLength);
-  const body = roadVehicleFootprint(gp, bs.dist);
-  if (travelled >= VEHICLE_LENGTH * 1.5 && !obstacles.some(o => bs.passing.has(o.key) && !o.reservation &&
-      roadFootprintsOverlap(body, o.footprint || roadVehicleFootprint(o.path, o.dist), ROAD_VEHICLE_GAP))) {
-    bs.passFrom = null; bs.passing = null; return obstacles;
-  }
-  // A passed bus that has since begun serving a stop leaves the pass for
-  // good: it is seen again while it dwells and after it departs.
-  for (const o of obstacles) if (o.dwelling) bs.passing.delete(o.key);
-  // Nothing left to pass: end the pass, so a later blocker can start a new one.
-  if (!bs.passing.size) { bs.passFrom = null; bs.passing = null; return obstacles; }
-  return obstacles.filter(o => !bs.passing.has(o.key));
+  if (window.privateCarTraffic && privateCarTraffic.gridlockControl && privateCarTraffic.gridlockControl(key)) return null;
+  if (!active) { bs.lastResortLeft = VEHICLE_LENGTH * 1.5; bs.lastResortPass = false; }
+  if (stood >= BUS_LAST_RESORT_PASS_MINUTES) bs.lastResortPass = true;
+  const toStop = stop.frontDist - bs.dist;
+  if (!(toStop > 0)) { busLastResortStandDown(bs); return null; }
+  let step = Math.min(BUS_LAST_RESORT_SPEED * dt, bs.lastResortLeft, toStop);
+  if (!bs.lastResortPass) step = Math.min(step,
+    blockingDistanceAhead(gp, bs.dist, obstacles.filter(o => !o.reservation), key, routeId, stop.nid) - bs.dist);
+  // The rules' own step is passed over, and with it what it would have
+  // said of this bus: it holds at no line and in no box now.
+  bs.accelRate = 0; bs.measuredAcceleration = 0; bs.giveWayHolding = false; bs.redLightBoxHold = false;
+  // A vehicle in the way: wait for it, or for step 2.
+  if (!(step > 0)) { bs.speed = 0; return bs.dist; }
+  bs.lastResortLeft -= step; if (bs.lastResortLeft <= 1e-6) bs.lastResortLeft = null;
+  bs.speed = BUS_LAST_RESORT_SPEED;
+  return bs.dist + step;
 }
 
 function updateBusPhysics(dt) {
@@ -14589,6 +14889,30 @@ function updateBusPhysicsBegin(dt) {
   if (window.privateCarTraffic) window.privateCarTraffic.appendObstacles(obstacles);
   return { dt: dt, obstacles: obstacles, simRoutes: simRoutes };
 }
+function busCorneringTarget(gp, dist) {
+  // Cornering speed is keyed to the SAME rotation-reference point as
+  // the sprite's rotation itself (the rear-axle point, see
+  // ROTATION_OFFSET -- not the front bumper and not the true middle).
+  // Scans ahead through
+  // whatever radius the curve actually has at each upcoming point
+  // (see turnRadiusAtDistance/buildTurnSamples -- it varies smoothly
+  // through a turn now, not a flat one-speed zone), and for each,
+  // works out the speed this point would need to be braking from
+  // *right now* to be safely down to that point's own cap by the
+  // time it's reached (same v=sqrt(vf^2+2*decel*d) formula used for
+  // stops) -- taking the tightest requirement across the whole scan
+  // as the actual target. This one scan replaces the old separate
+  // "am I in a turn" / "brake for the next turn's entry" split,
+  // since a continuously-varying radius doesn't have a single entry
+  // point to brake toward in the first place.
+  const rotationRefDist = dist - ROTATION_OFFSET;
+  let corneringTarget = Infinity;
+  for (let d = 0; d <= CORNERING_LOOKAHEAD; d += CORNERING_SAMPLE_STEP) {
+    const cap = corneringSpeedCap(turnRadiusAtDistance(gp, rotationRefDist + d));
+    corneringTarget = Math.min(corneringTarget, d === 0 ? cap : brakingSpeedLimit(d, cap));
+  }
+  return corneringTarget;
+}
 function updateBusPhysicsFinish(job) {
   const dt = job.dt, obstacles = job.obstacles, simRoutes = job.simRoutes;
   // Pass 2: advance each bus's physics using that shared snapshot.
@@ -14606,7 +14930,7 @@ function updateBusPhysicsFinish(job) {
         // stop a dwelling bus from moving up (see d1FrontBerthClaim).
         if (bs.berthFollower && bs.dwellStopNid &&
             !d1FrontBerthClaim(bs.dwellStopNid,bs,VEHICLE_LENGTH) &&
-            d1BusApproachingStop(bs.dwellStopNid,bs)) {
+            d1BusApproachingStop(bs.dwellStopNid,bs,obstacles)) {
           d1MoveToFrontBerth(bs,r.route.gridPath,obstacles,busObstacleKey(bs),r.id);
         } else if (!bs.berthFollower && !bs.frontBerth && bs.dwellStopNid &&
             !d1FrontBerthClaim(bs.dwellStopNid,bs,2*TILE) &&
@@ -14619,9 +14943,14 @@ function updateBusPhysicsFinish(job) {
         }
         // A stop/layover is a hard zero-motion state. Reassert it every
         // frame so a long recovery hold cannot preserve stale traction and
-        // appear to launch when the schedule releases the bus.
-        bs.speed = 0;
-        bs.accelRate = 0;
+        // appear to launch when the schedule releases the bus. The one
+        // exception is the drive up to the front berth.
+        if (bs.pullUp > 0) {
+          d1DriveUp(bs,gp,dt,obstacles,busObstacleKey(bs),r.id);
+        } else {
+          bs.speed = 0;
+          bs.accelRate = 0;
+        }
         // Passenger service is one physical ordered sequence, not two
         // fractionally-scaled animation phases: every alighter moves first,
         // then every boarder. Each successive movement is separated by exactly
@@ -14634,7 +14963,10 @@ function updateBusPhysicsFinish(job) {
           const alightCount = bs.vacateSeats.length;
           const boardCount = bs.boardSeats.length;
           const totalMoves = alightCount + boardCount;
-          const completed = completedPassengerMoves(elapsed, totalMoves);
+          // Nobody steps on while the bus drives up: whoever has joined it
+          // since gets on in the front berth.
+          const completed = bs.pullUp > 0 ? alightCount + bs.boardRevealedCount
+            : completedPassengerMoves(elapsed, totalMoves);
           const alighted = Math.min(alightCount, completed);
           const boarded = Math.min(boardCount, Math.max(0, completed - alightCount));
 
@@ -14684,7 +15016,10 @@ function updateBusPhysicsFinish(job) {
         // can still hold it longer; actual departure defines its delay.
         // The front-berth bus does not pull away while the rear bus is still
         // letting passengers off; it leaves once they are all off.
-        const holdForRearAlighting = bs.frontBerth && d1RearBerthAlighting(bs.dwellStopNid,bs);
+        // Nor does a bus driving up leave without those who are to get on in
+        // the front berth; with nobody to wait for it just drives on.
+        const holdForRearAlighting = (bs.frontBerth && d1RearBerthAlighting(bs.dwellStopNid,bs)) ||
+          (bs.pullUp > 0 && !!bs.boardTravelers && bs.boardRevealedCount < bs.boardTravelers.length);
         if (r.transition) {
           bs.dwellDepartureAtMs=null;
           if(gameClockMs()>=bs.dwellUntil && !bs.seatAnimating && !holdForRearAlighting &&
@@ -14727,6 +15062,8 @@ function updateBusPhysicsFinish(job) {
             const nowAbs = simClockAbsoluteMinutes();
             const liveRc = liveContextForRoute(r.route,r.buses);
             registerBusDepartureDelay(bs, liveRc, bs.dwellStopNid, nowAbs);
+            // An ordinary stop today can be a timing stop under the next timetable.
+            if (!r.retiring && !bs.transition) noteStopDeparture(r.route, bs, nowAbs);
             bs.dwelling=false; bs.frontBerth=false; bs.berthFollower=false; bs.d1BerthShiftTiles=null; bs.d1ServiceTarget=null;
           }
         } else {
@@ -14739,7 +15076,7 @@ function updateBusPhysicsFinish(job) {
             ? bs.dwellMinUntil / (1000 * PAD_SECONDS_PER_MIN)
             : bs.dwellArrivalAbs;
           const scheduledTarget = latchedMidpointAnchorDeparture(
-            bs,r.route,r.buses,bs.dwellStopNid,normalReadyAbs,scheduleState,r.busStates
+            bs,r.route,r.buses,bs.dwellStopNid,normalReadyAbs,scheduleState
           );
           const earliestDeparture = Number.isFinite(scheduledTarget)
             ? Math.max(normalReadyAbs, scheduledTarget) : normalReadyAbs;
@@ -14751,12 +15088,13 @@ function updateBusPhysicsFinish(job) {
             (!Number.isFinite(scheduledTarget) || nowAbs + 1e-9 >= scheduledTarget);
           if (otherwiseReady && !holdForRearAlighting && !shouldHoldForTransferPassengers(bs,r.route)) {
             bs.dwelling=false; bs.frontBerth=false; bs.berthFollower=false; bs.d1BerthShiftTiles=null; bs.d1ServiceTarget=null;
-            if (scheduleState) scheduleState.lrdAbs = nowAbs;
+            noteStopDeparture(r.route, bs, nowAbs);
             const liveRc = liveContextForRoute(r.route,r.buses);
             registerBusDepartureDelay(bs, liveRc, bs.dwellStopNid, nowAbs, scheduledTarget);
             bs.lastControlledDepartureAbs = nowAbs;
           }
         }
+        if (!bs.dwelling) bs.pullUp = 0;
         if (!bs.dwelling && bs.seatDisplay) {
           // Any alighter whose visual stagger did not finish before an unusually
           // short dwell still starts walking at departure; nobody may disappear
@@ -14771,32 +15109,11 @@ function updateBusPhysicsFinish(job) {
           // unconditional, so no passenger is left visually stuck.
           commitDwellPassengerService(bs);
         }
-        return; // position and angle stay exactly frozen while dwelling
+        return; // position and angle stay exactly frozen while dwelling, but for d1DriveUp
       }
       const key = busObstacleKey(bs);
-      const rotationRefDist = bs.dist - ROTATION_OFFSET;
       let target = MAX_SPEED;
-      // Cornering speed is keyed to the SAME rotation-reference point as
-      // the sprite's rotation itself (the rear-axle point, see
-      // ROTATION_OFFSET -- not the front bumper and not the true middle).
-      // Scans ahead through
-      // whatever radius the curve actually has at each upcoming point
-      // (see turnRadiusAtDistance/buildTurnSamples -- it varies smoothly
-      // through a turn now, not a flat one-speed zone), and for each,
-      // works out the speed this point would need to be braking from
-      // *right now* to be safely down to that point's own cap by the
-      // time it's reached (same v=sqrt(vf^2+2*decel*d) formula used for
-      // stops) -- taking the tightest requirement across the whole scan
-      // as the actual target. This one scan replaces the old separate
-      // "am I in a turn" / "brake for the next turn's entry" split,
-      // since a continuously-varying radius doesn't have a single entry
-      // point to brake toward in the first place.
-      let corneringTarget = Infinity;
-      for (let d = 0; d <= CORNERING_LOOKAHEAD; d += CORNERING_SAMPLE_STEP) {
-        const cap = corneringSpeedCap(turnRadiusAtDistance(gp, rotationRefDist + d));
-        corneringTarget = Math.min(corneringTarget, d === 0 ? cap : brakingSpeedLimit(d, cap));
-      }
-      target = Math.min(target, corneringTarget);
+      target = Math.min(target, busCorneringTarget(gp, bs.dist));
 
       let ordinaryStop = nextStopAhead(gp, bs.dist);
       // A rear D1 berth lies up to two tiles BEFORE the stop's ordinary
@@ -14900,6 +15217,18 @@ function updateBusPhysicsFinish(job) {
           d1FrontBerth:true,d1RearBerth:false,shiftTiles:anyShift
         };
         stop=bs.d1ServiceTarget;
+      } else if (!anyClaim && bs.d1ServiceTarget && bs.d1ServiceTarget.d1RearBerth &&
+          berthBase.frontDist+bs.d1ServiceTarget.shiftTiles*TILE-bs.dist<=LOOKAHEAD_DISTANCE &&
+          blockingDistanceAhead(gp,bs.dist,obstacles,key,r.id,null)>=
+            berthBase.frontDist+bs.d1ServiceTarget.shiftTiles*TILE) {
+        // The front bus has gone while this one was on its way to the rear
+        // berth, and the road is clear as far as the front berth (its body
+        // is out of it): drive on to the front one. Judged only where the
+        // look ahead reaches that far.
+        bs.d1ServiceTarget=Object.assign({},bs.d1ServiceTarget,{
+          frontDist:berthBase.frontDist+bs.d1ServiceTarget.shiftTiles*TILE,
+          d1FrontBerth:true,d1RearBerth:false});
+        stop=bs.d1ServiceTarget;
       } else if (!bs.d1ServiceTarget) {
         const ordinaryDist=Math.max(0,ordinaryStop.frontDist-bs.dist);
         const predictedArrival=mod(
@@ -14917,7 +15246,9 @@ function updateBusPhysicsFinish(job) {
       target = Math.min(target, brakingSpeedLimit(distToStop, 0));
       if (holdShort) target = 0;
 
-      let newDist = advanceRoadVehicle(bs,gp,dt,busStandstillObstacles(bs,gp,key,r.id,obstacles),key,r.id,stop.nid,target);
+      if (holdShort) busLastResortStandDown(bs);
+      let newDist = holdShort ? null : busLastResortStep(bs,gp,dt,key,r.id,stop,obstacles);
+      if (newDist === null) newDist = advanceRoadVehicle(bs,gp,dt,obstacles,key,r.id,stop.nid,target);
       // Braking alone can carry a held bus past its hold point, where the
       // hold lapses and the stop is skipped: cap it just short of the point.
       const holdLimit=Math.max(bs.dist,stop.frontDist-0.1);
@@ -14927,7 +15258,7 @@ function updateBusPhysicsFinish(job) {
       // blockingDistanceAhead), it serves the stop where it stands.
       const rearShort = stop.d1RearBerth && bs.speed <= 0.01 &&
         newDist < stop.frontDist - 0.05 && newDist >= stop.frontDist - TILE/2 &&
-        obstacles.some(o => o.dwelling && o.frontBerth && o.serviceStopNid === stop.nid && o.key !== key &&
+        obstacles.some(o => o.dwelling && o.frontBerth && o.stopped && o.serviceStopNid === stop.nid && o.key !== key &&
           roadFootprintsOverlap(roadVehicleFootprint(gp, newDist + 1),
             o.footprint || roadVehicleFootprint(o.path, o.dist)));
       if (!holdShort && (newDist >= stop.frontDist - 0.05 || rearShort)) {
@@ -14948,6 +15279,7 @@ function updateBusPhysicsFinish(job) {
         // call the other one "serving"/"boarding," not dwelling, even
         // though they share this one boolean for the physics freeze.
         bs.dwelling = true;
+        bs.pullUp = 0;
         if (window.GoodServiceAudio) GoodServiceAudio.stop(r, stop.nid);  // maps/game-audio.js: display only
 
         // Both designated layover points follow the scored timetable.  The
@@ -14987,9 +15319,9 @@ function updateBusPhysicsFinish(job) {
         bs.dwellStopNid = stop.nid;
         // D1 front/rear service positions.  The pair may be [-2,0], [-1,+1],
         // or [0,+2] tiles around the normal marker, chosen from local geometry.
-        // Keep rear-position identity even if the leading bus happens to leave
-        // during this bus's final approach; that lets it advance later if a
-        // third bus needs the newly freed rear berth.
+        // Keep rear-position identity even if the leading bus leaves too late
+        // for this bus to drive on to the front berth; that lets it advance
+        // later if a third bus needs the newly freed rear berth.
         const arrivedTarget=bs.d1ServiceTarget;
         bs.frontBerth=!!(arrivedTarget && arrivedTarget.d1FrontBerth);
         bs.berthFollower=!!(arrivedTarget && arrivedTarget.d1RearBerth);
@@ -15576,11 +15908,6 @@ function animate() {
         }  // end needsRebuild
 
         busLayerChildren.push(bus);
-        // "On time" / "Delayed 2" above the bus (maps/timetable-overlay.js).
-        if (window.timetableOverlayBusLabel) {
-          const punctuality = window.timetableOverlayBusLabel(r, bs, pos);
-          if (punctuality) busLayerChildren.push(punctuality);
-        }
 
         // Analog layover countdown: only during the SCHEDULE-HOLD portion of
         // a layover dwell -- i.e. once ordinary passenger service is already
@@ -15812,7 +16139,7 @@ function animate() {
 // beyond that window is let go, so a device that cannot keep up runs the city
 // slower with bounded frames (slicedSimulationFrame).
 // Called directly (the harnesses), animate() still runs whole steps.
-const FIXED_STEP_MS = window.lineDispatchGraphics && window.lineDispatchGraphics.budgetDevice ? 50 : 0;  // animate() called directly
+const FIXED_STEP_MS = window.goodServiceGraphics && window.goodServiceGraphics.budgetDevice ? 50 : 0;  // animate() called directly
 const FIXED_STEP_SLACK_MS = 4;  // rAF timestamps jitter around the 50 ms mark
 const PAUSE_GAP_MS = 1000;      // a longer gap is a paused tab (animate() called directly)
 // Set while the page is hidden, frozen or left (the frame driver then skips
@@ -15909,7 +16236,9 @@ function simulationStepFinish(job) {
 // between steps.
 const SIMULATION_ENTRIES = ["resetSimulationForLevel", "retireRouteBuses", "replanWaitingTravelersForCurrentTimetable",
   "resetVisualSimulationForNetworkChange", "resetLayoverScheduleForRoute", "ensureBusStates", "retireBus",
-  "beginBusRouteTransition", "reshapeRouteBuses", "reassignReturningBus", "privateCarTraffic.syncPopulation"];
+  "beginBusRouteTransition", "reshapeRouteBuses", "reassignReturningBus", "privateCarTraffic.syncPopulation",
+  // The saved simulation put back (maps/sim-restore.js; DECISIONS.md 2026-12-29).
+  "GoodServiceSimRestore.restore"];
 // The simulation's state for a copy of it (maps/sim-replica.js; worker
 // stage 2, docs/FREE_PLAY.md): its roots by name, what both sides hold
 // (level data, the network, the timetables), and where a copy's roots go.
@@ -16222,22 +16551,27 @@ window.__initialLoadPromise = loadLevel(initialLevelIndex).catch(function(err){
 requestAnimationFrame(nextAnimationFrame);
 
 </script>
-<script src="maps/playtest-log.js?v=lessons-20261208a"></script>
-<script src="maps/free-play-score.js?v=free-20261213c"></script>
+<script src="maps/playtest-log.js?v=events-20261229a"></script>
+<script src="maps/free-play-score.js?v=free-20261229a"></script>
 <script src="maps/free-play-rival.js?v=stamp-20261226a"></script>
 <script src="maps/developer-mode.js?v=oneview-20261223a"></script>
-<script src="maps/network-replace.js?v=fixedstep-20261213a"></script>
+<script src="maps/network-replace.js?v=redo-20261230a"></script>
+<script src="maps/network-keep.js?v=resume-20261229a"></script>
+<script src="maps/resume-screen.js?v=resume-20261229a"></script>
 <script src="maps/search-worker.js?v=merge-20261224d"></script>
-<script src="maps/sim-replica.js?v=batch-20261226e"></script>
-<script src="maps/sim-remote.js?v=fallback-20261226e"></script>
+<script src="maps/sim-replica.js?v=marker-20261229a"></script>
+<script src="maps/sim-remote.js?v=resume-20261229b"></script>
 <script src="maps/sim-device-bench.js?v=autoworker-20261225a"></script>
 <script src="maps/free-sim-cost.js?v=autoworker-20261225a"></script>
-<script src="maps/sim-worker-page.js?v=junction-20261226a"></script>
+<script src="maps/sim-worker-page.js?v=save-20261229a"></script>
+<script src="maps/sim-restore.js?v=resume-20261229b"></script>
+<script src="maps/sim-save.js?v=keepview-20261229a"></script>
 <script src="maps/network-search.js?v=restore-20261130a"></script>
-<script src="maps/timetable-overlay.js?v=boards-clock-20261223a"></script>
-<script src="maps/network-picture.js?v=poster-20261225a"></script>
+<script src="maps/timetable-overlay.js?v=boardpan-20261229d"></script>
+<script src="maps/network-picture.js?v=card-20261230a"></script>
+<script src="maps/desire-lines.js?v=desire-20261229c"></script>
 <script src="maps/gold-pulse.js?v=goldpulse-20261224a"></script>
-<script src="maps/achievements.js?v=ach-20261225c"></script>
+<script src="maps/achievements.js?v=level1-20261227a"></script>
 <script>
 // Keep the fixed-height game inside the actually visible mobile viewport.
 // visualViewport tracks browser/system UI appearing and disappearing; the
@@ -16259,13 +16593,15 @@ requestAnimationFrame(nextAnimationFrame);
     window.visualViewport.addEventListener('resize', syncVisibleViewportHeight);
 })();
 </script>
-<script src="maps/layout-shell.js?v=networks-20261225a"></script>
+<script src="maps/layout-shell.js?v=toolsleft-20261227a"></script>
 <script src="maps/hud-notes.js?v=phonenotes-20261222a"></script>
 <script src="maps/callout-place.js?v=refusal-20261130a"></script>
-<script src="maps/tutorial.js?v=nobadge-20261226a"></script>
+<script src="maps/tutorial.js?v=way-20261229e"></script>
 <script src="maps/action-feedback.js?v=networks-20261225a"></script>
 <script src="maps/lesson-card.js?v=lessons-20261208a"></script>
-<script src="maps/menu.js?v=mainmenu-20261225a"></script>
-<script src="maps/back-button.js?v=back-20261226a"></script>
+<script src="maps/menu.js?v=pace-esc-20261230b"></script>
+<script src="maps/back-button.js?v=esc-20261229a"></script>
+<script src="maps/shortcuts.js?v=keys-20261230f1b"></script>
+<script src="maps/keep-awake.js?v=awake-20261229a"></script>
 </body>
 </html>
