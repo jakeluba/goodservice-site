@@ -104,7 +104,7 @@ function tierModeRequested() {
   if (typeof DEMO_BUILD !== "undefined" && DEMO_BUILD) return false;
   try { return /(?:^|[?&])tiers=1(?:&|$)/.test(location.search); } catch (err) { return false; }
 }
-document.write('<script src="maps/bus-visual-experiments.js?v=keys-boardpan-20261230a"><\/script>');
+document.write('<script src="maps/bus-visual-experiments.js?v=overboard-20261230a"><\/script>');
 document.write('<script src="maps/bus-follow.js?v=keys-boardpan-20261230a"><\/script>');
 document.write('<script src="maps/colour-blind.js?v=merge-20261202a"><\/script>');
 document.write('<script src="maps/route-undo.js?v=redo-20261230a"><\/script>');
